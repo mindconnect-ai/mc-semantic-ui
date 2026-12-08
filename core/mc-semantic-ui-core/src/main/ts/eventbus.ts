@@ -1206,6 +1206,10 @@ export class SuiEventBus {
         host.setAttribute?.("data-sui-live", "");
         // inScope() consults this so events from within dialogs are handled.
         this.dialogListenerHost = host;
+        // And the enhancers cover it, like the root: a host made anew after
+        // the observer started is watched from now on (observing a target
+        // twice only renews its options).
+        this.autoObserver?.observe(host, { childList: true, subtree: true });
         return host;
     }
 
@@ -1241,6 +1245,12 @@ export class SuiEventBus {
     // changes — after a mount, a patch, an SSR hydrate, anything. They're all
     // idempotent, so re-running is cheap and safe. The standalone functions stay
     // exported for apps that render without a bus.
+    //
+    // The dialog host is watched and enhanced the same way: it sits outside the
+    // root, and a RICHTEXT field in a dialog that nobody wires posts the HTML it
+    // was served, whatever was typed. Two buses on one page share that host and
+    // both enhance it, as both listen on it; the enhancers being idempotent,
+    // the second pass finds nothing left to do.
 
     private autoObserver: MutationObserver | null = null;
     private enhanceScheduled = false;
@@ -1253,7 +1263,15 @@ export class SuiEventBus {
     }
 
     private observeForEnhance(): void {
-        this.autoObserver?.observe(this.root, { childList: true, subtree: true });
+        for (const target of this.enhanceTargets()) {
+            this.autoObserver?.observe(target, { childList: true, subtree: true });
+        }
+    }
+
+    /** The root, and the dialog host unless the root already contains it. */
+    private enhanceTargets(): HTMLElement[] {
+        const host = this.dialogListenerHost;
+        return host && !this.root.contains?.(host) ? [this.root, host] : [this.root];
     }
 
     private scheduleEnhance(): void {
@@ -1270,37 +1288,43 @@ export class SuiEventBus {
         else setTimeout(run, 0);
     }
 
-    /** Runs the idempotent post-render enhancers over the bus's root. */
+    /** Runs the idempotent post-render enhancers over the bus's root and its dialog host. */
     private enhance(): void {
-        try { restoreMenuState(this.root); } catch { /* ignore */ }
-        // Rail fly-outs and tooltips: reachable by pointer, keyboard and touch,
-        // and not clipped by a scrolling rail.
-        try { wireRailFlyouts(this.root); } catch { /* ignore */ }
-        // A plugin's node that arrived before its renderer (server-rendered,
-        // or drawn before installAll finished) becomes the real thing.
-        try { this.renderer.upgradePlaceholders?.(this.root); } catch { /* ignore */ }
-        // One call covers every container marked data-sui-overflow="menu":
-        // tab bars, header extras, application toolbars.
-        try { wireOverflow(this.root); } catch { /* ignore */ }
-        try { wireMenuButtons(this.root); } catch { /* ignore */ }
+        for (const target of this.enhanceTargets()) this.enhanceWithin(target);
         // Drawers: handle, minimize, close, Escape, resize — and the user's
         // changes reported to the server through onStateChange / onClose.
+        // Document-wide, so once.
         try {
             wireDrawers(
                 (drawer, state, closed) => this.drawerChanged(drawer, state, closed),
                 (group, drawer) => this.stackChanged(group, drawer));
         } catch { /* ignore */ }
-        // Live feeds marked .sui-autoscroll stick to their newest entry and
-        // surface a jump-to-latest arrow when the user scrolls up.
-        try { wireAutoScroll(this.root); } catch { /* ignore */ }
-        // RICHTEXT fields: toolbar, paste hygiene, and the hidden input that
-        // carries the HTML — plus a server value that a patch just changed.
-        try { wireRichText(this.root); } catch { /* ignore */ }
         // The DOM changed: a stream event that waited for its target may
         // have one now.
         for (const handle of this.streams.values()) {
             if (handle.bufferedEvents.length > 0) void this.flushBuffered(handle);
         }
+    }
+
+    /** The enhancers that work on one container. */
+    private enhanceWithin(target: HTMLElement): void {
+        try { restoreMenuState(target); } catch { /* ignore */ }
+        // Rail fly-outs and tooltips: reachable by pointer, keyboard and touch,
+        // and not clipped by a scrolling rail.
+        try { wireRailFlyouts(target); } catch { /* ignore */ }
+        // A plugin's node that arrived before its renderer (server-rendered,
+        // or drawn before installAll finished) becomes the real thing.
+        try { this.renderer.upgradePlaceholders?.(target); } catch { /* ignore */ }
+        // One call covers every container marked data-sui-overflow="menu":
+        // tab bars, header extras, application toolbars.
+        try { wireOverflow(target); } catch { /* ignore */ }
+        try { wireMenuButtons(target); } catch { /* ignore */ }
+        // Live feeds marked .sui-autoscroll stick to their newest entry and
+        // surface a jump-to-latest arrow when the user scrolls up.
+        try { wireAutoScroll(target); } catch { /* ignore */ }
+        // RICHTEXT fields: toolbar, paste hygiene, and the hidden input that
+        // carries the HTML — plus a server value that a patch just changed.
+        try { wireRichText(target); } catch { /* ignore */ }
     }
 
     /** Applies a {@link UiPatch} via the renderer. Convenience wrapper. */
