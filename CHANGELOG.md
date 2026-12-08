@@ -21,6 +21,21 @@ fresh empty one, so nothing has to be moved by hand at release time.
 
 ## [Unreleased]
 
+### Fixed
+
+- **A page no longer goes deaf without notice when its stream is lost.** A
+  stream that receives nothing for 60 s — not even a heartbeat comment — is
+  closed and marked `errored` (a connection that hung on a locked phone used
+  to stay "open" forever); `SuiEventBus.setStreamStaleAfter(ms)` changes the
+  limit, `0` switches it off. An idle stream that ends without the bus closing
+  it is now reported as `errored` instead of vanishing from the registry, so a
+  stream-state listener can tell the user. Streams closed on purpose (leaving
+  the page, a POST taking over the channel) are still not reported.
+- **A RICHTEXT field in a dialog posts what was typed.** The bus wired such
+  fields only inside its root, and dialogs live outside it, so the form sent
+  the HTML first served. The dialog host now gets the same post-render
+  enhancement as the root.
+
 ## [0.4.4] - 2026-09-25
 
 ### Added

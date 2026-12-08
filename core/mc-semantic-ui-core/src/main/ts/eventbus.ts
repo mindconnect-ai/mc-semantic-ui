@@ -185,6 +185,13 @@ export interface StreamHandle {
      * replays only the events that arrived in between. 0 = no events seen.
      */
     lastSeq: number;
+    /**
+     * When anything last arrived on this stream ({@code Date.now()}),
+     * heartbeat comments included. An open stream that stays silent for
+     * longer than the bus's stale limit is taken for dead and marked
+     * {@code errored}; see {@link SuiEventBus#setStreamStaleAfter}.
+     */
+    lastActivityAt: number;
     /** Cancels the underlying fetch reader. */
     abort: () => void;
 }
@@ -316,6 +323,13 @@ export class SuiEventBus {
     /** DOM id of the toast element that shows the "Agent running…" indicator. */
     /** How long a finished stream stays listed before it is dropped. */
     private static readonly STREAM_REAP_DELAY_MS = 5000;
+    /** How often the watchdog looks for streams that went silent. */
+    private static readonly STREAM_WATCHDOG_INTERVAL_MS = 10_000;
+    /** Silence after which an open stream counts as lost; 0 = never. */
+    private streamStaleAfterMs = 60_000;
+    private streamWatchdog: ReturnType<typeof setInterval> | null = null;
+    private lastWatchdogTick = 0;
+    private watchdogGraceUntil = 0;
 
     private readonly streamStateListeners: StreamStateListener[] = [];
     /** Pending removals of finished streams, keyed by channel. */
@@ -505,6 +519,21 @@ export class SuiEventBus {
      */
     setLoadingPolicy(policy: LoadingPolicy): this {
         this.loadingPolicy = policy;
+        return this;
+    }
+
+    /**
+     * How long an open stream may stay silent — no event, no heartbeat
+     * comment — before the bus takes it for dead: it closes the connection,
+     * marks the stream {@code errored} and tells the stream-state listeners.
+     * A connection that hangs without ending (a phone that locked its screen,
+     * a proxy that dropped the socket) otherwise leaves the page deaf without
+     * anyone noticing. Default 60 s, comfortably above a server heartbeat of
+     * 20–30 s; {@code 0} switches the check off.
+     */
+    setStreamStaleAfter(ms: number): this {
+        this.streamStaleAfterMs = Math.max(0, ms);
+        this.updateStreamWatchdog();
         return this;
     }
 
@@ -833,6 +862,7 @@ export class SuiEventBus {
             bufferedEvents: [],
             pageAttached: true,          // opened because the page named it
             lastSeq: 0,
+            lastActivityAt: Date.now(),
             abort: () => abortController.abort(),
         };
         // Registered before the request goes out, not once the response is
@@ -854,14 +884,15 @@ export class SuiEventBus {
                 signal: abortController.signal,
             });
         } catch (err) {
-            this.discardStream(handle);
-            this.notifyStreamState();
+            // Reported, not dropped: the page names this stream and now has
+            // none. The reaper clears the slot; the next applyPage reopens it.
+            this.loseStream(handle);
+            if (isAbort(err)) return;   // closed on purpose, or by the watchdog
             throw err;
         }
         if (!res.ok || !res.body) {
             console.warn(`SuiEventBus: reconnect ${entry.channelId} got`, res.status);
-            this.discardStream(handle);
-            this.notifyStreamState();
+            this.loseStream(handle);
             return;
         }
 
@@ -1016,6 +1047,7 @@ export class SuiEventBus {
      * block the reconnect meant to replace it.
      */
     private notifyStreamState(): void {
+        this.updateStreamWatchdog();
         for (const handle of this.streams.values()) {
             if (handle.state === "completed" || handle.state === "errored") {
                 this.scheduleReap(handle);
@@ -1028,6 +1060,61 @@ export class SuiEventBus {
             } catch (err) {
                 // A broken listener must never break the stream machinery.
                 console.error("SuiEventBus: stream-state listener failed", err);
+            }
+        }
+    }
+
+    private isOpen(handle: StreamHandle): boolean {
+        return handle.state === "idle" || handle.state === "running";
+    }
+
+    /**
+     * Marks a stream that ended without anyone closing it as {@code errored}
+     * and tells the listeners — unless it has left the registry or a
+     * successor holds its slot, which means it was closed on purpose. It
+     * stays listed until the reaper takes it, so the application sees the
+     * page lose its stream instead of the stream silently vanishing.
+     */
+    private loseStream(handle: StreamHandle): void {
+        if (this.streams.get(handle.channelId) !== handle || !this.isOpen(handle)) return;
+        handle.state = "errored";
+        try { handle.abort(); } catch { /* already gone */ }
+        this.notifyStreamState();
+    }
+
+    /** Runs the watchdog while an open stream exists, and only then. */
+    private updateStreamWatchdog(): void {
+        const wanted = this.streamStaleAfterMs > 0
+            && Array.from(this.streams.values()).some(h => this.isOpen(h));
+        if (wanted && this.streamWatchdog === null) {
+            this.lastWatchdogTick = Date.now();
+            this.streamWatchdog = setInterval(() => this.checkStaleStreams(),
+                SuiEventBus.STREAM_WATCHDOG_INTERVAL_MS);
+            // Node only: the check alone must not keep a process alive.
+            (this.streamWatchdog as { unref?: () => void }).unref?.();
+        } else if (!wanted && this.streamWatchdog !== null) {
+            clearInterval(this.streamWatchdog);
+            this.streamWatchdog = null;
+        }
+    }
+
+    /**
+     * Takes every open stream that has been silent past the stale limit for
+     * dead. A tick that comes far too late means the page itself was frozen
+     * (a locked phone, a suspended tab): its streams had no chance to read
+     * what may be waiting for them, so the verdict waits one more tick.
+     */
+    private checkStaleStreams(): void {
+        const now = Date.now();
+        if (now - this.lastWatchdogTick > 3 * SuiEventBus.STREAM_WATCHDOG_INTERVAL_MS) {
+            this.watchdogGraceUntil = now + SuiEventBus.STREAM_WATCHDOG_INTERVAL_MS;
+        }
+        this.lastWatchdogTick = now;
+        if (now < this.watchdogGraceUntil) return;
+        for (const handle of Array.from(this.streams.values())) {
+            if (this.isOpen(handle) && now - handle.lastActivityAt >= this.streamStaleAfterMs) {
+                console.warn(`SuiEventBus: stream ${handle.channelId} silent for ${now - handle.lastActivityAt} ms, taken for lost`);
+                this.loseStream(handle);
             }
         }
     }
@@ -1119,6 +1206,10 @@ export class SuiEventBus {
         host.setAttribute?.("data-sui-live", "");
         // inScope() consults this so events from within dialogs are handled.
         this.dialogListenerHost = host;
+        // And the enhancers cover it, like the root: a host made anew after
+        // the observer started is watched from now on (observing a target
+        // twice only renews its options).
+        this.autoObserver?.observe(host, { childList: true, subtree: true });
         return host;
     }
 
@@ -1154,6 +1245,12 @@ export class SuiEventBus {
     // changes — after a mount, a patch, an SSR hydrate, anything. They're all
     // idempotent, so re-running is cheap and safe. The standalone functions stay
     // exported for apps that render without a bus.
+    //
+    // The dialog host is watched and enhanced the same way: it sits outside the
+    // root, and a RICHTEXT field in a dialog that nobody wires posts the HTML it
+    // was served, whatever was typed. Two buses on one page share that host and
+    // both enhance it, as both listen on it; the enhancers being idempotent,
+    // the second pass finds nothing left to do.
 
     private autoObserver: MutationObserver | null = null;
     private enhanceScheduled = false;
@@ -1166,7 +1263,15 @@ export class SuiEventBus {
     }
 
     private observeForEnhance(): void {
-        this.autoObserver?.observe(this.root, { childList: true, subtree: true });
+        for (const target of this.enhanceTargets()) {
+            this.autoObserver?.observe(target, { childList: true, subtree: true });
+        }
+    }
+
+    /** The root, and the dialog host unless the root already contains it. */
+    private enhanceTargets(): HTMLElement[] {
+        const host = this.dialogListenerHost;
+        return host && !this.root.contains?.(host) ? [this.root, host] : [this.root];
     }
 
     private scheduleEnhance(): void {
@@ -1183,37 +1288,43 @@ export class SuiEventBus {
         else setTimeout(run, 0);
     }
 
-    /** Runs the idempotent post-render enhancers over the bus's root. */
+    /** Runs the idempotent post-render enhancers over the bus's root and its dialog host. */
     private enhance(): void {
-        try { restoreMenuState(this.root); } catch { /* ignore */ }
-        // Rail fly-outs and tooltips: reachable by pointer, keyboard and touch,
-        // and not clipped by a scrolling rail.
-        try { wireRailFlyouts(this.root); } catch { /* ignore */ }
-        // A plugin's node that arrived before its renderer (server-rendered,
-        // or drawn before installAll finished) becomes the real thing.
-        try { this.renderer.upgradePlaceholders?.(this.root); } catch { /* ignore */ }
-        // One call covers every container marked data-sui-overflow="menu":
-        // tab bars, header extras, application toolbars.
-        try { wireOverflow(this.root); } catch { /* ignore */ }
-        try { wireMenuButtons(this.root); } catch { /* ignore */ }
+        for (const target of this.enhanceTargets()) this.enhanceWithin(target);
         // Drawers: handle, minimize, close, Escape, resize — and the user's
         // changes reported to the server through onStateChange / onClose.
+        // Document-wide, so once.
         try {
             wireDrawers(
                 (drawer, state, closed) => this.drawerChanged(drawer, state, closed),
                 (group, drawer) => this.stackChanged(group, drawer));
         } catch { /* ignore */ }
-        // Live feeds marked .sui-autoscroll stick to their newest entry and
-        // surface a jump-to-latest arrow when the user scrolls up.
-        try { wireAutoScroll(this.root); } catch { /* ignore */ }
-        // RICHTEXT fields: toolbar, paste hygiene, and the hidden input that
-        // carries the HTML — plus a server value that a patch just changed.
-        try { wireRichText(this.root); } catch { /* ignore */ }
         // The DOM changed: a stream event that waited for its target may
         // have one now.
         for (const handle of this.streams.values()) {
             if (handle.bufferedEvents.length > 0) void this.flushBuffered(handle);
         }
+    }
+
+    /** The enhancers that work on one container. */
+    private enhanceWithin(target: HTMLElement): void {
+        try { restoreMenuState(target); } catch { /* ignore */ }
+        // Rail fly-outs and tooltips: reachable by pointer, keyboard and touch,
+        // and not clipped by a scrolling rail.
+        try { wireRailFlyouts(target); } catch { /* ignore */ }
+        // A plugin's node that arrived before its renderer (server-rendered,
+        // or drawn before installAll finished) becomes the real thing.
+        try { this.renderer.upgradePlaceholders?.(target); } catch { /* ignore */ }
+        // One call covers every container marked data-sui-overflow="menu":
+        // tab bars, header extras, application toolbars.
+        try { wireOverflow(target); } catch { /* ignore */ }
+        try { wireMenuButtons(target); } catch { /* ignore */ }
+        // Live feeds marked .sui-autoscroll stick to their newest entry and
+        // surface a jump-to-latest arrow when the user scrolls up.
+        try { wireAutoScroll(target); } catch { /* ignore */ }
+        // RICHTEXT fields: toolbar, paste hygiene, and the hidden input that
+        // carries the HTML — plus a server value that a patch just changed.
+        try { wireRichText(target); } catch { /* ignore */ }
     }
 
     /** Applies a {@link UiPatch} via the renderer. Convenience wrapper. */
@@ -2288,6 +2399,7 @@ export class SuiEventBus {
             bufferedEvents: [],
             pageAttached: true,          // started from the page that is showing
             lastSeq: 0,
+            lastActivityAt: Date.now(),
             abort: () => abortController.abort(),
         };
         // A page that shows a session stream already holds a GET connection
@@ -2323,6 +2435,8 @@ export class SuiEventBus {
             while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
+                // Anything counts as a sign of life, a heartbeat comment too.
+                handle.lastActivityAt = Date.now();
                 buf += decoder.decode(value, { stream: true });
                 const events = buf.split(/\r?\n\r?\n/);
                 buf = events.pop() ?? "";
@@ -2370,13 +2484,13 @@ export class SuiEventBus {
             // Mark the stream completed if it wasn't already errored; status
             // toast picks this up on its next update.
             if (handle.state === "running") handle.state = "completed";
-            // An idle stream that ends carries nothing to report. Drop it, or
-            // its registry entry would block the reconnect that replaces it.
-            // Only its own entry, though: the stream may have ended because a
-            // successor took the slot and aborted it.
-            if (handle.state === "idle" && this.streams.get(handle.channelId) === handle) {
-                this.streams.delete(handle.channelId);
-            }
+            // An idle stream that ends while it still holds its slot was not
+            // closed on purpose — discardStream and a successor both take the
+            // slot first — so the page has lost it: report it as errored
+            // rather than drop it, or the page would go deaf unnoticed. The
+            // entry does not block a reconnect: reconnectMissingStreams
+            // replaces errored handles, and the reaper clears it meanwhile.
+            this.loseStream(handle);
             this.notifyStreamState();
         }
     }

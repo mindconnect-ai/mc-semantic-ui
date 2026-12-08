@@ -8,7 +8,7 @@
  * hand. Runs against the compiled output in target/ts-dist, like the other
  * TypeScript tests.
  */
-import { test, describe, beforeEach } from "node:test";
+import { test, describe, beforeEach, afterEach, mock } from "node:test";
 import assert from "node:assert/strict";
 import { fileURLToPath } from "node:url";
 import path from "node:path";
@@ -111,6 +111,8 @@ describe("SuiEventBus stream lifecycle", () => {
             .setHistoryEnabled(false)
             .setLoadingPolicy("manual");
     });
+
+    afterEach(() => mock.timers.reset());
 
     test("a reconnect is registered before its response arrives, so a second render opens no second connection", async () => {
         bus.applyPage(page("msg-list-1"));
@@ -223,5 +225,99 @@ describe("SuiEventBus stream lifecycle", () => {
         bus.applyPage(page("msg-list-1"));
         await settle();
         assert.equal(requests.length, 2);
+    });
+    // ── A lost stream is reported, a closed one is not ──────────────────────
+
+    /** Every state the listeners were told about, per channel. */
+    function recordStates() {
+        const seen = [];
+        bus.onStreamStateChange(list => { for (const h of list) seen.push(`${h.channelId}:${h.state}`); });
+        return seen;
+    }
+
+    /** Moves the mocked clock on in watchdog-sized steps, so each tick sees its own time. */
+    async function advance(ms) {
+        for (let t = 0; t < ms; t += 10_000) { mock.timers.tick(10_000); await settle(); }
+    }
+
+    test("a stream that goes silent is closed and reported errored after a minute", async () => {
+        mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+        bus.applyPage(page("msg-list-1"));
+        await settle();
+        requests[0].respond();
+        await settle();
+        await advance(50_000);
+        assert.deepEqual(handles(bus), [{ channelId: "msg-list-1", state: "idle" }]);
+        await advance(20_000);
+        assert.equal(requests[0].aborted, true, "the hung connection is closed");
+        assert.deepEqual(handles(bus), [{ channelId: "msg-list-1", state: "errored" }],
+            "still listed, so the application can tell the page lost it");
+    });
+
+    test("heartbeat comments keep a quiet stream alive", async () => {
+        mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+        bus.applyPage(page("msg-list-1"));
+        await settle();
+        requests[0].respond();
+        await settle();
+        for (let i = 0; i < 12; i++) {                 // two minutes of 10 s heartbeats
+            requests[0].write(":hb\n\n");
+            await settle();
+            await advance(10_000);
+        }
+        assert.equal(requests[0].aborted, false);
+        assert.deepEqual(handles(bus), [{ channelId: "msg-list-1", state: "idle" }]);
+    });
+
+    test("a frozen page gets one more tick before its streams are judged", async () => {
+        mock.timers.enable({ apis: ["setInterval", "Date"], now: 1_000_000 });
+        bus.applyPage(page("msg-list-1"));
+        await settle();
+        requests[0].respond();
+        await settle();
+        mock.timers.setTime(Date.now() + 120_000);    // the phone slept for two minutes
+        await advance(10_000);
+        assert.deepEqual(handles(bus), [{ channelId: "msg-list-1", state: "idle" }]);
+        requests[0].write(":hb\n\n");               // what waited on the socket
+        await settle();
+        await advance(10_000);
+        assert.deepEqual(handles(bus), [{ channelId: "msg-list-1", state: "idle" }]);
+    });
+
+    test("an idle stream that ends on its own is reported errored, not dropped", async () => {
+        bus.applyPage(page("msg-list-1"));
+        await settle();
+        requests[0].respond();
+        await settle();
+        requests[0].end();                             // the server or the network closed it
+        await settle();
+        assert.deepEqual(handles(bus), [{ channelId: "msg-list-1", state: "errored" }]);
+        bus.applyPage(page("msg-list-1"));             // the next render reopens it
+        await settle();
+        assert.equal(requests.length, 2);
+        assert.deepEqual(handles(bus), [{ channelId: "msg-list-1", state: "idle" }]);
+    });
+
+    test("a stream closed on purpose is not reported as lost", async () => {
+        const seen = recordStates();
+        bus.applyPage(page("msg-list-1"));
+        await settle();
+        requests[0].respond();
+        await settle();
+        bus.applyPage(page());                         // leaving the page closes it
+        await settle();
+        bus.applyPage(page("msg-list-1"));
+        await settle();
+        requests[1].respond();
+        await settle();
+        const posting = bus.dispatch({ url: "/chat", behavior: "STREAM", method: "POST" });
+        await settle();
+        requests[2].respond("msg-list-1");             // a successor takes the slot
+        await posting;
+        await settle();
+        assert.equal(requests[0].aborted, true);
+        assert.equal(requests[1].aborted, true);
+        assert.deepEqual(seen.filter(s => s.endsWith(":errored")), []);
+        assert.deepEqual(handles(bus), [{ channelId: "msg-list-1", state: "running" }]);
     });
 });
