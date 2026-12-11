@@ -38,7 +38,7 @@ Keep `SuiServerRendererTest` green — it locks the SSR markup for every node.
 
 ## Modules
 
-Libraries live under `core/`, `ext/` and `javafx/`; everything else is an
+Libraries live under `core/`, `endpoint/`, `ext/` and `javafx/`; everything else is an
 application. A node type and the ability to render it belong together, so the
 core owns only the types it can draw itself — anything needing its own painter
 is an extension.
@@ -50,6 +50,15 @@ else wants. The artifactIds are unchanged — the coordinates on Maven Central d
 not move with the directory.
 
 - `core/mc-semantic-ui-core` — `UiNode` model + dual renderer (the heart)
+- `endpoint/mc-semantic-ui-endpoint` — UI endpoints written once, with no web
+  framework: `UiRoute`, `UiRequest`, `UiResponse`, `UiRouter` (request in,
+  response out, no HTTP). One adapter module per host mounts the routes:
+  `endpoint/mc-semantic-ui-endpoint-spring` (Spring MVC, as a `RouterFunction`)
+  and `endpoint/mc-semantic-ui-endpoint-jdk` (the JDK's `HttpServer`, for tests
+  and demos). `endpoint/mc-semantic-ui-endpoint-processor` is the annotation
+  processor that writes `XRoutes` from an `@UiEndpoint` class; it knows the
+  annotations by name only and must stay free of dependencies. The neutral
+  module must stay free of Spring and the servlet API
 - `javafx/mc-semantic-ui-javafx` — third renderer, a JavaFX desktop client;
   it paints the whole vocabulary bar one. `javafx/mc-semantic-ui-javafx-iframe`
   adds that one, `iframe`, alone: it needs `javafx-web`'s per-platform WebKit,
@@ -102,9 +111,14 @@ it via `relativePath`. Libraries (`core`, `extensions`) stay Spring-free — the
 BOM only manages versions; app modules add their own starters.
 
 The whole repo shares one version (SemVer; pre-1.0 — breaking changes may land
-in a minor); `main` always carries the next `-SNAPSHOT`. Keep it that way — the
-release workflow rewrites the version across every pom, so a module that drifts
-out of step breaks it. Released versions go to Maven Central, see
+in a minor); `main` always carries the next `-SNAPSHOT`. Every pom declares it
+as `${revision}${sha1}${changelist}`; the parent pom defines `revision` and
+`changelist` once, and `sha1` is a checkout's branch suffix
+(`./after-branch-creation.sh`, so branches do not overwrite each other's
+snapshot in `~/.m2`). Never write a literal version into a pom: the release
+workflow sets the version in the parent pom alone (`./set-version.sh`), so a
+module with a version of its own would be left behind. Released versions go to
+Maven Central, see
 [RELEASING.md](RELEASING.md).
 
 ## Conventions

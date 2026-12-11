@@ -1,0 +1,395 @@
+package ai.mindconnect.ui.endpoint.spring;
+
+import ai.mindconnect.ui.endpoint.UiEventSink;
+import ai.mindconnect.ui.endpoint.UiRequest;
+import ai.mindconnect.ui.endpoint.UiResponse;
+import ai.mindconnect.ui.endpoint.UiRoute;
+import ai.mindconnect.ui.endpoint.UiRouter;
+import ai.mindconnect.ui.endpoint.UiSession;
+import ai.mindconnect.ui.endpoint.UiUploadedFile;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import jakarta.servlet.http.HttpServletRequest;
+import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpSession;
+import jakarta.servlet.http.Part;
+import org.springframework.http.ContentDisposition;
+import org.springframework.http.HttpHeaders;
+import org.springframework.http.HttpMethod;
+import org.springframework.http.HttpStatus;
+import org.springframework.http.HttpStatusCode;
+import org.springframework.http.MediaType;
+import org.springframework.util.MultiValueMap;
+import org.springframework.web.multipart.MultipartFile;
+import org.springframework.web.multipart.MultipartHttpServletRequest;
+import org.springframework.web.servlet.ModelAndView;
+import org.springframework.web.servlet.function.RequestPredicates;
+import org.springframework.web.servlet.function.RouterFunction;
+import org.springframework.web.servlet.function.RouterFunctions;
+import org.springframework.web.servlet.function.ServerRequest;
+import org.springframework.web.servlet.function.ServerResponse;
+import org.springframework.web.util.WebUtils;
+
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+
+/**
+ * Mounts every route of a {@link UiRouter} on Spring MVC, as one
+ * {@link RouterFunction}. Declare the result as a bean (the auto-configuration
+ * does) and the routes are served beside the application's controllers, behind
+ * the same security filters and interceptors.
+ *
+ * <p>This is the only place that knows both sides: it reads a
+ * {@link UiRequest} out of the servlet request and writes each kind of
+ * {@link UiResponse} back as HTTP.
+ */
+public final class UiEndpointRouterFunction {
+
+    private UiEndpointRouterFunction() {
+    }
+
+    public static RouterFunction<ServerResponse> of(UiRouter router) {
+        return of(router, List.of());
+    }
+
+    /**
+     * @return the routes as a router function; one that matches nothing when the router has no routes
+     */
+    public static RouterFunction<ServerResponse> of(UiRouter router, List<UiRequestCustomizer> customizers) {
+        return of(router, customizers, null);
+    }
+
+    /**
+     * @param mapper reads request bodies; the application's own, so that records are read the way its
+     *               controllers read them. Null for the framework's default.
+     */
+    public static RouterFunction<ServerResponse> of(UiRouter router, List<UiRequestCustomizer> customizers,
+                                                    ObjectMapper mapper) {
+        RouterFunction<ServerResponse> all = request -> java.util.Optional.empty();
+        // The first match wins here, so the more literal path goes first:
+        // /agents/new must be asked before /agents/{name}.
+        var routes = new ArrayList<>(router.routes());
+        routes.sort(java.util.Comparator.comparingInt((UiRoute route) -> route.names().size()));
+        for (UiRoute route : routes) {
+            var predicate = RequestPredicates.method(HttpMethod.valueOf(route.method()))
+                    .and(RequestPredicates.path(route.path()));
+            all = all.and(RouterFunctions.route(predicate,
+                    request -> write(request, router.dispatch(read(route, request, customizers, mapper)))));
+        }
+        return all;
+    }
+
+    // ── request ───────────────────────────────────────────────────────────
+
+    private static UiRequest read(UiRoute route, ServerRequest request, List<UiRequestCustomizer> customizers,
+                                  ObjectMapper mapper) throws Exception {
+        HttpServletRequest http = request.servletRequest();
+        var builder = UiRequest.of(route)
+                .path(request.pathVariables())
+                .query(request.params())
+                .user(http.getUserPrincipal())
+                .locale(http.getLocale())
+                .session(new HttpUiSession(http))
+                .mapper(mapper);
+
+        MediaType type = request.headers().contentType().orElse(null);
+        if (type != null && type.isCompatibleWith(MediaType.MULTIPART_FORM_DATA)) {
+            builder.fields(request.params());
+            builder.uploads(uploads(request));
+        } else if (type != null && type.isCompatibleWith(MediaType.APPLICATION_FORM_URLENCODED)) {
+            builder.fields(request.params());
+        } else if (type != null && (type.isCompatibleWith(MediaType.APPLICATION_JSON)
+                || type.getSubtype().endsWith("+json"))) {
+            builder.json(request.body(String.class));
+        }
+        for (UiRequestCustomizer customizer : customizers) {
+            customizer.customize(http, builder);
+        }
+        return builder.build();
+    }
+
+    private static List<UiUploadedFile> uploads(ServerRequest request) throws Exception {
+        var files = new ArrayList<UiUploadedFile>();
+        // Where a MultipartResolver has been at work (Spring Boot's default) the files are
+        // on Spring's request; the plain servlet parts are the fallback.
+        var resolved = WebUtils.getNativeRequest(request.servletRequest(), MultipartHttpServletRequest.class);
+        if (resolved != null) {
+            resolved.getMultiFileMap().forEach((field, all) -> {
+                for (MultipartFile file : all) {
+                    files.add(new UiUploadedFile(field, file.getOriginalFilename(), file.getContentType(),
+                            file.getSize(), file::getInputStream));
+                }
+            });
+            return files;
+        }
+        request.multipartData().forEach((field, all) -> {
+            for (Part part : all) {
+                // A part without a file name is an ordinary field; those are in the form.
+                if (part.getSubmittedFileName() == null) continue;
+                files.add(new UiUploadedFile(field, part.getSubmittedFileName(), part.getContentType(),
+                        part.getSize(), part::getInputStream));
+            }
+        });
+        return files;
+    }
+
+    /**
+     * The servlet session behind {@link UiSession}. It is created only when
+     * the logic first asks for a value, so an endpoint that keeps no state
+     * costs no session.
+     */
+    private record HttpUiSession(HttpServletRequest http) implements UiSession {
+
+        @Override
+        @SuppressWarnings("unchecked")
+        public <T> T get(String key, Supplier<T> create) {
+            HttpSession session = http.getSession(true);
+            synchronized (WebUtils.getSessionMutex(session)) {
+                Object value = session.getAttribute(key);
+                if (value == null) {
+                    value = create.get();
+                    session.setAttribute(key, value);
+                }
+                return (T) value;
+            }
+        }
+
+        @Override
+        public void remove(String key) {
+            HttpSession session = http.getSession(false);
+            if (session != null) session.removeAttribute(key);
+        }
+    }
+
+    // ── response ──────────────────────────────────────────────────────────
+
+    private static ServerResponse write(ServerRequest request, UiResponse response) throws Exception {
+        return switch (response) {
+            case UiResponse.Page page -> ServerResponse.ok()
+                    .contentType(wantsHtml(request) ? MediaType.TEXT_HTML : MediaType.APPLICATION_JSON)
+                    .body(page.page());
+            case UiResponse.Patch patch -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).body(patch.patch());
+            case UiResponse.Text text -> text(text);
+            case UiResponse.NotFound notFound -> text(HttpStatus.NOT_FOUND, notFound.message());
+            case UiResponse.TooLarge tooLarge -> text(HttpStatus.PAYLOAD_TOO_LARGE, tooLarge.message());
+            case UiResponse.Unavailable unavailable -> text(HttpStatus.SERVICE_UNAVAILABLE, unavailable.message());
+            case UiResponse.Failed failed -> text(HttpStatus.INTERNAL_SERVER_ERROR, failed.message());
+            case UiResponse.Forbidden forbidden -> text(HttpStatus.FORBIDDEN, forbidden.message());
+            case UiResponse.Unauthorized unauthorized -> ServerResponse.status(HttpStatus.UNAUTHORIZED).build();
+            case UiResponse.Invalid invalid -> text(HttpStatus.BAD_REQUEST, invalid.message());
+            // 303, so the browser and fetch() follow with a GET whatever the verb was.
+            case UiResponse.Navigate navigate -> ServerResponse.seeOther(URI.create(navigate.url())).build();
+            case UiResponse.File file -> file(file);
+            case UiResponse.Stream stream -> new StreamResponse(stream);
+        };
+    }
+
+    /**
+     * Whether the client would rather have the page as HTML than as JSON: a
+     * browser loading the address, as opposed to the SPA fetching it. Router
+     * functions do not negotiate this themselves, so it is decided here, by
+     * whichever of the two the Accept header names first. HTML is rendered by
+     * {@code UiPageHtmlMessageConverter}; without it Spring answers 406.
+     */
+    private static boolean wantsHtml(ServerRequest request) {
+        var accepted = new ArrayList<>(request.headers().accept());
+        org.springframework.util.MimeTypeUtils.sortBySpecificity(accepted);
+        for (MediaType type : accepted) {
+            if (type.isWildcardType()) continue;
+            if (type.isCompatibleWith(MediaType.TEXT_HTML)) return true;
+            if (type.isCompatibleWith(MediaType.APPLICATION_JSON)) return false;
+        }
+        return false;
+    }
+
+    /** A status with its reason as plain text; with no reason, a status and nothing else. */
+    private static ServerResponse text(HttpStatus status, String message) {
+        if (message == null || message.isEmpty()) return ServerResponse.status(status).build();
+        return ServerResponse.status(status).contentType(MediaType.TEXT_PLAIN).build((http, out) -> {
+            out.setCharacterEncoding("UTF-8");
+            out.getWriter().write(message);
+            return null;
+        });
+    }
+
+    private static ServerResponse file(UiResponse.File file) throws Exception {
+        var disposition = file.attachment() ? ContentDisposition.attachment() : ContentDisposition.inline();
+        var builder = ServerResponse.ok()
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        disposition.filename(file.name(), StandardCharsets.UTF_8).build().toString())
+                // The type is the one the endpoint named: a browser must not guess another from the bytes.
+                .header("X-Content-Type-Options", "nosniff")
+                .contentType(mediaType(file.contentType(), MediaType.APPLICATION_OCTET_STREAM));
+        if (file.size() >= 0) builder.contentLength(file.size());
+        // Copied straight to the response: no message converter has to be configured for it.
+        return builder.build((request, response) -> {
+            file.content().writeTo(response.getOutputStream());
+            return null;
+        });
+    }
+
+    private static ServerResponse text(UiResponse.Text text) {
+        MediaType type = mediaType(text.contentType(), MediaType.TEXT_PLAIN);
+        if (type.getCharset() == null) type = new MediaType(type, StandardCharsets.UTF_8);
+        byte[] bytes = (text.text() == null ? "" : text.text()).getBytes(type.getCharset());
+        return ServerResponse.ok().contentType(type).contentLength(bytes.length).build((request, response) -> {
+            response.getOutputStream().write(bytes);
+            return null;
+        });
+    }
+
+    /** The media type a response names; {@code fallback} when it names none, or one that cannot be read. */
+    private static MediaType mediaType(String contentType, MediaType fallback) {
+        if (contentType == null || contentType.isBlank()) return fallback;
+        try {
+            return MediaType.parseMediaType(contentType);
+        } catch (IllegalArgumentException unreadable) {
+            return fallback;
+        }
+    }
+
+    /**
+     * A stream as server-sent events. Spring's own SSE response does the
+     * asynchronous part; this adds the headers the client reads the stream's
+     * identity from, which that response has no place for.
+     */
+    private static final class StreamResponse implements ServerResponse {
+
+        private final UiResponse.Stream stream;
+        private final ServerResponse sse;
+
+        StreamResponse(UiResponse.Stream stream) {
+            this.stream = stream;
+            // Zero: no timeout. A stream ends when one side says so, not when a clock does.
+            this.sse = ServerResponse.sse(builder -> {
+                var sink = new SseSink(builder);
+                // Spring holds the response headers back until something is written. A client
+                // waits for them to know the stream has started, and they carry the channel id,
+                // so a first sign of life goes out at once instead of with the first event.
+                sink.heartbeat();
+                stream.open().accept(sink);
+            }, Duration.ZERO);
+        }
+
+        @Override
+        public HttpStatusCode statusCode() {
+            return sse.statusCode();
+        }
+
+        @Override
+        @SuppressWarnings("removal")
+        public int rawStatusCode() {
+            return sse.statusCode().value();
+        }
+
+        @Override
+        public HttpHeaders headers() {
+            return sse.headers();
+        }
+
+        @Override
+        public MultiValueMap<String, jakarta.servlet.http.Cookie> cookies() {
+            return sse.cookies();
+        }
+
+        @Override
+        public ModelAndView writeTo(HttpServletRequest request, HttpServletResponse response, Context context)
+                throws jakarta.servlet.ServletException, java.io.IOException {
+            header(response, "Sui-Stream-Channel", stream.channelId());
+            header(response, "Sui-Stream-Label", stream.label());
+            header(response, "Sui-Stream-Return-Href", stream.returnHref());
+            return sse.writeTo(request, response, context);
+        }
+
+        private static void header(HttpServletResponse response, String name, String value) {
+            if (value != null) response.setHeader(name, value);
+        }
+    }
+
+    /** {@link UiEventSink} over Spring's SSE builder; one event at a time, from any thread. */
+    private static final class SseSink implements UiEventSink {
+
+        private final ServerResponse.SseBuilder sse;
+        private final List<Runnable> whenClosed = new ArrayList<>();
+        private boolean closed;
+
+        SseSink(ServerResponse.SseBuilder sse) {
+            this.sse = sse;
+            sse.onComplete(this::closed);
+            sse.onError(error -> closed());
+            sse.onTimeout(this::closed);
+        }
+
+        @Override
+        public void send(String event, Object data) {
+            write(event, null, data);
+        }
+
+        @Override
+        public void send(String event, long id, Object data) {
+            write(event, id, data);
+        }
+
+        private synchronized void write(String event, Long id, Object data) {
+            if (closed) return;
+            try {
+                if (event != null) sse.event(event);
+                if (id != null) sse.id(Long.toString(id));
+                sse.data(UiEventSink.text(data));
+            } catch (Exception clientGone) {
+                closed();
+            }
+        }
+
+        @Override
+        public synchronized void heartbeat() {
+            if (closed) return;
+            try {
+                sse.comment("heartbeat");
+                sse.send();
+            } catch (Exception clientGone) {
+                closed();
+            }
+        }
+
+        @Override
+        public void close() {
+            synchronized (this) {
+                if (closed) return;
+            }
+            try {
+                sse.complete();
+            } catch (Exception alreadyOver) {
+                // nothing left to end
+            }
+            closed();
+        }
+
+        @Override
+        public void onClose(Runnable callback) {
+            synchronized (this) {
+                if (!closed) {
+                    whenClosed.add(callback);
+                    return;
+                }
+            }
+            callback.run();
+        }
+
+        private void closed() {
+            List<Runnable> callbacks;
+            synchronized (this) {
+                if (closed) return;
+                closed = true;
+                callbacks = List.copyOf(whenClosed);
+                whenClosed.clear();
+            }
+            callbacks.forEach(Runnable::run);
+        }
+    }
+}

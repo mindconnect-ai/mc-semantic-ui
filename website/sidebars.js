@@ -116,6 +116,8 @@ const sidebars = {
           items: [
             'semantic-ui/quickstart-spring-boot',
             'semantic-ui/server-side-rendering',
+            'semantic-ui/endpoints',
+            'semantic-ui/endpoint-annotations',
             'semantic-ui/building-an-app',
             'semantic-ui/shop-demo',
             'semantic-ui/file-explorer-demo',
