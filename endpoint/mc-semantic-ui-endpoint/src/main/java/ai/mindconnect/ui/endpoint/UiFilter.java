@@ -20,4 +20,14 @@ package ai.mindconnect.ui.endpoint;
 public interface UiFilter {
 
     UiResponse filter(UiRequest request, UiHandler next) throws Exception;
+
+    /**
+     * {@code filter}, around the calls to some routes only; the others go
+     * straight on. For a filter that is added to the whole router — as every
+     * filter bean is — but belongs to one part of it:
+     * {@code UiFilter.only(route -> route.path().startsWith("/admin/"), layout)}.
+     */
+    static UiFilter only(java.util.function.Predicate<UiRoute> routes, UiFilter filter) {
+        return (request, next) -> routes.test(request.route()) ? filter.filter(request, next) : next.handle(request);
+    }
 }

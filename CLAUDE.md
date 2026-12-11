@@ -55,7 +55,10 @@ not move with the directory.
   response out, no HTTP). One adapter module per host mounts the routes:
   `endpoint/mc-semantic-ui-endpoint-spring` (Spring MVC, as a `RouterFunction`)
   and `endpoint/mc-semantic-ui-endpoint-jdk` (the JDK's `HttpServer`, for tests
-  and demos). The neutral module must stay free of Spring and the servlet API
+  and demos). `endpoint/mc-semantic-ui-endpoint-processor` is the annotation
+  processor that writes `XRoutes` from an `@UiEndpoint` class; it knows the
+  annotations by name only and must stay free of dependencies. The neutral
+  module must stay free of Spring and the servlet API
 - `javafx/mc-semantic-ui-javafx` — third renderer, a JavaFX desktop client;
   it paints the whole vocabulary bar one. `javafx/mc-semantic-ui-javafx-iframe`
   adds that one, `iframe`, alone: it needs `javafx-web`'s per-platform WebKit,

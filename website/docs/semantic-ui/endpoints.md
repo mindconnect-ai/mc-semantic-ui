@@ -38,6 +38,14 @@ deletes, exports, imports and runs *agents*. `AgentService` and `AgentPages`
 (which builds the `UiPage` trees) are the application's own classes and are not
 shown.
 
+:::tip
+The lines on this page can be generated: annotate a plain class and the
+annotation processor writes the route constants, typed trigger methods and
+`handle(...)` calls. See [Endpoints with annotations](./endpoint-annotations.md).
+This page describes what lies underneath, which is also what the generated code
+uses.
+:::
+
 ## Writing endpoints
 
 A group of endpoints that belong together implements `UiEndpoints`. It declares
@@ -126,12 +134,15 @@ Everything a handler can read:
 | Call | What it returns |
 |---|---|
 | `path("name")` | A value from the path, by the name it has in the template. |
+| `path("id", UUID.class)`, `query("page", int.class)` | The value as a number, boolean, `UUID` or enum. One that does not read as that is answered as invalid. An absent query value is `null`, or `0` / `false` for a primitive. |
 | `query("q")` | A value from the query string, or `null`. |
 | `query("q", "")` | The same with a fallback. |
 | `query("page", 1)` | A whole number; the fallback when absent or not a number. |
 | `queries("tag")` | Every value under that name; empty when none. |
 | `body(AgentForm.class)` | The JSON body or the form fields, read into the type. |
-| `form()` | The same data as flat name/value pairs (`Map<String, String>`); empty when nothing was sent. |
+| `form()` | The same data as flat name/value pairs (`Map<String, String>`); empty when nothing was sent. Of a form field sent several times it has the first value. |
+| `fields("tags")` | Every value a posted form has under that name, for a group of checkboxes or a multi-select. `body(Class)` reads such a field into a `List`, also when only one was ticked. |
+| `requireBody(AgentForm.class)` | Like `body`, for an endpoint that cannot do without one: nothing sent is answered as invalid instead of handing the handler a `null`. |
 | `uploads()` | The uploaded files as `List<UiUploadedFile>`; empty when none. |
 | `user()` | Who is signed in, as a `java.security.Principal`, or `null`. |
 | `value("tenant", String.class)` | A named value the host put in for this call, or `null`. |
@@ -191,7 +202,8 @@ Ordinary fields sent along with the files are in `form()`.
 | `UiResponse.page(optional)` | The page, or not found when the `Optional` is empty. | As `page` or `notFound`. |
 | `UiResponse.patch(patch)` | Changes to the page the user is looking at. | `200`, JSON. |
 | `UiResponse.notFound()` | What was asked for does not exist. | `404`. |
-| `UiResponse.forbidden()` | The user may not do this. | `403`. |
+| `UiResponse.forbidden()`, `forbidden(message)` | The user may not do this; optionally why. | `403`, with the message as plain text if there is one. |
+| `UiResponse.unauthorized()` | Nobody is signed in, and this needs somebody. | `401`. |
 | `UiResponse.invalid(message)` | What was sent cannot be used. For mistakes in the call itself; what a user typed wrong is better answered with a patch that marks the field. | `400` with the message as plain text. |
 | `UiResponse.navigate(url)` | Continue at another address. | `303` with `Location`, so the client follows with a GET whatever the verb was. |
 | `UiResponse.file(...)` | A file for the user to keep. | `200` with `Content-Disposition: attachment`. The content type is `application/octet-stream` when none is given. |
@@ -365,8 +377,25 @@ UiRequestCustomizer tenant() {
 ```
 
 A handler reads it with `request.value("tenant", String.class)`. A `null` value
-is left out. The customizer can also replace the user:
+is left out. A value can also be given as a supplier, by name or by type; it is
+then worked out only when a handler reads it, and once. Use that for what is
+costly or may refuse, such as resolving the caller:
+
+```java
+request.value(UserId.class, () -> users.require(http));   // read with request.value(UserId.class)
+```
+ The customizer can also replace the user:
 `request.user(richerPrincipal)`.
+
+Request bodies are read with the application's own `ObjectMapper` bean, so
+`body(Class)` sees a record the way a controller's `@RequestBody` does. (On
+other hosts, pass one with `builder.mapper(...)`; without, the framework uses a
+default mapper that ignores unknown properties.)
+
+At start-up the adapter logs a warning for every controller method that
+answers the same verb and path as a UI endpoint. The endpoint is asked first,
+so such a method is never called. That is what you want while a screen moves
+over, and worth knowing otherwise.
 
 A `UiRouterCustomizer` bean finishes the router after the endpoints and filters
 are in. It is the place to map exceptions with `onError`:
@@ -628,8 +657,24 @@ var router = new UiRouter()
 
 `layout.wrap` stands for the application's own code that puts a page into the
 shell with the navigation. Filters run in the order they were added, the first
-outermost. Because `UiResponse` is a sealed interface with one record per kind
-(`Page`, `Patch`, `NotFound`, `Forbidden`, `Invalid`, `Navigate`, `File`, `Stream`), a
+outermost.
+
+A filter added with `filter(...)` runs around **every** route of the router.
+When one router serves several parts of an application, a filter often belongs
+to one of them only, such as the layout of the admin screens. Give it to the
+group it belongs to, or narrow it by route:
+
+```java
+var router = new UiRouter()
+        .add(new AgentEndpoints(agents, pages, runs), adminLayout)   // around these routes only
+        .add(new RegistryEndpoints(registry));
+
+// or, for a filter that is added globally (every filter bean on Spring is):
+UiFilter.only(route -> route.path().startsWith("/admin/"), adminLayout)
+```
+
+Group filters run inside the global ones. Because `UiResponse` is a sealed interface with one record per kind
+(`Page`, `Patch`, `NotFound`, `Forbidden`, `Unauthorized`, `Invalid`, `Navigate`, `File`, `Stream`), a
 filter can look at what a handler answered and replace it.
 
 `onError` turns an exception thrown by a handler or a filter into a response:
@@ -734,6 +779,9 @@ framework. The two live side by side.
   triggers built from routes.
 - **[Server-side rendering](./server-side-rendering.md)**: how a page becomes
   HTML, and the hybrid markup that makes SPA mode possible.
+- **[Endpoints with annotations](./endpoint-annotations.md)**: the same
+  endpoints declared with `@UiEndpoint`, with typed trigger methods generated
+  at compile time.
 - **[File explorer demo](./file-explorer-demo.md)**: a complete application
-  whose endpoints are written this way (`FileExplorerEndpoints`), mounted on
+  whose endpoints run on this framework (`FileExplorerEndpoints`), mounted on
   Spring Boot.

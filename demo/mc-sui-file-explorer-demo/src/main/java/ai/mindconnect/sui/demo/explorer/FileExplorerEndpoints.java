@@ -1,12 +1,14 @@
 package ai.mindconnect.sui.demo.explorer;
 
 import ai.mindconnect.sui.demo.explorer.ui.ExplorerPage;
-import ai.mindconnect.ui.endpoint.UiEndpoints;
-import ai.mindconnect.ui.endpoint.UiRequest;
+import ai.mindconnect.ui.endpoint.UiEndpoint;
+import ai.mindconnect.ui.endpoint.UiGet;
+import ai.mindconnect.ui.endpoint.UiPost;
+import ai.mindconnect.ui.endpoint.UiQuery;
 import ai.mindconnect.ui.endpoint.UiResponse;
-import ai.mindconnect.ui.endpoint.UiRoute;
-import ai.mindconnect.ui.endpoint.UiRouter;
+import ai.mindconnect.ui.endpoint.UiUploadedFile;
 import ai.mindconnect.ui.model.UiForm;
+import ai.mindconnect.ui.model.UiPage;
 import ai.mindconnect.ui.model.UiPatch;
 import ai.mindconnect.ui.model.UiToast;
 import lombok.RequiredArgsConstructor;
@@ -18,55 +20,53 @@ import static ai.mindconnect.sui.demo.explorer.FileStorageService.parentOf;
 
 /**
  * The file explorer's endpoints, written against Semantic UI's endpoint
- * framework rather than Spring MVC: no annotations, no {@code ResponseEntity},
- * no {@code MultipartFile}. Spring only finds this class as a bean; the
- * endpoint adapter mounts the routes.
+ * framework rather than Spring MVC: no {@code ResponseEntity}, no
+ * {@code MultipartFile}. Spring only finds this class as a bean; the endpoint
+ * adapter mounts the routes.
  *
- * <p>The routes are constants because {@link ExplorerPage} builds its buttons
- * from them — the address a button calls and the address answered here are the
- * same object.
+ * <p>The annotation processor writes {@code FileExplorerRoutes} from this
+ * class. {@link ExplorerPage} builds its buttons from that — a button's
+ * trigger and the method it calls come from the same declaration.
  */
 @Component
+@UiEndpoint
 @RequiredArgsConstructor
-public class FileExplorerEndpoints implements UiEndpoints {
-
-    public static final UiRoute INDEX    = UiRoute.get("/");
-    public static final UiRoute LIST     = UiRoute.get("/files");
-    public static final UiRoute UPLOAD   = UiRoute.post("/files/upload").upload();
-    public static final UiRoute MKDIR    = UiRoute.post("/files/mkdir");
-    public static final UiRoute DELETE   = UiRoute.post("/files/delete");
-    public static final UiRoute DOWNLOAD = UiRoute.get("/files/download").download();
+public class FileExplorerEndpoints {
 
     private final FileStorageService storage;
 
-    @Override
-    public void register(UiRouter router) {
-        router.handle(INDEX, request -> UiResponse.navigate(LIST.url()));
-        router.handle(LIST, request -> UiResponse.page(folder(request.query("path", ""))));
-        router.handle(UPLOAD, this::upload);
-        router.handle(MKDIR, request -> mkdir(request.body(MkdirRequest.class)));
-        router.handle(DELETE, this::delete);
-        router.handle(DOWNLOAD, request ->
-                UiResponse.file(storage.fileForDownload(request.query("path")), null));
+    @UiGet
+    UiResponse index() {
+        return UiResponse.navigate(FileExplorerRoutes.LIST.url());
     }
 
-    private ai.mindconnect.ui.model.UiPage folder(String path) {
+    @UiGet("/files")
+    UiPage list(@UiQuery String path) {
+        return folder(path == null ? "" : path);
+    }
+
+    @UiGet(value = "/files/download", download = true)
+    UiResponse download(@UiQuery String path) {
+        return UiResponse.file(storage.fileForDownload(path), null);
+    }
+
+    private UiPage folder(String path) {
         return new ExplorerPage(path, storage.list(path)).render();
     }
 
     /** Stores the uploaded files in {@code path}; re-renders that folder with a toast. */
-    private UiResponse upload(UiRequest request) throws Exception {
-        String path = request.query("path", "");
+    @UiPost("/files/upload")
+    UiPage upload(@UiQuery String path, List<UiUploadedFile> files) throws Exception {
+        if (path == null) path = "";
         int count = 0;
-        for (var file : request.uploads()) {
+        for (var file : files) {
             if (file.size() == 0) continue;
             try (var in = file.content().open()) {
                 storage.store(path, file.name(), in);
             }
             count++;
         }
-        return UiResponse.page(folder(path)
-                .toast(UiToast.success(count == 1 ? "1 file uploaded." : count + " files uploaded.")));
+        return folder(path).toast(UiToast.success(count == 1 ? "1 file uploaded." : count + " files uploaded."));
     }
 
     /**
@@ -75,7 +75,8 @@ public class FileExplorerEndpoints implements UiEndpoints {
      * validation error (and the value the user typed) — the server-driven
      * validation flow; a valid name re-renders the whole folder.
      */
-    private UiResponse mkdir(MkdirRequest body) {
+    @UiPost("/files/mkdir")
+    UiResponse mkdir(MkdirRequest body) {
         String path = body.path() == null ? "" : body.path();
         String name = body.name() == null ? "" : body.name().strip();
         String error = validateFolderName(path, name);
@@ -100,12 +101,12 @@ public class FileExplorerEndpoints implements UiEndpoints {
     }
 
     /** Deletes the entry at {@code path}, then re-renders its parent folder. */
-    private UiResponse delete(UiRequest request) {
-        String path = request.query("path");
+    @UiPost("/files/delete")
+    UiPage delete(@UiQuery String path) {
         storage.delete(path);
-        return UiResponse.page(folder(parentOf(path)).toast(UiToast.info("Deleted.")));
+        return folder(parentOf(path)).toast(UiToast.info("Deleted."));
     }
 
-    /** Body of {@link #MKDIR}: the folder to create, and — from a hidden field — where. */
+    /** Body of {@link #mkdir}: the folder to create, and — from a hidden field — where. */
     public record MkdirRequest(String path, String name) {}
 }

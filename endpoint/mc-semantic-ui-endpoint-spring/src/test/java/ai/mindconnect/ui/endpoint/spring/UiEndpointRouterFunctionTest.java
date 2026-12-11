@@ -81,7 +81,9 @@ class UiEndpointRouterFunctionTest {
                     int[] counter = r.session().get("counter", () -> new int[1]);
                     return UiResponse.patch(UiPatch.of().toast(UiToast.success("n=" + ++counter[0])));
                 })
-                .handle(SECRET, r -> UiResponse.forbidden());
+                .handle(SECRET, r -> "why".equals(r.query("ask")) ? UiResponse.forbidden("Admins only")
+                        : "who".equals(r.query("ask")) ? UiResponse.unauthorized()
+                        : "bad".equals(r.query("ask")) ? UiResponse.invalid(null) : UiResponse.forbidden());
 
         var mapper = new ObjectMapper().findAndRegisterModules();
         mvc = MockMvcBuilders
@@ -115,7 +117,13 @@ class UiEndpointRouterFunctionTest {
     @Test
     void answersNotFoundForbiddenAndUnknownRoutes() throws Exception {
         mvc.perform(get("/agents/nobody").accept(MediaType.APPLICATION_JSON)).andExpect(status().isNotFound());
-        mvc.perform(get("/secret")).andExpect(status().isForbidden());
+        mvc.perform(get("/secret")).andExpect(status().isForbidden())
+                .andExpect(header().doesNotExist("Content-Type"));
+        mvc.perform(get("/secret?ask=why")).andExpect(status().isForbidden())
+                .andExpect(content().string("Admins only"));
+        mvc.perform(get("/secret?ask=who")).andExpect(status().isUnauthorized());
+        mvc.perform(get("/secret?ask=bad")).andExpect(status().isBadRequest())
+                .andExpect(header().doesNotExist("Content-Type"));
         mvc.perform(get("/no/such/route")).andExpect(status().isNotFound());
     }
 

@@ -50,7 +50,25 @@ class UiEndpointTomcatTest {
 
     @SpringBootConfiguration
     @EnableAutoConfiguration
+    @org.springframework.context.annotation.Import(OldController.class)
     static class App {
+        /** The application's mapper: the adapter must read bodies with it, not with its own. */
+        @Bean
+        com.fasterxml.jackson.databind.ObjectMapper applicationMapper() {
+            return new com.fasterxml.jackson.databind.ObjectMapper()
+                    .configure(com.fasterxml.jackson.databind.MapperFeature.ACCEPT_CASE_INSENSITIVE_PROPERTIES, true);
+        }
+
+        record Tagged(String name, java.util.List<String> tags) {
+        }
+
+        @Bean
+        UiEndpoints tags() {
+            return router -> router.handle(UiRoute.post("/tags"), r -> {
+                Tagged tagged = r.body(Tagged.class);
+                return UiResponse.patch(UiPatch.of().toast(UiToast.success(tagged.name() + " " + r.fields("tags"))));
+            });
+        }
         @Bean
         UiEndpoints endpoints() {
             return router -> router
@@ -64,6 +82,38 @@ class UiEndpointTomcatTest {
                     .handle(UiRoute.get("/missing"), r -> { throw new java.util.NoSuchElementException(); })
                     .onError(java.util.NoSuchElementException.class, e -> UiResponse.notFound());
         }
+    }
+
+    /** A controller on the address of a UI endpoint, as during a migration, and one on an address of its own. */
+    @org.springframework.web.bind.annotation.RestController
+    static class OldController {
+        @org.springframework.web.bind.annotation.PostMapping("/save")
+        String save() {
+            return "old";
+        }
+
+        @org.springframework.web.bind.annotation.GetMapping("/old")
+        String old() {
+            return "old";
+        }
+    }
+
+    @org.springframework.beans.factory.annotation.Autowired
+    java.util.List<org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping> mappings;
+
+    @Test
+    void saysWhichControllerMethodAnEndpointHasTakenThePlaceOf() {
+        assertEquals(java.util.List.of("POST /save is answered by a UI endpoint and by OldController#save;"
+                        + " the endpoint is asked first, the controller method is never called"),
+                UiEndpointAutoConfiguration.shadowed(router, mappings));
+    }
+
+    @Test
+    void keepsEveryValueOfAFormFieldAndReadsWithTheApplicationsMapper() throws Exception {
+        var form = client.send(to("/tags").header("Content-Type", "application/x-www-form-urlencoded")
+                .POST(HttpRequest.BodyPublishers.ofString("tags=a&tags=b&NAME=billing")).build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertTrue(form.body().contains("billing [a, b]"), form.body());
     }
 
     @LocalServerPort
@@ -80,7 +130,7 @@ class UiEndpointTomcatTest {
 
     @Test
     void theAutoConfigurationMountsTheEndpoints() throws Exception {
-        assertEquals(3, router.routes().size());
+        assertEquals(4, router.routes().size());
         assertEquals(404, client.send(to("/missing").build(), HttpResponse.BodyHandlers.discarding()).statusCode());
         var response = client.send(to("/save").header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"ada\"}")).build(), HttpResponse.BodyHandlers.ofString());
