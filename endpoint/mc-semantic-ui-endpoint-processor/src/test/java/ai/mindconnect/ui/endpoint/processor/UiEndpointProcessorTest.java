@@ -422,6 +422,53 @@ class UiEndpointProcessorTest {
         assertEquals(11, bound.routes().size());
     }
 
+    private static String one(String name) {
+        return "package demo; import ai.mindconnect.ui.endpoint.*; import ai.mindconnect.ui.model.*;"
+                + " @UiEndpoint(\"/" + name + "\") public class " + name + "Endpoints {"
+                + " @UiGet UiPatch list() { return null; } }";
+    }
+
+    private static String services(Path out) throws Exception {
+        return Files.readString(out.resolve("META-INF/services/ai.mindconnect.ui.endpoint.UiEndpointBinding"));
+    }
+
+    @Test
+    void keepsTheBindingsOfClassesAnIncrementalBuildDidNotCompile(@TempDir Path out) throws Exception {
+        assertEquals(List.of(), compile(out, "demo.OneEndpoints", one("One")));
+        assertEquals(List.of(), compile(out, "demo.TwoEndpoints", one("Two")));
+        assertEquals("demo.OneBinding\ndemo.TwoBinding\n", services(out));
+    }
+
+    @Test
+    void dropsTheBindingOfAClassThatIsGone(@TempDir Path out) throws Exception {
+        assertEquals(List.of(), compile(out, "demo.OneEndpoints", one("One")));
+        assertEquals(List.of(), compile(out, "demo.TwoEndpoints", one("Two")));
+        // What a build tool does with the class of a deleted source; it does not know the list.
+        Files.delete(out.resolve("demo/TwoEndpoints.class"));
+        assertEquals(List.of(), compile(out, "demo.OneEndpoints", one("One")));
+        assertEquals("demo.OneBinding\n", services(out));
+    }
+
+    @Test
+    void dropsTheBindingOfAClassThatIsNoLongerAnEndpoint(@TempDir Path out) throws Exception {
+        assertEquals(List.of(), compile(out, "demo.OneEndpoints", one("One")));
+        assertEquals(List.of(), compile(out, "demo.TwoEndpoints", one("Two")));
+        assertEquals(List.of(), compile(out, "demo.TwoEndpoints", "package demo; public class TwoEndpoints { }"));
+        assertEquals("demo.OneBinding\n", services(out));
+    }
+
+    @Test
+    void shrinksTheListAlsoWhenNoEndpointClassIsCompiled(@TempDir Path out) throws Exception {
+        assertEquals(List.of(), compile(out, "demo.OneEndpoints", one("One")));
+        Files.delete(out.resolve("demo/OneEndpoints.class"));
+        assertEquals(List.of(), compile(out, "demo.Plain", "package demo; public class Plain { }"));
+        assertEquals("", services(out));
+        // And a module that never had an endpoint gets no list at all.
+        Path other = out.resolve("other");
+        assertEquals(List.of(), compile(other, "demo.Plain", "package demo; public class Plain { }"));
+        assertTrue(Files.notExists(other.resolve("META-INF")));
+    }
+
     // ---- what the compiler reports ----
 
     @Test
@@ -491,7 +538,10 @@ class UiEndpointProcessorTest {
         // Surefire may start the tests from a jar that only names the class path; this is the real one.
         String classPath = System.getProperty("surefire.real.class.path", System.getProperty("java.class.path"));
         var task = compiler.getTask(null, null, diagnostics,
-                List.of("-d", output.toString(), "-classpath", classPath, "-parameters"), null, List.of(file));
+                // The output folder is on the class path, as a build tool has it: what an earlier
+                // compilation left there can be seen.
+                List.of("-d", output.toString(), "-classpath", classPath + java.io.File.pathSeparator + output,
+                        "-parameters"), null, List.of(file));
         task.setProcessors(List.of(new UiEndpointProcessor()));
         task.call();
         return diagnostics.getDiagnostics().stream().filter(d -> d.getKind() == Diagnostic.Kind.ERROR)
