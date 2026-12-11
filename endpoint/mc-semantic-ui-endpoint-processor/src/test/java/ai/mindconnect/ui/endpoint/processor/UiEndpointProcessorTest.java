@@ -225,7 +225,7 @@ class UiEndpointProcessorTest {
         String binding = Files.readString(out.resolve("demo/web/OrderBinding.java"));
         assertTrue(binding.contains("import demo.route.OrderRoutes;"), binding);
         assertTrue(binding.contains("router.handle(OrderRoutes.UPDATE, r -> UiResponse.patch("
-                + "target.update(r.path(\"id\", long.class), r.body(OrderEndpoints.OrderForm.class))));"), binding);
+                + "target.update(r.path(\"id\", long.class), r.requireBody(OrderEndpoints.OrderForm.class))));"), binding);
         assertEquals("demo.web.OrderBinding\n", Files.readString(
                 out.resolve("META-INF/services/ai.mindconnect.ui.endpoint.UiEndpointBinding")));
     }
@@ -249,6 +249,115 @@ class UiEndpointProcessorTest {
                 b -> b.uploads(List.of(file)).query("into", "team"))));
         assertInstanceOf(UiResponse.Stream.class, call("POST", "/agents/billing/run",
                 b -> b.form(java.util.Map.of("prompt", "hi"))));
+    }
+
+    // ---- what a call must bring ----
+
+    private static final String STRICT = """
+            package demo.strict;
+
+            import ai.mindconnect.ui.endpoint.*;
+            import ai.mindconnect.ui.model.*;
+            import java.util.*;
+
+            @UiEndpoint(value = "/docs", name = "Doc")
+            public class DocumentUiService {
+
+                public record Draft(String title) { }
+
+                private static UiPatch say(String text) {
+                    return UiPatch.of().toast(UiToast.success(text));
+                }
+
+                @UiPost
+                UiPatch create(Draft draft) {
+                    return say("create " + draft.title());
+                }
+
+                @UiPost("/search")
+                UiPatch search(@UiBody(required = false) Draft filter) {
+                    return say("search " + (filter == null ? "everything" : filter.title()));
+                }
+
+                @UiGet("/{id}")
+                UiPatch read(@UiPath("id") UUID documentId, @UiQuery(required = true) String path,
+                             @UiQuery(fallback = "") String q, @UiQuery(fallback = "20") int size) {
+                    return say("read " + documentId + " path=" + path + " q=[" + q + "] size=" + size);
+                }
+
+                @UiPost("/{id}/files")
+                UiPatch attach(@UiPath("id") UUID documentId,
+                               @UiUploaded("attachment") List<UiUploadedFile> attachments,
+                               @UiUploaded(value = "cover", required = true) UiUploadedFile cover,
+                               @UiUploaded("signature") UiUploadedFile signature) {
+                    return say("attach " + attachments.size() + " cover=" + cover.name()
+                            + " signature=" + (signature == null ? null : signature.name()));
+                }
+            }
+            """;
+
+    private interface Strict {
+        UiResponse call(String method, String path, Fill fill) throws Exception;
+    }
+
+    private static Strict strict(Path out) throws Exception {
+        assertEquals(List.of(), compile(out, "demo.strict.DocumentUiService", STRICT));
+        var loader = new URLClassLoader(new java.net.URL[] {out.toUri().toURL()},
+                UiEndpointProcessorTest.class.getClassLoader());
+        Class<?> endpoints = loader.loadClass("demo.strict.DocumentUiService");
+        var strict = new UiRouter().add((UiEndpoints) loader.loadClass("demo.strict.DocBinding")
+                .getMethod("bind", endpoints).invoke(null, endpoints.getConstructor().newInstance()));
+        loader.loadClass("demo.strict.DocRoutes");
+        return (method, path, fill) -> strict.dispatch(fill.fill(strict.find(method, path).orElseThrow()).build());
+    }
+
+    @Test
+    void refusesACallWithoutTheBodyUnlessItMayBeMissing(@TempDir Path out) throws Exception {
+        Strict docs = strict(out);
+        assertEquals("The request has no body",
+                assertInstanceOf(UiResponse.Invalid.class, docs.call("POST", "/docs", b -> b)).message());
+        assertEquals("create plan", toast(docs.call("POST", "/docs", b -> b.json("{\"title\":\"plan\"}"))));
+        assertEquals("search everything", toast(docs.call("POST", "/docs/search", b -> b)));
+    }
+
+    @Test
+    void refusesACallWithoutARequiredQueryValueAndFillsInFallbacks(@TempDir Path out) throws Exception {
+        Strict docs = strict(out);
+        UUID id = UUID.randomUUID();
+        assertEquals("Query value 'path' is missing",
+                assertInstanceOf(UiResponse.Invalid.class, docs.call("GET", "/docs/" + id, b -> b)).message());
+        assertInstanceOf(UiResponse.Invalid.class, docs.call("GET", "/docs/" + id, b -> b.query("path", " ")));
+        assertEquals("read " + id + " path=/a q=[] size=20",
+                toast(docs.call("GET", "/docs/" + id, b -> b.query("path", "/a"))));
+        assertEquals("read " + id + " path=/a q=[x] size=5", toast(docs.call("GET", "/docs/" + id,
+                b -> b.query("path", "/a").query("q", "x").query("size", "5"))));
+    }
+
+    @Test
+    void picksUploadsByTheirFormFieldAndRefusesACallWithoutARequiredOne(@TempDir Path out) throws Exception {
+        Strict docs = strict(out);
+        String path = "/docs/" + UUID.randomUUID() + "/files";
+        var one = new UiUploadedFile("attachment", "a.pdf", null, 1, () -> new ByteArrayInputStream(new byte[1]));
+        var two = new UiUploadedFile("attachment", "b.pdf", null, 1, () -> new ByteArrayInputStream(new byte[1]));
+        var cover = new UiUploadedFile("cover", "c.png", null, 1, () -> new ByteArrayInputStream(new byte[1]));
+        assertEquals("attach 2 cover=c.png signature=null",
+                toast(docs.call("POST", path, b -> b.uploads(List.of(one, cover, two)))));
+        assertEquals("The request has no file in 'cover'", assertInstanceOf(UiResponse.Invalid.class,
+                docs.call("POST", path, b -> b.uploads(List.of(one)))).message());
+    }
+
+    @Test
+    void reportsWhatTheNewAnnotationsCannotMean(@TempDir Path out) throws Exception {
+        assertEquals(List.of("A @UiQuery parameter is required or has a fallback, not both"), compile(out, "demo.A",
+                endpoint("@UiGet UiPatch list(@UiQuery(required = true, fallback = \"x\") String q) { return null; }")));
+        assertEquals(List.of("The fallback \"many\" is not a int"), compile(out, "demo.A",
+                endpoint("@UiGet UiPatch list(@UiQuery(fallback = \"many\") int size) { return null; }")));
+        assertEquals(List.of("The path /a/{id} has no {key}"), compile(out, "demo.A",
+                endpoint("@UiGet(\"/{id}\") UiPatch one(@UiPath(\"key\") String id) { return null; }")));
+        assertEquals(List.of("A @UiUploaded parameter is a UiUploadedFile or a List<UiUploadedFile>, not java.lang.String"),
+                compile(out, "demo.A", endpoint("@UiPost UiPatch add(@UiUploaded String file) { return null; }")));
+        assertEquals(List.of("'my-name' cannot be part of a class name"), compile(out, "demo.B",
+                "package demo; import ai.mindconnect.ui.endpoint.*; @UiEndpoint(name = \"my-name\") public class B { }"));
     }
 
     // ---- the triggers ----
@@ -317,13 +426,14 @@ class UiEndpointProcessorTest {
 
     @Test
     void reportsAPathValueWithoutAParameter(@TempDir Path out) throws Exception {
-        assertEquals(List.of("The path /a/{name} has a value {name}, but the method has no parameter named 'name'"),
+        assertEquals(List.of("The path /a/{name} has a value {name}, but the method has no parameter named 'name'"
+                        + " and none annotated @UiPath(\"name\")"),
                 compile(out, "demo.A", endpoint("@UiGet(\"/{name}\") UiPatch detail() { return null; }")));
     }
 
     @Test
     void reportsAParameterItCannotPlace(@TempDir Path out) throws Exception {
-        assertEquals(List.of("Where does 'q' come from? The path /a has no {q}. Annotate it with @UiQuery or @UiValue"),
+        assertEquals(List.of("Where does 'q' come from? The path /a has no {q}. Annotate it with @UiQuery, @UiValue or @UiPath"),
                 compile(out, "demo.A", endpoint("@UiGet UiPatch list(String q) { return null; }")));
     }
 

@@ -28,7 +28,8 @@ import java.util.ServiceLoader;
 
 /**
  * Collects every {@link UiEndpoints} and {@link UiFilter} bean and every bean
- * of a class annotated with {@code @UiEndpoint} into one {@link UiRouter}, lets every {@link UiRouterCustomizer} bean finish it — to
+ * of a class annotated with {@code @UiEndpoint} into one {@link UiRouter} — a
+ * {@link UiEndpointFilter} bean goes around the classes it picks —, lets every {@link UiRouterCustomizer} bean finish it — to
  * map exceptions, say — and mounts it on Spring MVC. An application that
  * wants to build the router entirely by itself declares its own
  * {@code UiRouter} bean and this one steps aside.
@@ -43,20 +44,25 @@ public class UiEndpointAutoConfiguration {
     @Bean
     @ConditionalOnMissingBean
     public UiRouter uiRouter(ObjectProvider<UiFilter> filters, ObjectProvider<UiEndpoints> endpoints,
-                             ObjectProvider<UiRouterCustomizer> customizers, ListableBeanFactory beans) {
+                             ObjectProvider<UiRouterCustomizer> customizers,
+                             ObjectProvider<UiEndpointFilter> groupFilters, ListableBeanFactory beans) {
         var router = new UiRouter();
         filters.orderedStream().forEach(router::filter);
         endpoints.orderedStream().forEach(router::add);
         for (UiEndpointBinding<?> binding : ServiceLoader.load(UiEndpointBinding.class, ClassUtils.getDefaultClassLoader())) {
-            bind(router, binding, beans);
+            bind(router, binding, beans, groupFilters.orderedStream().toList());
         }
         customizers.orderedStream().forEach(customizer -> customizer.customize(router));
         return router;
     }
 
     /** Adds the routes of every bean of one {@code @UiEndpoint} class. */
-    private static <T> void bind(UiRouter router, UiEndpointBinding<T> binding, ListableBeanFactory beans) {
-        beans.getBeanProvider(binding.type()).orderedStream().forEach(bean -> router.add(binding.endpoints(bean)));
+    private static <T> void bind(UiRouter router, UiEndpointBinding<T> binding, ListableBeanFactory beans,
+                                 List<UiEndpointFilter> groupFilters) {
+        UiFilter[] around = groupFilters.stream().filter(group -> group.appliesTo(binding.type()))
+                .map(UiEndpointFilter::filter).toArray(UiFilter[]::new);
+        beans.getBeanProvider(binding.type()).orderedStream()
+                .forEach(bean -> router.add(binding.endpoints(bean), around));
     }
 
     @Bean

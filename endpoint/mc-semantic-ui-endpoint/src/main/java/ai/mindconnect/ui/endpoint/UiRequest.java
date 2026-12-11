@@ -89,6 +89,25 @@ public final class UiRequest {
         return convert(query(name), type, "Query value '" + name + "'");
     }
 
+    /**
+     * {@link #query(String, Class)}, with {@code fallback} read in the
+     * value's place when it is absent or empty.
+     */
+    public <T> T query(String name, Class<T> type, String fallback) {
+        String raw = query(name);
+        return convert(raw == null || raw.isBlank() ? fallback : raw, type, "Query value '" + name + "'");
+    }
+
+    /**
+     * {@link #query(String, Class)}, for an endpoint that cannot do without
+     * the value: absent or empty is the caller's mistake.
+     */
+    public <T> T requireQuery(String name, Class<T> type) {
+        String raw = query(name);
+        if (raw == null || raw.isBlank()) throw new InvalidException("Query value '" + name + "' is missing", null);
+        return convert(raw, type, "Query value '" + name + "'");
+    }
+
     @SuppressWarnings({"unchecked", "rawtypes"})
     private static <T> T convert(String raw, Class<T> type, String what) {
         Object value;
@@ -198,6 +217,22 @@ public final class UiRequest {
     /** The files of an upload; empty when there are none. */
     public List<UiUploadedFile> uploads() {
         return uploads;
+    }
+
+    /** The files that came in the form field {@code field}; every file when {@code field} is null or empty. */
+    public List<UiUploadedFile> uploads(String field) {
+        if (field == null || field.isEmpty()) return uploads;
+        return uploads.stream().filter(file -> field.equals(file.field())).toList();
+    }
+
+    /** {@link #uploads(String)}, for an endpoint that cannot do without a file: none is the caller's mistake. */
+    public List<UiUploadedFile> requireUploads(String field) {
+        List<UiUploadedFile> files = uploads(field);
+        if (files.isEmpty()) {
+            throw new InvalidException(field == null || field.isEmpty()
+                    ? "The request has no file" : "The request has no file in '" + field + "'", null);
+        }
+        return files;
     }
 
     /** Who is signed in, or null. Signing in is the host's business; this only says who it was. */

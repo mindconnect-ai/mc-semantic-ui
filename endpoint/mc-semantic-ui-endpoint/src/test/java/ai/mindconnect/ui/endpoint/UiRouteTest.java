@@ -57,4 +57,15 @@ class UiRouteTest {
         assertNull(TOOL.match("/agents/billing/other/7"));
         assertEquals(Map.of(), UiRoute.get("/").match("/"));
     }
+
+    @Test
+    void keepsInAPathValueWhatASegmentMayHoldAndEscapesTheRest() {
+        var route = UiRoute.get("/skills/{ref}");
+        assertEquals("/skills/acme:billing@2", route.url("acme:billing@2"));
+        assertEquals("/skills/a%2Fb%20c%3F%23%25%C3%A4", route.url("a/b c?#%ä"));
+        assertEquals("a/b c?#%ä", route.match(route.url("a/b c?#%ä")).get("ref"));
+        assertEquals("1+1=2", route.match(route.url("1+1=2")).get("ref"));
+        // In the query string ':' and '@' are still escaped: a form would send them so.
+        assertEquals("/skills/x?at=a%3Ab%40c", route.to("x").query("at", "a:b@c").url());
+    }
 }

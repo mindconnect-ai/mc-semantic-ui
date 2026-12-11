@@ -28,8 +28,8 @@ fresh empty one, so nothing has to be moved by hand at release time.
   holds the neutral part: a `UiRoute` (verb and path, declared as a constant,
   which also builds the `UiTrigger` for a button: `DELETE.trigger(name)`), a
   `UiRequest` (path, query, form or JSON body, uploads, user, session), a
-  `UiResponse` (page, patch, not found, forbidden, unauthorized, invalid, navigate,
-  file, stream) and
+  `UiResponse` (page, patch, text, not found, forbidden, unauthorized, invalid,
+  too large, unavailable, failed, navigate, file, stream) and
   a `UiRouter` that turns one into the other with no HTTP involved, so the same
   endpoints can be called from a test or a rich client.
   `mc-semantic-ui-endpoint-spring` mounts every route on Spring MVC beside
@@ -46,7 +46,12 @@ fresh empty one, so nothing has to be moved by hand at release time.
   (`@UiEndpoint(routes = "...")`), so components can depend on routes without
   depending on endpoints. `AgentBinding` holds the router registration.
   Parameters are filled by name and type; only query values (`@UiQuery`) and
-  host values (`@UiValue`) need an annotation. Mistakes such as a path value
+  host values (`@UiValue`) need an annotation. A method does not have to check
+  for `null`: a call without the body is answered with `400` before the method
+  runs (`@UiBody(required = false)` allows it), as is one without a query
+  value marked `@UiQuery(required = true)` or an upload marked
+  `@UiUploaded(required = true)`; `@UiQuery(fallback = "...")` fills in an
+  absent value. Mistakes such as a path value
   without a parameter are compile errors. The processor is the new module
   `mc-semantic-ui-endpoint-processor`, put on the compiler's processor path;
   the Spring adapter binds annotated beans by itself. Nothing uses reflection

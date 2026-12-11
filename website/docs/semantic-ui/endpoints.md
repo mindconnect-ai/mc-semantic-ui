@@ -138,12 +138,16 @@ Everything a handler can read:
 | `query("q")` | A value from the query string, or `null`. |
 | `query("q", "")` | The same with a fallback. |
 | `query("page", 1)` | A whole number; the fallback when absent or not a number. |
+| `query("size", int.class, "20")` | The typed value, read from the fallback text when it is absent or empty. |
+| `requireQuery("path", String.class)` | For an endpoint that cannot do without the value: absent or empty is answered as invalid. |
 | `queries("tag")` | Every value under that name; empty when none. |
 | `body(AgentForm.class)` | The JSON body or the form fields, read into the type. |
 | `form()` | The same data as flat name/value pairs (`Map<String, String>`); empty when nothing was sent. Of a form field sent several times it has the first value. |
 | `fields("tags")` | Every value a posted form has under that name, for a group of checkboxes or a multi-select. `body(Class)` reads such a field into a `List`, also when only one was ticked. |
 | `requireBody(AgentForm.class)` | Like `body`, for an endpoint that cannot do without one: nothing sent is answered as invalid instead of handing the handler a `null`. |
 | `uploads()` | The uploaded files as `List<UiUploadedFile>`; empty when none. |
+| `uploads("attachment")` | Only the files that came in that form field. |
+| `requireUploads("attachment")` | The same, for an endpoint that cannot do without a file: none is answered as invalid. |
 | `user()` | Who is signed in, as a `java.security.Principal`, or `null`. |
 | `value("tenant", String.class)` | A named value the host put in for this call, or `null`. |
 | `locale()` | The user's locale. |
@@ -201,12 +205,18 @@ Ordinary fields sent along with the files are in `form()`.
 | `UiResponse.page(page)` | A whole page. | `200`. JSON or HTML, whichever the `Accept` header names first: HTML for a browser loading the address, JSON for the SPA's fetch. |
 | `UiResponse.page(optional)` | The page, or not found when the `Optional` is empty. | As `page` or `notFound`. |
 | `UiResponse.patch(patch)` | Changes to the page the user is looking at. | `200`, JSON. |
-| `UiResponse.notFound()` | What was asked for does not exist. | `404`. |
+| `UiResponse.text(text)`, `text(text, contentType)` | Text that is not a page: markdown, CSV, a log. | `200` with that content type, `text/plain` when none is given; UTF-8. |
+| `UiResponse.notFound()`, `notFound(message)` | What was asked for does not exist; optionally what. | `404`, with the message as plain text if there is one. |
 | `UiResponse.forbidden()`, `forbidden(message)` | The user may not do this; optionally why. | `403`, with the message as plain text if there is one. |
 | `UiResponse.unauthorized()` | Nobody is signed in, and this needs somebody. | `401`. |
 | `UiResponse.invalid(message)` | What was sent cannot be used. For mistakes in the call itself; what a user typed wrong is better answered with a patch that marks the field. | `400` with the message as plain text. |
+| `UiResponse.tooLarge(message)` | What was sent or asked for is more than the endpoint takes or gives. | `413` with the message as plain text. |
+| `UiResponse.unavailable(message)` | The call was right, but something the endpoint needs is switched off or not reachable. | `503` with the message as plain text. |
+| `UiResponse.failed(message)` | The endpoint tried and did not manage. For a failure it reports itself; one it does not expect is simply thrown. | `500` with the message as plain text. |
 | `UiResponse.navigate(url)` | Continue at another address. | `303` with `Location`, so the client follows with a GET whatever the verb was. |
-| `UiResponse.file(...)` | A file for the user to keep. | `200` with `Content-Disposition: attachment`. The content type is `application/octet-stream` when none is given. |
+| `UiResponse.file(...)` | A file for the user to keep. | `200` with `Content-Disposition: attachment` (the file name as UTF-8) and `X-Content-Type-Options: nosniff`. The content type is `application/octet-stream` when none is given or the given one cannot be read. `Content-Length` only when the size is known. |
+| `UiResponse.file(...).inline()` | The same file, for the browser to show in place: an image, a PDF. | As above with `Content-Disposition: inline`. |
+| `UiResponse.file(name, contentType, out -> ...)` | A file that is made while it is sent: an archive, an export. | As `file`, without `Content-Length`. See below. |
 | `UiResponse.stream(...)` | A stream of events that outlives the call. | `200`, `text/event-stream`, with the headers `Sui-Stream-Channel`, `Sui-Stream-Label` and `Sui-Stream-Return-Href` for the values that were given. |
 
 A file is either bytes you supply or a file on disk:
@@ -223,6 +233,19 @@ private UiResponse export(UiRequest request) {
 bytes.
 
 Streams have their own section: [Streaming](#streaming).
+
+A written file is on its way with the first byte, and from then on the answer
+cannot change. So decide first whether there is anything to send, and answer
+with something else if not:
+
+```java
+handle(EXPORT, r -> {
+    var archive = archives.find(r.path("id"));
+    if (archive.isEmpty()) return UiResponse.notFound("No such archive");
+    if (archive.get().size() > LIMIT) return UiResponse.tooLarge("Archive exceeds 200 MB");
+    return UiResponse.file("export.zip", "application/zip", out -> archive.get().writeTo(out));
+});
+```
 
 ## Building triggers from routes
 
@@ -364,6 +387,23 @@ UiFilter signedInOnly() {
     return (request, next) -> request.user() == null ? UiResponse.forbidden() : next.handle(request);
 }
 ```
+
+A `UiEndpointFilter` bean runs around the routes of some annotated classes
+only: the layout of one part of the application, a check that one module
+needs. It picks the classes by package, or with a predicate of your own
+(`UiEndpointFilter.of(type -> ..., filter)`):
+
+```java
+@Bean
+UiEndpointFilter adminShell(AdminLayout layout) {
+    return UiEndpointFilter.inPackage("com.acme.admin", layout::wrap);
+}
+```
+
+It reaches the [annotated classes](./endpoint-annotations.md) the adapter binds
+by itself. Routes from a `UiEndpoints` bean have no class to pick by; for
+those use `UiFilter.only(...)` or add them yourself with
+`router.add(endpoints, filter)`.
 
 A `UiRequestCustomizer` bean adds what only the host knows to every request
 before it is dispatched. It sees the `HttpServletRequest` and the request

@@ -48,6 +48,7 @@ class UiEndpointRouterFunctionTest {
     static final UiRoute WATCH = UiRoute.post("/agents/watch").streaming();
     static final UiRoute COUNT = UiRoute.post("/count");
     static final UiRoute SECRET = UiRoute.get("/secret");
+    static final UiRoute ANSWER = UiRoute.get("/answer/{kind}");
 
     record AgentForm(String name, int retries) {
     }
@@ -75,6 +76,18 @@ class UiEndpointRouterFunctionTest {
                                 file.name() + "=" + new String(in.readAllBytes(), StandardCharsets.UTF_8)
                                         + " note=" + r.form().get("note"))));
                     }
+                })
+                .handle(ANSWER, r -> switch (r.path("kind")) {
+                    case "text" -> UiResponse.text("# Hällo", "text/markdown");
+                    case "plain" -> UiResponse.text("hi");
+                    case "busy" -> UiResponse.unavailable("Traces are not enabled");
+                    case "failed" -> UiResponse.failed("Compression failed");
+                    case "large" -> UiResponse.tooLarge("Archive exceeds 200 MB");
+                    case "gone" -> UiResponse.notFound("No such skill");
+                    case "zip" -> UiResponse.file("all.zip", "application/zip", out -> out.write(new byte[] {80, 75, 3}));
+                    case "inline" -> UiResponse.file("a.txt", "not a type", 2,
+                            () -> new ByteArrayInputStream(new byte[] {104, 105})).inline();
+                    default -> UiResponse.notFound();
                 })
                 .handle(WATCH, r -> UiResponse.stream("stock", "Stock", "/agents", sink::set))
                 .handle(COUNT, r -> {
@@ -150,6 +163,43 @@ class UiEndpointRouterFunctionTest {
         mvc.perform(delete("/agents/billing"))
                 .andExpect(status().isSeeOther())
                 .andExpect(header().string("Location", "/agents/billing"));
+    }
+
+    @Test
+    void sendsTextWithItsContentType() throws Exception {
+        mvc.perform(get("/answer/text")).andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "text/markdown;charset=UTF-8"))
+                .andExpect(content().bytes("# Hällo".getBytes(StandardCharsets.UTF_8)));
+        mvc.perform(get("/answer/plain")).andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "text/plain;charset=UTF-8"))
+                .andExpect(content().string("hi"));
+    }
+
+    @Test
+    void answersARefusalWithItsStatusAndTheReasonAsText() throws Exception {
+        mvc.perform(get("/answer/busy")).andExpect(status().isServiceUnavailable())
+                .andExpect(content().string("Traces are not enabled"));
+        mvc.perform(get("/answer/failed")).andExpect(status().isInternalServerError())
+                .andExpect(content().string("Compression failed"));
+        mvc.perform(get("/answer/large")).andExpect(status().isPayloadTooLarge())
+                .andExpect(content().string("Archive exceeds 200 MB"));
+        mvc.perform(get("/answer/gone")).andExpect(status().isNotFound())
+                .andExpect(content().string("No such skill"));
+    }
+
+    @Test
+    void sendsAWrittenFileWithoutALengthAndAnInlineOneForTheBrowserToShow() throws Exception {
+        mvc.perform(get("/answer/zip")).andExpect(status().isOk())
+                .andExpect(header().doesNotExist("Content-Length"))
+                .andExpect(header().string("X-Content-Type-Options", "nosniff"))
+                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("attachment;")))
+                .andExpect(content().bytes(new byte[] {80, 75, 3}));
+        // A content type that cannot be read is sent as plain bytes instead of failing the call.
+        mvc.perform(get("/answer/inline")).andExpect(status().isOk())
+                .andExpect(header().string("Content-Type", "application/octet-stream"))
+                .andExpect(header().string("Content-Length", "2"))
+                .andExpect(header().string("Content-Disposition", org.hamcrest.Matchers.startsWith("inline;")))
+                .andExpect(content().string("hi"));
     }
 
     @Test
