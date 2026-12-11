@@ -6,7 +6,7 @@
 
     <groupId>ai.mindconnect</groupId>
     <artifactId>mc-semantic-ui-parent</artifactId>
-    <version>0.4.6-SNAPSHOT</version>
+    <version>${revision}${sha1}${changelist}</version>
     <packaging>pom</packaging>
     <name>Semantic UI :: Parent</name>
     <description>
@@ -60,6 +60,19 @@
     </scm>
 
     <properties>
+        <!-- CI-friendly version: Maven permits exactly these three placeholders in
+             <version>, and every pom of the repo declares its version as
+             ${revision}${sha1}${changelist}. revision is the number, changelist is
+             -SNAPSHOT or empty for a release, and sha1 - Maven's name, meant for a
+             commit hash - is the one that is free, so it carries the branch suffix:
+             -Dsha1=-feature-x. On a branch, ./after-branch-creation.sh writes all
+             three into the git-ignored .mvn/maven.config (IntelliJ needs all or
+             none - see the script). The release workflow edits revision and
+             changelist HERE, and nowhere else. -->
+        <revision>0.4.6</revision>
+        <sha1></sha1>
+        <changelist>-SNAPSHOT</changelist>
+
         <java.version>21</java.version>
         <maven.compiler.release>21</maven.compiler.release>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
@@ -168,62 +181,62 @@
             <dependency>
                 <groupId>ai.mindconnect</groupId>
                 <artifactId>mc-semantic-ui-core</artifactId>
-                <version>0.4.6-SNAPSHOT</version>
+                <version>${project.version}</version>
             </dependency>
             <dependency>
                 <groupId>ai.mindconnect</groupId>
                 <artifactId>mc-semantic-ui-javafx</artifactId>
-                <version>0.4.6-SNAPSHOT</version>
+                <version>${project.version}</version>
             </dependency>
             <dependency>
                 <groupId>ai.mindconnect</groupId>
                 <artifactId>mc-semantic-ui-javafx-iframe</artifactId>
-                <version>0.4.6-SNAPSHOT</version>
+                <version>${project.version}</version>
             </dependency>
             <dependency>
                 <groupId>ai.mindconnect</groupId>
                 <artifactId>mc-semantic-ui-javafx-richtext</artifactId>
-                <version>0.4.6-SNAPSHOT</version>
+                <version>${project.version}</version>
             </dependency>
             <dependency>
                 <groupId>ai.mindconnect</groupId>
                 <artifactId>mc-semantic-ui-javafx-markdown</artifactId>
-                <version>0.4.6-SNAPSHOT</version>
+                <version>${project.version}</version>
             </dependency>
             <dependency>
                 <groupId>ai.mindconnect</groupId>
                 <artifactId>mc-semantic-ui-javafx-json</artifactId>
-                <version>0.4.6-SNAPSHOT</version>
+                <version>${project.version}</version>
             </dependency>
             <dependency>
                 <groupId>ai.mindconnect</groupId>
                 <artifactId>mc-semantic-ui-ext-json</artifactId>
-                <version>0.4.6-SNAPSHOT</version>
+                <version>${project.version}</version>
             </dependency>
             <dependency>
                 <groupId>ai.mindconnect</groupId>
                 <artifactId>mc-semantic-ui-ext-markdown</artifactId>
-                <version>0.4.6-SNAPSHOT</version>
+                <version>${project.version}</version>
             </dependency>
             <dependency>
                 <groupId>ai.mindconnect</groupId>
                 <artifactId>mc-semantic-ui-ext-diagram</artifactId>
-                <version>0.4.6-SNAPSHOT</version>
+                <version>${project.version}</version>
             </dependency>
             <dependency>
                 <groupId>ai.mindconnect</groupId>
                 <artifactId>mc-semantic-ui-ext-chart</artifactId>
-                <version>0.4.6-SNAPSHOT</version>
+                <version>${project.version}</version>
             </dependency>
             <dependency>
                 <groupId>ai.mindconnect</groupId>
                 <artifactId>mc-semantic-ui-ext-kanban</artifactId>
-                <version>0.4.6-SNAPSHOT</version>
+                <version>${project.version}</version>
             </dependency>
             <dependency>
                 <groupId>ai.mindconnect</groupId>
                 <artifactId>mc-semantic-ui-ext-calendar</artifactId>
-                <version>0.4.6-SNAPSHOT</version>
+                <version>${project.version}</version>
             </dependency>
             <!-- Jackson (pinned; overrides the Spring BOM) -->
             <dependency>
@@ -341,6 +354,40 @@
                 </plugin>
             </plugins>
         </pluginManagement>
+
+        <plugins>
+            <!--
+                Every pom declares its version as ${revision}${sha1}${changelist}.
+                A pom installed or deployed like that is useless to whoever
+                depends on it: outside this tree the placeholders mean nothing.
+                So each build writes a copy with the placeholders filled in
+                (.flattened-pom.xml, git-ignored) and that copy is what gets
+                installed. Nothing else about the pom is changed here; the
+                release profile below switches to the stricter mode Central
+                wants.
+            -->
+            <plugin>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>flatten-maven-plugin</artifactId>
+                <version>${flatten-maven-plugin.version}</version>
+                <configuration>
+                    <flattenMode>resolveCiFriendliesOnly</flattenMode>
+                    <updatePomFile>true</updatePomFile>
+                </configuration>
+                <executions>
+                    <execution>
+                        <id>flatten</id>
+                        <phase>process-resources</phase>
+                        <goals><goal>flatten</goal></goals>
+                    </execution>
+                    <execution>
+                        <id>flatten-clean</id>
+                        <phase>clean</phase>
+                        <goals><goal>clean</goal></goals>
+                    </execution>
+                </executions>
+            </plugin>
+        </plugins>
     </build>
 
     <!--

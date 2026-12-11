@@ -11,6 +11,8 @@ pom.xml.next
 buildNumber.properties
 .flattened-pom.xml
 .mvn/timing.properties
+# Written by ./after-branch-creation.sh: this checkout's version suffix.
+/.mvn/maven.config
 
 # JVM crash dumps (a JavaFX demo that dies leaves these next to the pom)
 hs_err_pid*.log

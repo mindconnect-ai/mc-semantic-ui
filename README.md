@@ -504,6 +504,11 @@ mvn clean install -DskipTests
 mvn -pl core/mc-semantic-ui-core install
 ```
 
+On a branch, run `./after-branch-creation.sh` once first. It gives the checkout
+its own version (`0.x.y-<branch>-SNAPSHOT`), so that branches do not overwrite
+each other's snapshot in `~/.m2`; see
+[RELEASING.md](RELEASING.md#versions-on-a-branch).
+
 Java 21 + Spring Boot 3.5. Spring Boot is consumed as a BOM (version
 management only), so the `core`/`extensions` libraries stay Spring-free; the
 app modules add their own starters. The TS bundle is built by the
