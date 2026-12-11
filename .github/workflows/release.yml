@@ -173,12 +173,13 @@ jobs:
           echo "next=$NEXT"       >> "$GITHUB_OUTPUT"
           echo "Releasing $CURRENT -> $RELEASE, then opening $NEXT"
 
-      # Flat version scheme — every module shares the exact same version string,
-      # in both <version> and <parent>. Replace the literal string across every
-      # pom (the aggregator's parent isn't in the reactor versions:set would
-      # touch, so a plain sed is complete and can't leave a mixed state).
+      # Flat version scheme — every module shares the same version, and every
+      # pom declares it as ${revision}${sha1}${changelist}. The parent pom
+      # defines revision and changelist once, so the version is set in that
+      # one file and cannot end up mixed. (sha1 is the branch suffix of a local
+      # checkout; it is empty here.)
       - name: Set release version
-        run: find . -name pom.xml -exec sed -i "s|<version>${{ steps.v.outputs.current }}</version>|<version>${{ steps.v.outputs.release }}</version>|g" {} +
+        run: ./set-version.sh "${{ steps.v.outputs.release }}"
 
       # The core's package.json is the npm side of the same client and shares
       # the flat version. Nothing publishes it to a registry yet, but it is cut
@@ -285,7 +286,7 @@ jobs:
           git tag -a "v${{ steps.v.outputs.release }}" -m "Release v${{ steps.v.outputs.release }}"
 
       - name: Open next development version
-        run: find . -name pom.xml -exec sed -i "s|<version>${{ steps.v.outputs.release }}</version>|<version>${{ steps.v.outputs.next }}</version>|g" {} +
+        run: ./set-version.sh "${{ steps.v.outputs.next }}"
 
       - name: Open next development version in the npm packages
         run: |
