@@ -122,7 +122,7 @@ public record UiRoute(String method, String path, UiTrigger.Behavior behavior) {
                 throw new IllegalArgumentException(method + " " + path + ": path value '"
                         + segment.substring(1, segment.length() - 1) + "' is null");
             }
-            url.append(ROW_ID.equals(value) ? ROW_ID : encode(value.toString()));
+            url.append(ROW_ID.equals(value) ? ROW_ID : encodeSegment(value.toString()));
         }
         return new Target(this, url.isEmpty() ? "/" : url.toString());
     }
@@ -154,6 +154,22 @@ public record UiRoute(String method, String path, UiTrigger.Behavior behavior) {
 
     private static String encode(String value) {
         return URLEncoder.encode(value, StandardCharsets.UTF_8).replace("+", "%20");
+    }
+
+    /** What a path segment may hold as it is besides letters and digits (RFC 3986, pchar). */
+    private static final String SEGMENT = "-._~!$&'()*+,;=:@";
+
+    /** Escapes a path value: a segment may keep ':' and '@', which a query value may not. */
+    private static String encodeSegment(String value) {
+        var out = new StringBuilder();
+        for (byte b : value.getBytes(StandardCharsets.UTF_8)) {
+            char c = (char) (b & 0xFF);
+            boolean plain = c < 128 && (Character.isLetterOrDigit(c) || SEGMENT.indexOf(c) >= 0);
+            if (plain) out.append(c);
+            else out.append('%').append(Character.toUpperCase(Character.forDigit(c >> 4, 16)))
+                    .append(Character.toUpperCase(Character.forDigit(c & 0xF, 16)));
+        }
+        return out.toString();
     }
 
     private static String decode(String value) {

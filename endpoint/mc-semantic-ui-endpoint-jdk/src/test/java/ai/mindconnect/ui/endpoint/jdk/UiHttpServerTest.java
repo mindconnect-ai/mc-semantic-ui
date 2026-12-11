@@ -67,6 +67,18 @@ class UiHttpServerTest {
                                 + new String(in.readAllBytes(), StandardCharsets.UTF_8) + " note=" + r.form().get("note"))));
                     }
                 })
+                .handle(UiRoute.get("/answer/{kind}"), r -> switch (r.path("kind")) {
+                    case "text" -> UiResponse.text("# Hällo", "text/markdown");
+                    case "plain" -> UiResponse.text("hi");
+                    case "busy" -> UiResponse.unavailable("Traces are not enabled");
+                    case "failed" -> UiResponse.failed("Compression failed");
+                    case "large" -> UiResponse.tooLarge("Archive exceeds 200 MB");
+                    case "gone" -> UiResponse.notFound("No such skill");
+                    case "zip" -> UiResponse.file("all.zip", "application/zip", out -> out.write(new byte[] {80, 75, 3}));
+                    case "inline" -> UiResponse.file("a.txt", "not a type", 2,
+                            () -> new ByteArrayInputStream(new byte[] {104, 105})).inline();
+                    default -> UiResponse.notFound();
+                })
                 .handle(WATCH, r -> UiResponse.stream("stock", "Stock", "/agents", sink::complete))
                 .handle(COUNT, r -> {
                     int[] counter = r.session().get("counter", () -> new int[1]);
@@ -152,6 +164,31 @@ class UiHttpServerTest {
                 .POST(HttpRequest.BodyPublishers.ofString("_method=delete")));
         assertEquals(303, response.statusCode());
         assertEquals(404, send(to("/agents/x").POST(HttpRequest.BodyPublishers.noBody())).statusCode());
+    }
+
+    @Test
+    void sendsTextAndRefusalsWithTheirStatusAndReason() throws Exception {
+        var text = send(to("/answer/text"));
+        assertEquals("# Hällo", text.body());
+        assertEquals("text/markdown; charset=utf-8", text.headers().firstValue("Content-Type").orElseThrow());
+        assertEquals("text/plain; charset=utf-8", send(to("/answer/plain")).headers().firstValue("Content-Type").orElseThrow());
+        for (var expected : java.util.Map.of("busy", 503, "failed", 500, "large", 413, "gone", 404).entrySet()) {
+            assertEquals(expected.getValue(), send(to("/answer/" + expected.getKey())).statusCode());
+        }
+        assertEquals("Traces are not enabled", send(to("/answer/busy")).body());
+        assertEquals("No such skill", send(to("/answer/gone")).body());
+    }
+
+    @Test
+    void sendsAWrittenFileWithoutALengthAndAnInlineOneForTheBrowserToShow() throws Exception {
+        var zip = client.send(to("/answer/zip").build(), HttpResponse.BodyHandlers.ofByteArray());
+        assertEquals(3, zip.body().length);
+        assertTrue(zip.headers().firstValue("Content-Length").isEmpty());
+        assertEquals("nosniff", zip.headers().firstValue("X-Content-Type-Options").orElseThrow());
+        var inline = send(to("/answer/inline"));
+        assertEquals("hi", inline.body());
+        assertEquals("application/octet-stream", inline.headers().firstValue("Content-Type").orElseThrow());
+        assertEquals("inline; filename*=UTF-8''a.txt", inline.headers().firstValue("Content-Disposition").orElseThrow());
     }
 
     @Test

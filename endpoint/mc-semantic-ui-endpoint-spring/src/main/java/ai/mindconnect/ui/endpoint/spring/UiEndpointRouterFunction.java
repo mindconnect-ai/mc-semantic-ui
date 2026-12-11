@@ -174,7 +174,11 @@ public final class UiEndpointRouterFunction {
                     .contentType(wantsHtml(request) ? MediaType.TEXT_HTML : MediaType.APPLICATION_JSON)
                     .body(page.page());
             case UiResponse.Patch patch -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).body(patch.patch());
-            case UiResponse.NotFound notFound -> ServerResponse.notFound().build();
+            case UiResponse.Text text -> text(text);
+            case UiResponse.NotFound notFound -> text(HttpStatus.NOT_FOUND, notFound.message());
+            case UiResponse.TooLarge tooLarge -> text(HttpStatus.PAYLOAD_TOO_LARGE, tooLarge.message());
+            case UiResponse.Unavailable unavailable -> text(HttpStatus.SERVICE_UNAVAILABLE, unavailable.message());
+            case UiResponse.Failed failed -> text(HttpStatus.INTERNAL_SERVER_ERROR, failed.message());
             case UiResponse.Forbidden forbidden -> text(HttpStatus.FORBIDDEN, forbidden.message());
             case UiResponse.Unauthorized unauthorized -> ServerResponse.status(HttpStatus.UNAUTHORIZED).build();
             case UiResponse.Invalid invalid -> text(HttpStatus.BAD_REQUEST, invalid.message());
@@ -214,19 +218,39 @@ public final class UiEndpointRouterFunction {
     }
 
     private static ServerResponse file(UiResponse.File file) throws Exception {
+        var disposition = file.attachment() ? ContentDisposition.attachment() : ContentDisposition.inline();
         var builder = ServerResponse.ok()
-                .header(HttpHeaders.CONTENT_DISPOSITION, ContentDisposition.attachment()
-                        .filename(file.name(), StandardCharsets.UTF_8).build().toString())
-                .contentType(file.contentType() == null
-                        ? MediaType.APPLICATION_OCTET_STREAM : MediaType.parseMediaType(file.contentType()));
+                .header(HttpHeaders.CONTENT_DISPOSITION,
+                        disposition.filename(file.name(), StandardCharsets.UTF_8).build().toString())
+                // The type is the one the endpoint named: a browser must not guess another from the bytes.
+                .header("X-Content-Type-Options", "nosniff")
+                .contentType(mediaType(file.contentType(), MediaType.APPLICATION_OCTET_STREAM));
         if (file.size() >= 0) builder.contentLength(file.size());
         // Copied straight to the response: no message converter has to be configured for it.
         return builder.build((request, response) -> {
-            try (var in = file.content().open()) {
-                in.transferTo(response.getOutputStream());
-            }
+            file.content().writeTo(response.getOutputStream());
             return null;
         });
+    }
+
+    private static ServerResponse text(UiResponse.Text text) {
+        MediaType type = mediaType(text.contentType(), MediaType.TEXT_PLAIN);
+        if (type.getCharset() == null) type = new MediaType(type, StandardCharsets.UTF_8);
+        byte[] bytes = (text.text() == null ? "" : text.text()).getBytes(type.getCharset());
+        return ServerResponse.ok().contentType(type).contentLength(bytes.length).build((request, response) -> {
+            response.getOutputStream().write(bytes);
+            return null;
+        });
+    }
+
+    /** The media type a response names; {@code fallback} when it names none, or one that cannot be read. */
+    private static MediaType mediaType(String contentType, MediaType fallback) {
+        if (contentType == null || contentType.isBlank()) return fallback;
+        try {
+            return MediaType.parseMediaType(contentType);
+        } catch (IllegalArgumentException unreadable) {
+            return fallback;
+        }
     }
 
     /**

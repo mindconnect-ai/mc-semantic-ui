@@ -52,7 +52,9 @@ public class AgentEndpoints {
 
 From this the processor writes `AgentRoutes` and `AgentBinding` into the same
 package. The names come from the class: `Endpoints` is replaced; a class not
-ending in `Endpoints` gets `Routes` and `Binding` appended.
+ending in `Endpoints` gets `Routes` and `Binding` appended. To choose the name
+yourself, say `@UiEndpoint(value = "/agents", name = "Agent")` on a class
+called `AgentUiService`: it gets `AgentRoutes` and `AgentBinding`.
 
 ### Routes in a package of their own
 
@@ -148,17 +150,54 @@ this order:
 
 | Parameter | Where the value comes from |
 |---|---|
-| annotated `@UiQuery` | The query string. The name is the parameter's, or `@UiQuery("other")`. `String`, `int`, `long`, `boolean` (and their wrapper types), `UUID` or an enum. Absent: `null`, or `0` / `false` for a primitive. |
+| annotated `@UiQuery` | The query string. The name is the parameter's, or `@UiQuery("other")`. `String`, `int`, `long`, `boolean` (and their wrapper types), `UUID` or an enum. Absent: `null`, or `0` / `false` for a primitive, unless it is required or has a fallback, see [What a call must bring](#what-a-call-must-bring). |
+| annotated `@UiPath("id")` | The path value `{id}`, for a parameter that is named differently: `@UiPath("id") UUID agentId`. |
+| annotated `@UiUploaded("field")` | The uploaded files of one form field, as `UiUploadedFile` or `List<UiUploadedFile>`. |
+| annotated `@UiBody` | The body, as below. Needed only to say that it may be missing. |
 | annotated `@UiValue` | A value the host put in for the call, such as the caller or a tenant. `@UiValue("tenant") String tenant` reads it by name; a bare `@UiValue UserId caller` finds it by the parameter's type. See [Host values](#host-values). |
 | `UiRequest`, `UiSession`, `Principal`, `Locale` | By type: the request itself, its session, the signed-in user, the locale. |
-| `UiUploadedFile`, `List<UiUploadedFile>` | The uploaded files (the single one is the first, or `null`). The route becomes an upload route. |
+| `UiUploadedFile`, `List<UiUploadedFile>` | Every uploaded file, whatever its form field (the single one is the first, or `null`). The route becomes an upload route. |
 | `Map<String, String>` | The submitted fields as flat pairs: `request.form()`. |
 | named like a `{value}` in the path | That path value. `String`, `int`, `long`, `UUID` or an enum. |
-| anything else, **one at most** | The body: `request.body(Type.class)`. A class or record, or `Map<String, Object>` for whatever the JSON holds (lists stay lists). `null` when nothing was sent. |
+| anything else, **one at most** | The body: `request.requireBody(Type.class)`. A class or record, or `Map<String, Object>` for whatever the JSON holds (lists stay lists). A call that sends nothing is answered as invalid. |
 
 A path or query value that does not read as its type (`/agents/seven` for an
 `int`) is the caller's mistake and is answered with `UiResponse.invalid(...)`,
 a `400` over HTTP.
+
+### What a call must bring
+
+A method should not have to check its parameters for `null`. What it cannot do
+without, the framework checks before the method runs, and answers a call that
+lacks it with `UiResponse.invalid(...)`, a `400` over HTTP:
+
+```java
+@UiPost
+UiPatch save(AgentForm form) { ... }                             // no body: 400
+
+@UiPost("/search")
+UiPatch search(@UiBody(required = false) Filter filter) { ... }  // no body: filter is null
+
+@UiGet("/file")
+UiResponse file(@UiQuery(required = true) String path,           // absent or empty: 400
+                @UiQuery(fallback = "") String q,                // absent: "", not null
+                @UiQuery(fallback = "20") int size) { ... }      // absent or empty: 20
+
+@UiPost("/{id}/files")
+UiPatch attach(@UiPath("id") UUID agentId,
+               @UiUploaded("attachment") List<UiUploadedFile> attachments,          // only this field
+               @UiUploaded(value = "avatar", required = true) UiUploadedFile avatar) { ... }  // none: 400
+```
+
+| | Default | To change it |
+|---|---|---|
+| Body | Required. | `@UiBody(required = false)` |
+| Query value | Optional. | `@UiQuery(required = true)`, or `@UiQuery(fallback = "...")` |
+| Upload | Optional, files of every field. | `@UiUploaded("field")`, `@UiUploaded(required = true)` |
+
+A fallback is written as text and read like a value from the query string. The
+annotation is called `@UiUploaded` because `UiUpload` is the upload field of the
+UI model, and an endpoint class usually imports both packages.
 
 A method returns `UiPage`, `Optional<UiPage>` (empty becomes "not found"),
 `UiPatch` or `UiResponse`. It may throw; `router.onError` applies as usual.
@@ -336,7 +375,11 @@ public final class AgentBinding implements UiEndpointBinding<AgentEndpoints> {
 
 Mistakes surface when you compile, on the method or parameter concerned:
 
-- a `{value}` in the path with no parameter of that name
+- a `{value}` in the path with no parameter of that name and none annotated
+  `@UiPath` with it; a `@UiPath` that names a value the path does not have
+- a `@UiQuery` that is both required and has a fallback, or a fallback that
+  does not read as the parameter's number type
+- `@UiUploaded` on something that is not an uploaded file
 - a parameter the processor cannot place: a `String` or number that is neither
   in the path nor annotated
 - more than one parameter that would be read from the body

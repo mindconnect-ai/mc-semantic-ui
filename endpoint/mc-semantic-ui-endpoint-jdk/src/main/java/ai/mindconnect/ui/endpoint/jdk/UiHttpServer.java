@@ -265,7 +265,11 @@ public final class UiHttpServer implements AutoCloseable {
                 }
             }
             case UiResponse.Patch patch -> text(exchange, 200, "application/json", MAPPER.writeValueAsString(patch.patch()));
-            case UiResponse.NotFound notFound -> status(exchange, 404);
+            case UiResponse.Text text -> text(exchange, 200, textType(text.contentType()), text.text() == null ? "" : text.text());
+            case UiResponse.NotFound notFound -> reason(exchange, 404, notFound.message());
+            case UiResponse.TooLarge tooLarge -> reason(exchange, 413, tooLarge.message());
+            case UiResponse.Unavailable unavailable -> reason(exchange, 503, unavailable.message());
+            case UiResponse.Failed failed -> reason(exchange, 500, failed.message());
             case UiResponse.Forbidden forbidden -> reason(exchange, 403, forbidden.message());
             case UiResponse.Unauthorized unauthorized -> status(exchange, 401);
             case UiResponse.Invalid invalid -> reason(exchange, 400, invalid.message());
@@ -275,13 +279,17 @@ public final class UiHttpServer implements AutoCloseable {
             }
             case UiResponse.File file -> {
                 var headers = exchange.getResponseHeaders();
-                headers.set("Content-Type", file.contentType() == null ? "application/octet-stream" : file.contentType());
-                headers.set("Content-Disposition", "attachment; filename*=UTF-8''"
+                headers.set("Content-Type", readable(file.contentType()) ? file.contentType() : "application/octet-stream");
+                headers.set("Content-Disposition", (file.attachment() ? "attachment" : "inline") + "; filename*=UTF-8''"
                         + URLEncoder.encode(file.name(), StandardCharsets.UTF_8).replace("+", "%20"));
-                try (InputStream in = file.content().open()) {
-                    // To this server 0 means "length unknown, send chunked" and -1 "no body at all".
-                    exchange.sendResponseHeaders(200, file.size() > 0 ? file.size() : file.size() == 0 ? -1 : 0);
-                    if (file.size() != 0) in.transferTo(exchange.getResponseBody());
+                // The type is the one the endpoint named: a browser must not guess another from the bytes.
+                headers.set("X-Content-Type-Options", "nosniff");
+                // To this server 0 means "length unknown, send chunked" and -1 "no body at all".
+                exchange.sendResponseHeaders(200, file.size() > 0 ? file.size() : file.size() == 0 ? -1 : 0);
+                if (file.size() != 0) {
+                    try (var out = exchange.getResponseBody()) {
+                        file.content().writeTo(out);
+                    }
                 }
             }
             case UiResponse.Stream stream -> {
@@ -314,6 +322,17 @@ public final class UiHttpServer implements AutoCloseable {
     }
 
     /** A status with its reason as plain text; with no reason, a status and nothing else. */
+    /** Whether a content type reads as {@code type/subtype}, with or without parameters. */
+    private static boolean readable(String contentType) {
+        return contentType != null && contentType.matches("[\\w!#$&^.+-]+/[\\w!#$&^.+*-]+\\s*(;.*)?");
+    }
+
+    /** The content type of a text answer: plain when it names none, and always UTF-8, which is what this server writes. */
+    private static String textType(String contentType) {
+        String type = readable(contentType) ? contentType.split(";", 2)[0].strip() : "text/plain";
+        return type + "; charset=utf-8";
+    }
+
     private static void reason(HttpExchange exchange, int status, String message) throws IOException {
         if (message == null || message.isEmpty()) status(exchange, status);
         else text(exchange, status, "text/plain; charset=utf-8", message);

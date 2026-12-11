@@ -58,6 +58,9 @@ public final class UiEndpointProcessor extends AbstractProcessor {
     /** A body read as whatever JSON holds: text, numbers, lists and maps. */
     private static final String OBJECT_MAP = "java.util.Map<java.lang.String,java.lang.Object>";
 
+    /** What was sent as flat name/value pairs. */
+    private static final String STRING_MAP = "java.util.Map<java.lang.String,java.lang.String>";
+
     /** Binding class → the annotated class it was written for. */
     private final Map<String, Element> bindings = new TreeMap<>();
 
@@ -96,10 +99,17 @@ public final class UiEndpointProcessor extends AbstractProcessor {
     /**
      * One parameter of an endpoint method.
      *
-     * @param name the parameter's name in the source
-     * @param key  the name it is read under: in the path, the query string or the host's values
+     * @param name     the parameter's name in the source
+     * @param key      the name it is read under: in the path, the query string, the host's values
+     *                 or the upload's form fields
+     * @param required a call without it is refused
+     * @param fallback what a query value is read from when it is absent, or null
      */
-    private record Param(Kind kind, String name, String key, TypeMirror type) {
+    private record Param(Kind kind, String name, String key, TypeMirror type, boolean required, String fallback) {
+
+        Param(Kind kind, String name, String key, TypeMirror type) {
+            this(kind, name, key, type, false, null);
+        }
     }
 
     private record Route(ExecutableElement method, String constant, String factory, String path,
@@ -127,6 +137,11 @@ public final class UiEndpointProcessor extends AbstractProcessor {
         String routesPackage = text(mirror(type, API + "UiEndpoint"), "routes").strip();
         if (!routesPackage.isEmpty() && !SourceVersion.isName(routesPackage)) {
             error(type, "'" + routesPackage + "' is not a package name");
+            return;
+        }
+        String stem = text(mirror(type, API + "UiEndpoint"), "name").strip();
+        if (!stem.isEmpty() && (!SourceVersion.isIdentifier(stem) || SourceVersion.isKeyword(stem))) {
+            error(type, "'" + stem + "' cannot be part of a class name");
             return;
         }
         var routes = new ArrayList<Route>();
@@ -157,7 +172,7 @@ public final class UiEndpointProcessor extends AbstractProcessor {
                 routes.add(route);
             }
         }
-        if (valid) write(type, routes, routesPackage);
+        if (valid) write(type, routes, routesPackage, stem);
     }
 
     private Route route(ExecutableElement method, String verb, String base) {
@@ -192,17 +207,19 @@ public final class UiEndpointProcessor extends AbstractProcessor {
             if (param == null) ok = false;
             else params.add(param);
         }
-        for (String placeholder : placeholders) {
+        // A parameter that could not be placed has been reported; it may be the one a value is waiting for.
+        for (String placeholder : ok ? placeholders : List.<String>of()) {
             if (params.stream().noneMatch(p -> p.kind == Kind.PATH && p.key.equals(placeholder))) {
                 error(method, "The path " + path + " has a value {" + placeholder
-                        + "}, but the method has no parameter named '" + placeholder + "'");
+                        + "}, but the method has no parameter named '" + placeholder
+                        + "' and none annotated @UiPath(\"" + placeholder + "\")");
                 ok = false;
             }
         }
         if (params.stream().filter(p -> p.kind == Kind.BODY || p.kind == Kind.FORM).count() > 1) {
             error(method, "A call has one body, but more than one parameter would be read from it: "
                     + params.stream().filter(p -> p.kind == Kind.BODY || p.kind == Kind.FORM).map(Param::name).toList()
-                    + ". Annotate the others with @UiQuery or @UiValue, or name them like a {value} in the path");
+                    + ". Annotate the others with @UiQuery, @UiValue or @UiPath, or name them like a {value} in the path");
             ok = false;
         }
         if (!ok) return null;
@@ -231,7 +248,52 @@ public final class UiEndpointProcessor extends AbstractProcessor {
                 return null;
             }
             String key = text(query, "value");
-            return new Param(Kind.QUERY, name, key.isEmpty() ? name : key, type);
+            boolean required = flag(query, "required");
+            List<String> fallbacks = texts(query, "fallback");
+            if (fallbacks.size() > 1 || required && !fallbacks.isEmpty()) {
+                error(variable, fallbacks.size() > 1 ? "A @UiQuery parameter has one fallback, not " + fallbacks.size()
+                        : "A @UiQuery parameter is required or has a fallback, not both");
+                return null;
+            }
+            String fallback = fallbacks.isEmpty() ? null : fallbacks.get(0);
+            if (fallback != null && !fallback.isBlank() && !reads(fallback.strip(), type)) {
+                error(variable, "The fallback \"" + fallback + "\" is not a " + typeName);
+                return null;
+            }
+            return new Param(Kind.QUERY, name, key.isEmpty() ? name : key, type, required, fallback);
+        }
+        AnnotationMirror pathValue = mirror(variable, API + "UiPath");
+        if (pathValue != null) {
+            String key = text(pathValue, "value");
+            if (!placeholders.contains(key)) {
+                error(variable, "The path " + path + " has no {" + key + "}");
+                return null;
+            }
+            if (!scalar(type)) {
+                error(variable, "A path value is a String, int, long, UUID or enum, not " + typeName);
+                return null;
+            }
+            return new Param(Kind.PATH, name, key, type);
+        }
+        AnnotationMirror upload = mirror(variable, API + "UiUploaded");
+        if (upload != null) {
+            boolean one = typeName.equals(API + "UiUploadedFile");
+            if (!one && !typeName.equals("java.util.List<" + API + "UiUploadedFile>")) {
+                error(variable, "A @UiUploaded parameter is a UiUploadedFile or a List<UiUploadedFile>, not " + typeName);
+                return null;
+            }
+            return new Param(one ? Kind.UPLOAD : Kind.UPLOADS, name, text(upload, "value"), type,
+                    flag(upload, "required"), null);
+        }
+        AnnotationMirror body = mirror(variable, API + "UiBody");
+        if (body != null && !typeName.equals(STRING_MAP)) {
+            if (!typeName.equals(OBJECT_MAP) && (scalar(type) || !(type instanceof DeclaredType declared)
+                    || !declared.getTypeArguments().isEmpty())) {
+                error(variable, "A @UiBody parameter is a class or record without type parameters or a"
+                        + " Map<String, Object>, not " + typeName);
+                return null;
+            }
+            return new Param(Kind.BODY, name, null, type, flag(body, "required"), null);
         }
         AnnotationMirror value = mirror(variable, API + "UiValue");
         if (value != null) {
@@ -255,7 +317,7 @@ public final class UiEndpointProcessor extends AbstractProcessor {
                 return new Param(Kind.UPLOAD, name, null, type);
             case "java.util.List<" + API + "UiUploadedFile>":
                 return new Param(Kind.UPLOADS, name, null, type);
-            case "java.util.Map<java.lang.String,java.lang.String>":
+            case STRING_MAP:
                 return new Param(Kind.FORM, name, null, type);
             default:
         }
@@ -268,16 +330,32 @@ public final class UiEndpointProcessor extends AbstractProcessor {
         }
         if (scalar(type)) {
             error(variable, "Where does '" + name + "' come from? The path " + path + " has no {" + name
-                    + "}. Annotate it with @UiQuery or @UiValue");
+                    + "}. Annotate it with @UiQuery, @UiValue or @UiPath");
             return null;
         }
-        if (typeName.equals(OBJECT_MAP)) return new Param(Kind.BODY, name, null, type);
+        if (typeName.equals(OBJECT_MAP)) return new Param(Kind.BODY, name, null, type, true, null);
         if (!(type instanceof DeclaredType declared) || !declared.getTypeArguments().isEmpty()) {
             error(variable, "'" + name + "' would be read from the body, which is a class or record without type"
                     + " parameters or a Map<String, Object>, not " + typeName);
             return null;
         }
-        return new Param(Kind.BODY, name, null, type);
+        return new Param(Kind.BODY, name, null, type, true, null);
+    }
+
+    /** Whether a fallback can be read as the parameter's type; only numbers are checked here. */
+    private static boolean reads(String fallback, TypeMirror type) {
+        try {
+            switch (type.toString()) {
+                case "int", "java.lang.Integer" -> Integer.parseInt(fallback);
+                case "long", "java.lang.Long" -> Long.parseLong(fallback);
+                case "java.util.UUID" -> java.util.UUID.fromString(fallback);
+                default -> {
+                }
+            }
+            return true;
+        } catch (IllegalArgumentException e) {
+            return false;
+        }
     }
 
     private boolean scalar(TypeMirror type) {
@@ -306,13 +384,15 @@ public final class UiEndpointProcessor extends AbstractProcessor {
 
     // ---- writing the companion ----
 
-    private void write(TypeElement type, List<Route> routes, String routesPackage) {
+    private void write(TypeElement type, List<Route> routes, String routesPackage, String stem) {
         String pkg = processingEnv.getElementUtils().getPackageOf(type).getQualifiedName().toString();
         if (routesPackage.isEmpty()) routesPackage = pkg;
         String target = type.getQualifiedName().toString();
         String simple = type.getSimpleName().toString();
-        String stem = simple.endsWith("Endpoints") ? simple.substring(0, simple.length() - 9)
-                : simple.endsWith("Endpoint") ? simple.substring(0, simple.length() - 8) : simple;
+        if (stem.isEmpty()) {
+            stem = simple.endsWith("Endpoints") ? simple.substring(0, simple.length() - 9)
+                    : simple.endsWith("Endpoint") ? simple.substring(0, simple.length() - 8) : simple;
+        }
         String routesName = stem + "Routes";
         String bindingName = stem + "Binding";
         String generated = "@javax.annotation.processing.Generated(\"" + getClass().getName() + "\")\n";
@@ -409,7 +489,10 @@ public final class UiEndpointProcessor extends AbstractProcessor {
         boolean text = type.equals("java.lang.String");
         return switch (param.kind) {
             case PATH -> text ? "r.path(\"" + param.key + "\")" : "r.path(\"" + param.key + "\", " + type + ".class)";
-            case QUERY -> text ? "r.query(\"" + escape(param.key) + "\")"
+            case QUERY -> param.required ? "r.requireQuery(\"" + escape(param.key) + "\", " + type + ".class)"
+                    : param.fallback != null ? "r.query(\"" + escape(param.key) + "\", " + type + ".class, \""
+                    + escape(param.fallback) + "\")"
+                    : text ? "r.query(\"" + escape(param.key) + "\")"
                     : "r.query(\"" + escape(param.key) + "\", " + type + ".class)";
             case VALUE -> param.key.isEmpty() ? "r.value(" + type + ".class)"
                     : "r.value(\"" + escape(param.key) + "\", " + type + ".class)";
@@ -417,10 +500,13 @@ public final class UiEndpointProcessor extends AbstractProcessor {
             case SESSION -> "r.session()";
             case USER -> "r.user()";
             case LOCALE -> "r.locale()";
-            case UPLOAD -> "r.uploads().isEmpty() ? null : r.uploads().get(0)";
-            case UPLOADS -> "r.uploads()";
+            case UPLOAD -> param.key == null ? "r.uploads().isEmpty() ? null : r.uploads().get(0)"
+                    : param.required ? "r.requireUploads(\"" + escape(param.key) + "\").get(0)"
+                    : "r.uploads(\"" + escape(param.key) + "\").stream().findFirst().orElse(null)";
+            case UPLOADS -> param.key == null ? "r.uploads()"
+                    : (param.required ? "r.requireUploads" : "r.uploads") + "(\"" + escape(param.key) + "\")";
             case FORM -> "r.form()";
-            case BODY -> "r.body(" + type + ".class)";
+            case BODY -> (param.required ? "r.requireBody(" : "r.body(") + type + ".class)";
         };
     }
 
@@ -546,6 +632,17 @@ public final class UiEndpointProcessor extends AbstractProcessor {
     private String text(AnnotationMirror mirror, String name) {
         Object value = value(mirror, name);
         return value == null ? "" : value.toString();
+    }
+
+    /** The texts of an annotation value that is an array. */
+    private List<String> texts(AnnotationMirror mirror, String name) {
+        var texts = new ArrayList<String>();
+        if (value(mirror, name) instanceof List<?> list) {
+            for (Object item : list) {
+                texts.add(String.valueOf(((javax.lang.model.element.AnnotationValue) item).getValue()));
+            }
+        }
+        return texts;
     }
 
     private boolean flag(AnnotationMirror mirror, String name) {

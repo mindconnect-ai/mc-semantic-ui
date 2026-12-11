@@ -22,8 +22,24 @@ public sealed interface UiResponse {
     record Patch(UiPatch patch) implements UiResponse {
     }
 
-    /** What was asked for does not exist. */
-    record NotFound() implements UiResponse {
+    /**
+     * Text that is not a page: markdown, CSV, a log.
+     *
+     * @param contentType media type, or null for {@code text/plain}
+     */
+    record Text(String text, String contentType) implements UiResponse {
+    }
+
+    /**
+     * What was asked for does not exist.
+     *
+     * @param message what is missing, for whoever made the call; may be null
+     */
+    record NotFound(String message) implements UiResponse {
+
+        public NotFound() {
+            this(null);
+        }
     }
 
     /**
@@ -49,17 +65,55 @@ public sealed interface UiResponse {
     record Invalid(String message) implements UiResponse {
     }
 
+    /**
+     * What was sent, or what was asked for, is more than the endpoint takes
+     * or gives.
+     *
+     * @param message what is too large, for whoever made the call; may be null
+     */
+    record TooLarge(String message) implements UiResponse {
+    }
+
+    /**
+     * The endpoint cannot answer now, though the call was right: something it
+     * needs is switched off or not reachable.
+     *
+     * @param message what is missing; may be null
+     */
+    record Unavailable(String message) implements UiResponse {
+    }
+
+    /**
+     * The endpoint tried and did not manage. For a failure the endpoint
+     * itself reports; one it does not expect is simply thrown.
+     *
+     * @param message what went wrong; may be null
+     */
+    record Failed(String message) implements UiResponse {
+    }
+
     /** Continue at another address; the client loads it with a GET. */
     record Navigate(String url) implements UiResponse {
     }
 
     /**
-     * A file for the user to keep.
+     * A file: for the user to keep, or — {@link #inline} — for the browser to
+     * show.
      *
-     * @param contentType media type, or null for plain bytes
+     * @param contentType media type, or null for plain bytes; one that cannot be read counts as null
      * @param size        length in bytes, or -1 when unknown
+     * @param attachment  saved by the browser rather than shown
      */
-    record File(String name, String contentType, long size, UiContent content) implements UiResponse {
+    record File(String name, String contentType, long size, UiContent content, boolean attachment) implements UiResponse {
+
+        public File(String name, String contentType, long size, UiContent content) {
+            this(name, contentType, size, content, true);
+        }
+
+        /** The same file, for the browser to show in place: an image, a PDF. */
+        public File inline() {
+            return new File(name, contentType, size, content, false);
+        }
     }
 
     /**
@@ -89,8 +143,33 @@ public sealed interface UiResponse {
         return new Patch(patch);
     }
 
+    /** Text as {@code text/plain}. */
+    static UiResponse text(String text) {
+        return new Text(text, null);
+    }
+
+    static UiResponse text(String text, String contentType) {
+        return new Text(text, contentType);
+    }
+
     static UiResponse notFound() {
         return new NotFound();
+    }
+
+    static UiResponse notFound(String message) {
+        return new NotFound(message);
+    }
+
+    static UiResponse tooLarge(String message) {
+        return new TooLarge(message);
+    }
+
+    static UiResponse unavailable(String message) {
+        return new Unavailable(message);
+    }
+
+    static UiResponse failed(String message) {
+        return new Failed(message);
     }
 
     static UiResponse forbidden() {
@@ -113,12 +192,22 @@ public sealed interface UiResponse {
         return new Navigate(url);
     }
 
-    static UiResponse file(String name, String contentType, long size, UiContent content) {
+    static File file(String name, String contentType, long size, UiContent content) {
         return new File(name, contentType, size, content);
     }
 
+    /**
+     * A file that is made while it is sent — an archive, an export — so its
+     * size is not known. Once the first byte is out the answer cannot change
+     * any more: decide before returning this whether there is anything to
+     * send, and answer {@link #notFound(String)} or {@link #tooLarge} instead.
+     */
+    static File file(String name, String contentType, UiContent.Writer writer) {
+        return new File(name, contentType, -1, UiContent.written(writer));
+    }
+
     /** A file on disk, under its own name. */
-    static UiResponse file(Path file, String contentType) {
+    static File file(Path file, String contentType) {
         long size;
         try {
             size = Files.size(file);

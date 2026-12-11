@@ -32,11 +32,13 @@ import java.lang.annotation.Target;
  * }</pre>
  *
  * <p>A method's parameters are filled by name and type: one named like a
- * {@code {value}} in the path gets that value; {@link UiQuery} and
- * {@link UiValue} mark the two that cannot be told by name; {@link UiRequest},
- * {@link UiSession}, {@code Principal}, {@code Locale} and
- * {@link UiUploadedFile} are known by their type; whatever is left — one at
- * most — is the body.
+ * {@code {value}} in the path gets that value ({@link UiPath} when it is
+ * named differently); {@link UiQuery} and {@link UiValue} mark the two that
+ * cannot be told by name; {@link UiRequest}, {@link UiSession},
+ * {@code Principal}, {@code Locale} and {@link UiUploadedFile} are known by
+ * their type ({@link UiUploaded} picks a form field); whatever is left — one at
+ * most — is the body, and a call that sends none is refused unless
+ * {@link UiBody} says it may be missing.
  */
 @Target(ElementType.TYPE)
 @Retention(RetentionPolicy.RUNTIME)
@@ -53,4 +55,12 @@ public @interface UiEndpoint {
      * application, put it where the components may reach it.
      */
     String routes() default "";
+
+    /**
+     * What the two written classes are named after: {@code name = "Agent"}
+     * gives {@code AgentRoutes} and {@code AgentBinding}. When empty it is the
+     * annotated class's name without a trailing {@code Endpoints} or
+     * {@code Endpoint}.
+     */
+    String name() default "";
 }

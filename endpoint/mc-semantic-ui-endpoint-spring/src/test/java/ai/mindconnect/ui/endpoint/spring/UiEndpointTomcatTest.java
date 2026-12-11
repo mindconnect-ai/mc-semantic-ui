@@ -77,6 +77,25 @@ class UiEndpointTomcatTest {
         }
 
         @Bean
+        ai.mindconnect.ui.endpoint.spring.grouped.AdminEndpoints admin() {
+            return new ai.mindconnect.ui.endpoint.spring.grouped.AdminEndpoints();
+        }
+
+        @Bean
+        ShopEndpoints shop() {
+            return new ShopEndpoints();
+        }
+
+        /** Around the admin package only: the shop's routes must never see it. */
+        @Bean
+        UiEndpointFilter adminOnly() {
+            return UiEndpointFilter.inPackage("ai.mindconnect.ui.endpoint.spring.grouped", (request, next) -> {
+                var response = next.handle(request);
+                return response instanceof UiResponse.Text text ? UiResponse.text("[admin] " + text.text()) : response;
+            });
+        }
+
+        @Bean
         UiRouterCustomizer errors() {
             return router -> router
                     .handle(UiRoute.get("/missing"), r -> { throw new java.util.NoSuchElementException(); })
@@ -129,8 +148,14 @@ class UiEndpointTomcatTest {
     }
 
     @Test
+    void aGroupFilterGoesAroundTheEndpointClassesItPicksAndNoOthers() throws Exception {
+        assertEquals("[admin] /admin/home", client.send(to("/admin/home").build(), HttpResponse.BodyHandlers.ofString()).body());
+        assertEquals("/shop/home", client.send(to("/shop/home").build(), HttpResponse.BodyHandlers.ofString()).body());
+    }
+
+    @Test
     void theAutoConfigurationMountsTheEndpoints() throws Exception {
-        assertEquals(4, router.routes().size());
+        assertEquals(6, router.routes().size());
         assertEquals(404, client.send(to("/missing").build(), HttpResponse.BodyHandlers.discarding()).statusCode());
         var response = client.send(to("/save").header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"ada\"}")).build(), HttpResponse.BodyHandlers.ofString());
