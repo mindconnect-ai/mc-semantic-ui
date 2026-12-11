@@ -27,6 +27,12 @@
             <groupId>ai.mindconnect</groupId>
             <artifactId>mc-semantic-ui-core</artifactId>
         </dependency>
+        <!-- The endpoints are written against this, not against Spring MVC;
+             the adapter mounts them. -->
+        <dependency>
+            <groupId>ai.mindconnect</groupId>
+            <artifactId>mc-semantic-ui-endpoint-spring</artifactId>
+        </dependency>
         <!-- Handlebars is <optional> in core; an SSR consumer must declare it. -->
         <dependency>
             <groupId>com.github.jknack</groupId>

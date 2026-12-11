@@ -38,7 +38,7 @@ Keep `SuiServerRendererTest` green — it locks the SSR markup for every node.
 
 ## Modules
 
-Libraries live under `core/`, `ext/` and `javafx/`; everything else is an
+Libraries live under `core/`, `endpoint/`, `ext/` and `javafx/`; everything else is an
 application. A node type and the ability to render it belong together, so the
 core owns only the types it can draw itself — anything needing its own painter
 is an extension.
@@ -50,6 +50,12 @@ else wants. The artifactIds are unchanged — the coordinates on Maven Central d
 not move with the directory.
 
 - `core/mc-semantic-ui-core` — `UiNode` model + dual renderer (the heart)
+- `endpoint/mc-semantic-ui-endpoint` — UI endpoints written once, with no web
+  framework: `UiRoute`, `UiRequest`, `UiResponse`, `UiRouter` (request in,
+  response out, no HTTP). One adapter module per host mounts the routes:
+  `endpoint/mc-semantic-ui-endpoint-spring` (Spring MVC, as a `RouterFunction`)
+  and `endpoint/mc-semantic-ui-endpoint-jdk` (the JDK's `HttpServer`, for tests
+  and demos). The neutral module must stay free of Spring and the servlet API
 - `javafx/mc-semantic-ui-javafx` — third renderer, a JavaFX desktop client;
   it paints the whole vocabulary bar one. `javafx/mc-semantic-ui-javafx-iframe`
   adds that one, `iframe`, alone: it needs `javafx-web`'s per-platform WebKit,

@@ -91,6 +91,8 @@ the path and verb be derived from its mapping —
 
 ## Next
 
+- Write the server side without annotations, and run it on Spring or on the
+  JDK's own HTTP server: **[Endpoints](./endpoints.md)**.
 - The building blocks: **[Node vocabulary](./node-vocabulary.md)**,
   **[Triggers & actions](./triggers.md)**, **[Forms & validation](./forms.md)**.
 - A full CRUD example end to end: **[Shop demo](./shop-demo.md)** (Postgres) and

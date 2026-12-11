@@ -21,6 +21,24 @@ fresh empty one, so nothing has to be moved by hand at release time.
 
 ## [Unreleased]
 
+### Added
+
+- **Endpoints without a web framework.** Three new modules let UI endpoints be
+  written once and mounted on whatever serves them. `mc-semantic-ui-endpoint`
+  holds the neutral part: a `UiRoute` (verb and path, declared as a constant,
+  which also builds the `UiTrigger` for a button: `DELETE.trigger(name)`), a
+  `UiRequest` (path, query, form or JSON body, uploads, user, session), a
+  `UiResponse` (page, patch, not found, forbidden, invalid, navigate, file, stream) and
+  a `UiRouter` that turns one into the other with no HTTP involved, so the same
+  endpoints can be called from a test or a rich client.
+  `mc-semantic-ui-endpoint-spring` mounts every route on Spring MVC beside
+  existing controllers; `mc-semantic-ui-endpoint-jdk` serves them from the
+  JDK's own HTTP server, for tests and demos. Existing controllers and
+  `UiActions` keep working unchanged.
+- `SuiHtmlDocument` builds the HTML document around a rendered `UiPage`
+  without Spring, for hosts other than Spring MVC.
+  `UiPageHtmlMessageConverter` now delegates to it; its output is unchanged.
+
 ## [0.4.5] - 2026-12-08
 
 ### Fixed

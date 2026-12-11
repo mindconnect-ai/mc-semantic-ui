@@ -31,6 +31,10 @@
         <module>javafx/mc-semantic-ui-javafx-richtext</module>
         <module>javafx/mc-semantic-ui-javafx-markdown</module>
         <module>javafx/mc-semantic-ui-javafx-json</module>
+        <!-- UI endpoints written once: the neutral core, then one adapter per host. -->
+        <module>endpoint/mc-semantic-ui-endpoint</module>
+        <module>endpoint/mc-semantic-ui-endpoint-spring</module>
+        <module>endpoint/mc-semantic-ui-endpoint-jdk</module>
         <module>ext/mc-semantic-ui-ext-json</module>
         <module>ext/mc-semantic-ui-ext-markdown</module>
         <module>ext/mc-semantic-ui-ext-diagram</module>

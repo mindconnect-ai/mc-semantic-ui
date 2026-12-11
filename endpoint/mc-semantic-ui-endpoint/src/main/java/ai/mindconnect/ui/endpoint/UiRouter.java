@@ -1,0 +1,131 @@
+package ai.mindconnect.ui.endpoint;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.function.Function;
+
+/**
+ * Knows which handler answers which route, and calls it: a {@link UiRequest}
+ * in, a {@link UiResponse} out, with no HTTP in between.
+ *
+ * <p>An adapter mounts {@link #routes()} on its host and calls
+ * {@link #dispatch} for each call that comes in. A rich client or a test
+ * calls {@link #dispatch} directly.
+ *
+ * <pre>{@code
+ * var router = new UiRouter()
+ *         .add(new AgentEndpoints(pages))
+ *         .filter(new LayoutFilter(layout))
+ *         .onError(NoSuchElementException.class, e -> UiResponse.notFound());
+ * }</pre>
+ *
+ * <p>Set it up first, then use it: registering is not meant to happen while
+ * calls are being dispatched.
+ */
+public final class UiRouter {
+
+    private final Map<String, Entry> handlers = new LinkedHashMap<>();
+    private final List<UiFilter> filters = new ArrayList<>();
+    private final Map<Class<?>, Function<Exception, UiResponse>> errors = new LinkedHashMap<>();
+
+    private record Entry(UiRoute route, UiHandler handler) {
+    }
+
+    /** Lets {@code endpoints} register its routes. */
+    public UiRouter add(UiEndpoints endpoints) {
+        endpoints.register(this);
+        return this;
+    }
+
+    /** Answers {@code route} with {@code handler}. A verb and path can be answered once only. */
+    public UiRouter handle(UiRoute route, UiHandler handler) {
+        if (handlers.putIfAbsent(key(route), new Entry(route, handler)) != null) {
+            throw new IllegalStateException(route.method() + " " + route.path() + " is already handled");
+        }
+        return this;
+    }
+
+    /** Runs {@code filter} around every call. Filters run in the order they were added, the first outermost. */
+    public UiRouter filter(UiFilter filter) {
+        filters.add(filter);
+        return this;
+    }
+
+    /**
+     * Turns an exception of {@code type}, thrown by a handler or a filter,
+     * into a response. The closest type wins; an exception nobody maps is
+     * thrown on to the caller — except a request that could not be read
+     * ({@link UiRequest.InvalidException}), which is answered with
+     * {@link UiResponse#invalid}.
+     */
+    @SuppressWarnings("unchecked")
+    public <X extends Exception> UiRouter onError(Class<X> type, Function<? super X, UiResponse> mapping) {
+        errors.put(type, e -> mapping.apply((X) e));
+        return this;
+    }
+
+    /** Every route that is handled, in the order they were registered. */
+    public List<UiRoute> routes() {
+        return handlers.values().stream().map(Entry::route).toList();
+    }
+
+    /**
+     * The request for a call to {@code method} and {@code path}, with the
+     * route and its path values filled in; empty when no route matches. A
+     * route with fewer values in its path wins, so {@code /agents/new} is
+     * found before {@code /agents/{name}}.
+     *
+     * <p>For transports that have no router of their own.
+     *
+     * @param path the path alone, without a query string
+     */
+    public Optional<UiRequest.Builder> find(String method, String path) {
+        UiRoute best = null;
+        Map<String, String> bestValues = null;
+        for (Entry entry : handlers.values()) {
+            UiRoute route = entry.route();
+            if (!route.method().equalsIgnoreCase(method)) continue;
+            Map<String, String> values = route.match(path);
+            if (values != null && (bestValues == null || values.size() < bestValues.size())) {
+                best = route;
+                bestValues = values;
+            }
+        }
+        return best == null ? Optional.empty() : Optional.of(UiRequest.of(best).path(bestValues));
+    }
+
+    /**
+     * Answers {@code request}: through the filters, to the handler of its
+     * route, and back. A route nobody handles is answered with
+     * {@link UiResponse#notFound()}.
+     *
+     * @throws Exception whatever a handler or filter threw and {@link #onError} does not map
+     */
+    public UiResponse dispatch(UiRequest request) throws Exception {
+        Entry entry = handlers.get(key(request.route()));
+        UiHandler chain = entry == null ? r -> UiResponse.notFound() : entry.handler();
+        for (int i = filters.size() - 1; i >= 0; i--) {
+            UiFilter filter = filters.get(i);
+            UiHandler next = chain;
+            chain = r -> filter.filter(r, next);
+        }
+        try {
+            return chain.handle(request);
+        } catch (Exception e) {
+            for (Class<?> type = e.getClass(); type != null; type = type.getSuperclass()) {
+                var mapping = errors.get(type);
+                if (mapping != null) return mapping.apply(e);
+            }
+            // A request that cannot be read is the caller's mistake, not a failure of the server.
+            if (e instanceof UiRequest.InvalidException invalid) return UiResponse.invalid(invalid.getMessage());
+            throw e;
+        }
+    }
+
+    private static String key(UiRoute route) {
+        return route.method() + " " + route.path();
+    }
+}
