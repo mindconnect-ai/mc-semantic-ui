@@ -21,6 +21,8 @@ fresh empty one, so nothing has to be moved by hand at release time.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-11
+
 ### Added
 
 - **Endpoints without a web framework.** Three new modules let UI endpoints be

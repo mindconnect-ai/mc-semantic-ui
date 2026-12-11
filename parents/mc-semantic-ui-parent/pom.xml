@@ -69,7 +69,7 @@
              three into the git-ignored .mvn/maven.config (IntelliJ needs all or
              none - see the script). The release workflow edits revision and
              changelist HERE, and nowhere else. -->
-        <revision>0.4.6</revision>
+        <revision>0.5.1</revision>
         <sha1></sha1>
         <changelist>-SNAPSHOT</changelist>
 

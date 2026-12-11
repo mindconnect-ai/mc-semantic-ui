@@ -321,7 +321,7 @@ Add the adapter. It brings the neutral module with it.
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-endpoint-spring</artifactId>
-  <version>0.4.6</version>
+  <version>0.5.0</version>
 </dependency>
 ```
 
@@ -466,7 +466,7 @@ container.
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-endpoint-jdk</artifactId>
-  <version>0.4.6</version>
+  <version>0.5.0</version>
 </dependency>
 ```
 
