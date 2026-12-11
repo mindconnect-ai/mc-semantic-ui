@@ -42,7 +42,9 @@ import java.util.TreeMap;
  * <p>The annotations are known here by name only, so the processor has no
  * dependencies and can sit alone on the processor path.
  */
-@SupportedAnnotationTypes(UiEndpointProcessor.API + "UiEndpoint")
+// Every annotation, so that it also runs when the last @UiEndpoint class of a module has just
+// been deleted and the list of bindings has to shrink. It claims none of them.
+@SupportedAnnotationTypes("*")
 public final class UiEndpointProcessor extends AbstractProcessor {
 
     static final String API = "ai.mindconnect.ui.endpoint.";
@@ -85,6 +87,7 @@ public final class UiEndpointProcessor extends AbstractProcessor {
             return false;
         }
         for (TypeElement annotation : annotations) {
+            if (!annotation.getQualifiedName().contentEquals(API + "UiEndpoint")) continue;
             for (Element element : round.getElementsAnnotatedWith(annotation)) {
                 if (element instanceof TypeElement type) generate(type);
             }
@@ -585,23 +588,29 @@ public final class UiEndpointProcessor extends AbstractProcessor {
     /**
      * Lists every binding under {@code META-INF/services}. An incremental
      * build compiles only some classes, so what an earlier build listed is
-     * kept — unless its class is gone.
+     * kept — unless the class it was written for is gone or no longer
+     * annotated. A build tool that removes the class of a deleted source
+     * does not know about this list; without the check the binding of a
+     * deleted class would be looked up at start-up and not found.
      */
     private void writeServices() {
-        if (bindings.isEmpty()) return;
         var all = new TreeMap<String, Element>(bindings);
+        var listed = new ArrayList<String>();
         try {
             FileObject existing = processingEnv.getFiler().getResource(StandardLocation.CLASS_OUTPUT, "", SERVICES);
             try (var reader = new BufferedReader(new InputStreamReader(existing.openInputStream(), StandardCharsets.UTF_8))) {
                 for (String line = reader.readLine(); line != null; line = reader.readLine()) {
-                    String binding = line.strip();
-                    if (binding.isEmpty() || all.containsKey(binding)) continue;
-                    if (processingEnv.getElementUtils().getTypeElement(binding) != null) all.put(binding, null);
+                    if (!line.isBlank()) listed.add(line.strip());
                 }
             }
         } catch (IOException | RuntimeException noneYet) {
             // First build: there is no file to keep anything from.
         }
+        for (String binding : listed) {
+            if (!all.containsKey(binding) && alive(binding)) all.put(binding, null);
+        }
+        // Nothing was generated and nothing has to go: leave the file, or its absence, alone.
+        if (bindings.isEmpty() && all.size() == listed.size()) return;
         try {
             Element[] origins = bindings.values().toArray(Element[]::new);
             FileObject file = processingEnv.getFiler().createResource(StandardLocation.CLASS_OUTPUT, "", SERVICES, origins);
@@ -610,6 +619,28 @@ public final class UiEndpointProcessor extends AbstractProcessor {
             }
         } catch (IOException e) {
             processingEnv.getMessager().printMessage(Diagnostic.Kind.ERROR, "Could not write " + SERVICES + ": " + e.getMessage());
+        }
+    }
+
+    /** Whether a binding an earlier build listed still has its annotated class. */
+    private boolean alive(String binding) {
+        try {
+            TypeElement type = processingEnv.getElementUtils().getTypeElement(binding);
+            if (type == null) return false;
+            for (TypeMirror implemented : type.getInterfaces()) {
+                if (!(implemented instanceof DeclaredType declared) || declared.getTypeArguments().size() != 1
+                        || !declared.asElement().toString().equals(API + "UiEndpointBinding")) {
+                    continue;
+                }
+                TypeMirror target = declared.getTypeArguments().get(0);
+                if (target.getKind() != TypeKind.DECLARED) return false;
+                Element endpoint = processingEnv.getTypeUtils().asElement(target);
+                return endpoint != null && mirror(endpoint, API + "UiEndpoint") != null;
+            }
+            return false;
+        } catch (RuntimeException unreadable) {
+            // A class file that refers to one that is gone cannot be completed.
+            return false;
         }
     }
 
