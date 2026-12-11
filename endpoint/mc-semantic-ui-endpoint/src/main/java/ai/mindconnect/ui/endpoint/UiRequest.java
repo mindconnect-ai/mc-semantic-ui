@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * One call to an endpoint, as the logic needs to see it: the values from the
@@ -29,8 +30,9 @@ public final class UiRequest {
     private final UiRoute route;
     private final Map<String, String> path;
     private final Map<String, List<String>> query;
-    private final Map<String, String> form;
+    private final Map<String, List<String>> fields;
     private final String json;
+    private final ObjectMapper mapper;
     private final List<UiUploadedFile> uploads;
     private final Principal user;
     private final Map<String, Object> values;
@@ -41,8 +43,9 @@ public final class UiRequest {
         this.route = b.route;
         this.path = Map.copyOf(b.path);
         this.query = Map.copyOf(b.query);
-        this.form = b.form == null ? null : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(b.form));
+        this.fields = b.fields == null ? null : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(b.fields));
         this.json = b.json;
+        this.mapper = b.mapper == null ? MAPPER : b.mapper;
         this.uploads = List.copyOf(b.uploads);
         this.user = b.user;
         this.values = Map.copyOf(b.values);
@@ -68,9 +71,51 @@ public final class UiRequest {
         return value;
     }
 
+    /**
+     * A value from the path as a number, a {@code UUID} or an enum constant.
+     * One that does not read as that is the caller's mistake:
+     * {@link InvalidException}.
+     */
+    public <T> T path(String name, Class<T> type) {
+        return convert(path(name), type, "Path value '" + name + "'");
+    }
+
+    /**
+     * A value from the query string as text, a number, a boolean, a
+     * {@code UUID} or an enum constant. Absent or empty it is null — zero or
+     * false for a primitive type.
+     */
+    public <T> T query(String name, Class<T> type) {
+        return convert(query(name), type, "Query value '" + name + "'");
+    }
+
+    @SuppressWarnings({"unchecked", "rawtypes"})
+    private static <T> T convert(String raw, Class<T> type, String what) {
+        Object value;
+        if (type == String.class) {
+            value = raw;
+        } else if (raw == null || raw.isBlank()) {
+            value = type == int.class ? (Object) 0 : type == long.class ? (Object) 0L
+                    : type == boolean.class ? (Object) false : null;
+        } else {
+            String text = raw.trim();
+            try {
+                if (type == int.class || type == Integer.class) value = Integer.valueOf(text);
+                else if (type == long.class || type == Long.class) value = Long.valueOf(text);
+                else if (type == boolean.class || type == Boolean.class) value = Boolean.valueOf(text);
+                else if (type == java.util.UUID.class) value = java.util.UUID.fromString(text);
+                else if (type.isEnum()) value = Enum.valueOf((Class) type, text);
+                else throw new IllegalStateException(what + " cannot be read as " + type.getName());
+            } catch (IllegalArgumentException e) {
+                throw new InvalidException(what + " is not a " + type.getSimpleName() + ": " + text, e);
+            }
+        }
+        return (T) value;
+    }
+
     /** A value from the query string, or null. */
     public String query(String name) {
-        return query(name, null);
+        return query(name, (String) null);
     }
 
     public String query(String name, String fallback) {
@@ -94,11 +139,18 @@ public final class UiRequest {
 
     /**
      * What was sent as flat name/value pairs — the same view whether the
-     * client posted an HTML form or a JSON object. Empty when nothing was sent.
+     * client posted an HTML form or a JSON object. Empty when nothing was
+     * sent. Of a form field that was sent more than once — a group of
+     * checkboxes — this has the first value; {@link #fields} has them all.
      */
     public Map<String, String> form() {
-        if (form != null) return form;
         var flat = new LinkedHashMap<String, String>();
+        if (fields != null) {
+            fields.forEach((name, all) -> {
+                if (!all.isEmpty()) flat.put(name, all.get(0));
+            });
+            return flat;
+        }
         JsonNode tree = tree();
         if (tree != null && tree.isObject()) {
             tree.fields().forEachRemaining(field -> {
@@ -116,12 +168,31 @@ public final class UiRequest {
      */
     public <T> T body(Class<T> type) {
         try {
-            if (json != null && !json.isBlank()) return MAPPER.readValue(json, type);
-            if (form != null) return MAPPER.convertValue(form, type);
-            return null;
+            if (json != null && !json.isBlank()) return mapper.readValue(json, type);
+            if (fields == null) return null;
+            // A field sent once is a value, one sent several times a list — and where the
+            // type wants a list, a single value is a list of one: one ticked checkbox.
+            var sent = new LinkedHashMap<String, Object>();
+            fields.forEach((name, all) -> {
+                if (!all.isEmpty()) sent.put(name, all.size() == 1 ? all.get(0) : all);
+            });
+            return mapper.readerFor(type).with(DeserializationFeature.ACCEPT_SINGLE_VALUE_AS_ARRAY)
+                    .readValue((JsonNode) mapper.valueToTree(sent));
         } catch (Exception e) {
             throw new InvalidException("The request body is not a " + type.getSimpleName(), e);
         }
+    }
+
+    /** {@link #body}, for an endpoint that cannot do without one: nothing sent is the caller's mistake. */
+    public <T> T requireBody(Class<T> type) {
+        T body = body(type);
+        if (body == null) throw new InvalidException("The request has no body", null);
+        return body;
+    }
+
+    /** Every value a posted form has under {@code name}; empty when none. */
+    public List<String> fields(String name) {
+        return fields == null ? List.of() : fields.getOrDefault(name, List.of());
     }
 
     /** The files of an upload; empty when there are none. */
@@ -136,11 +207,39 @@ public final class UiRequest {
 
     /** A named value the host put in for this call (a tenant, a namespace), or null. */
     public <T> T value(String name, Class<T> type) {
-        return type.cast(values.get(name));
+        Object value = values.get(name);
+        return type.cast(value instanceof Lazy lazy ? lazy.get() : value);
+    }
+
+    /**
+     * The value the host put in under this type, or null: for what an
+     * application passes to many endpoints — the caller, a tenant — without
+     * agreeing on a name for it.
+     */
+    public <T> T value(Class<T> type) {
+        return value(type.getName(), type);
     }
 
     public Locale locale() {
         return locale;
+    }
+
+    /** A host value that is worked out when it is first read, and once. */
+    private static final class Lazy {
+        private Supplier<?> supplier;
+        private Object value;
+
+        Lazy(Supplier<?> supplier) {
+            this.supplier = supplier;
+        }
+
+        synchronized Object get() {
+            if (supplier != null) {
+                value = supplier.get();
+                supplier = null;
+            }
+            return value;
+        }
     }
 
     public UiSession session() {
@@ -150,7 +249,7 @@ public final class UiRequest {
     private JsonNode tree() {
         if (json == null || json.isBlank()) return null;
         try {
-            return MAPPER.readTree(json);
+            return mapper.readTree(json);
         } catch (Exception e) {
             throw new InvalidException("The request body is not JSON", e);
         }
@@ -173,8 +272,9 @@ public final class UiRequest {
         private final UiRoute route;
         private final Map<String, String> path = new LinkedHashMap<>();
         private final Map<String, List<String>> query = new LinkedHashMap<>();
-        private Map<String, String> form;
+        private Map<String, List<String>> fields;
         private String json;
+        private ObjectMapper mapper;
         private List<UiUploadedFile> uploads = List.of();
         private Principal user;
         private final Map<String, Object> values = new LinkedHashMap<>();
@@ -211,7 +311,28 @@ public final class UiRequest {
 
         /** The fields of a posted form. */
         public Builder form(Map<String, String> fields) {
-            this.form = fields;
+            this.fields = new LinkedHashMap<>();
+            fields.forEach((name, value) -> {
+                if (value != null) this.fields.put(name, List.of(value));
+            });
+            return this;
+        }
+
+        /** The fields of a posted form, each with every value it was sent with. */
+        public Builder fields(Map<String, List<String>> fields) {
+            this.fields = new LinkedHashMap<>();
+            fields.forEach((name, all) -> this.fields.put(name,
+                    all.stream().filter(java.util.Objects::nonNull).toList()));
+            return this;
+        }
+
+        /**
+         * Reads bodies with the host's {@code ObjectMapper} instead of the
+         * framework's own, so that records are read with the modules and
+         * settings the rest of the application uses.
+         */
+        public Builder mapper(ObjectMapper mapper) {
+            this.mapper = mapper;
             return this;
         }
 
@@ -235,6 +356,23 @@ public final class UiRequest {
         public Builder value(String name, Object value) {
             if (value != null) values.put(name, value);
             return this;
+        }
+
+        /**
+         * A named value that is worked out only when a handler reads it, and
+         * then once. For what is costly or may refuse: resolving the caller
+         * can fail a signed-out call, which must not happen on a route that
+         * never asks who is calling. What the supplier throws reaches the
+         * handler's caller like any exception of the handler.
+         */
+        public Builder value(String name, Supplier<?> supplier) {
+            if (supplier != null) values.put(name, new Lazy(supplier));
+            return this;
+        }
+
+        /** A value found by its type, {@link UiRequest#value(Class)}; worked out when first read. */
+        public <T> Builder value(Class<T> type, Supplier<? extends T> supplier) {
+            return value(type.getName(), supplier);
         }
 
         public Builder locale(Locale locale) {

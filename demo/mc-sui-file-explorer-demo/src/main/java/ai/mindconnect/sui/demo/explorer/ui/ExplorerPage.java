@@ -1,6 +1,6 @@
 package ai.mindconnect.sui.demo.explorer.ui;
 
-import ai.mindconnect.sui.demo.explorer.FileExplorerEndpoints;
+import ai.mindconnect.sui.demo.explorer.FileExplorerRoutes;
 import ai.mindconnect.sui.demo.explorer.FileStorageService;
 import ai.mindconnect.sui.demo.explorer.FileStorageService.Entry;
 import ai.mindconnect.ui.model.UiAction;
@@ -87,7 +87,7 @@ public class ExplorerPage {
                 .field(UiField.hidden("path", path))
                 .field(name)
                 .action(UiAction.primary("create", "Create folder")
-                        .onClick(FileExplorerEndpoints.MKDIR.triggerFrom("mkdir-form")));
+                        .onClick(FileExplorerRoutes.mkdir("mkdir-form")));
     }
 
     // ── entry list ────────────────────────────────────────────────────────────
@@ -111,13 +111,13 @@ public class ExplorerPage {
                 item.onClick(UiTrigger.go(listUrl(rel)));
             } else {
                 // Clicking a file downloads it (blob + save dialog via the bus).
-                item.onClick(FileExplorerEndpoints.DOWNLOAD.to().query("path", rel).trigger());
+                item.onClick(FileExplorerRoutes.download(rel));
                 item.action(UiAction.secondary("dl-" + e.name(), "Download")
-                        .onClick(FileExplorerEndpoints.DOWNLOAD.to().query("path", rel).trigger()));
+                        .onClick(FileExplorerRoutes.download(rel)));
             }
             item.action(UiAction.danger("del-" + e.name(), "Delete")
                     .confirm("Delete “" + e.name() + "”?")
-                    .onClick(FileExplorerEndpoints.DELETE.to().query("path", rel).trigger()));
+                    .onClick(FileExplorerRoutes.delete(rel)));
             list.item(item);
         }
         return list;
@@ -132,13 +132,13 @@ public class ExplorerPage {
                 .dropText("Drag files here or")
                 .buttonLabel("Choose files…")
                 .hint("Files are stored in the current folder on the server.")
-                .onUpload(FileExplorerEndpoints.UPLOAD.to().query("path", path == null ? "" : path).trigger());
+                .onUpload(FileExplorerRoutes.upload(path == null ? "" : path));
     }
 
     // ── helpers ────────────────────────────────────────────────────────────────
 
     private static String listUrl(String rel) {
-        return FileExplorerEndpoints.LIST.to().query("path", rel == null ? "" : rel).url();
+        return FileExplorerRoutes.LIST.to().query("path", rel == null ? "" : rel).url();
     }
 
 

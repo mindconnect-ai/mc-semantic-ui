@@ -140,6 +140,70 @@ class UiRouterTest {
     }
 
     @Test
+    void worksOutALazyHostValueOnceAndOnlyWhenRead() {
+        var asked = new int[1];
+        var request = UiRequest.of(SAVE)
+                .value("tenant", () -> "acme" + ++asked[0])
+                .value(Integer.class, () -> 42)
+                .build();
+        assertEquals(0, asked[0]);
+        assertEquals("acme1", request.value("tenant", String.class));
+        assertEquals("acme1", request.value("tenant", String.class));
+        assertEquals(42, request.value(Integer.class));
+        assertEquals(null, request.value(Long.class));
+    }
+
+    @Test
+    void runsAGroupsFiltersAroundItsOwnRoutesOnly() throws Exception {
+        var seen = new ArrayList<String>();
+        UiFilter all = (r, next) -> { seen.add("all"); return next.handle(r); };
+        UiFilter admin = (r, next) -> { seen.add("admin"); return next.handle(r); };
+        UiFilter newOnly = UiFilter.only(route -> route.path().endsWith("/new"),
+                (r, next) -> { seen.add("new"); return next.handle(r); });
+        var router = new UiRouter()
+                .filter(all).filter(newOnly)
+                .add(r -> r.handle(DETAIL, request -> UiResponse.notFound()), admin)
+                .add(r -> r.handle(NEW, request -> UiResponse.notFound()));
+
+        router.dispatch(UiRequest.of(DETAIL).path("name", "x").build());
+        assertEquals(java.util.List.of("all", "admin"), seen);
+        seen.clear();
+        router.dispatch(UiRequest.of(NEW).build());
+        assertEquals(java.util.List.of("all", "new"), seen);
+    }
+
+    record Tagged(String name, java.util.List<String> tags) {
+    }
+
+    @Test
+    void keepsEveryValueOfAFormFieldThatWasSentMoreThanOnce() {
+        var request = UiRequest.of(SAVE).fields(Map.of(
+                "name", java.util.List.of("billing"), "tags", java.util.List.of("a", "b"))).build();
+        assertEquals(java.util.List.of("a", "b"), request.fields("tags"));
+        assertEquals("a", request.form().get("tags"));
+        assertEquals(new Tagged("billing", java.util.List.of("a", "b")), request.body(Tagged.class));
+        assertEquals(java.util.List.of("a", "b"), request.body(Map.class).get("tags"));
+
+        // One ticked checkbox is still a list where the type asks for one.
+        var one = UiRequest.of(SAVE).form(Map.of("name", "billing", "tags", "a")).build();
+        assertEquals(new Tagged("billing", java.util.List.of("a")), one.body(Tagged.class));
+    }
+
+    @Test
+    void refusesAMissingBodyWhereOneIsRequiredAndReadsWithTheHostsMapper() throws Exception {
+        var router = new UiRouter().handle(SAVE, r -> UiResponse.patch(UiPatch.of().toast(
+                ai.mindconnect.ui.model.UiToast.success(r.requireBody(AgentForm.class).name()))));
+        var invalid = assertInstanceOf(UiResponse.Invalid.class, router.dispatch(UiRequest.of(SAVE).build()));
+        assertEquals("The request has no body", invalid.message());
+
+        // The host's mapper decides how a body is read: this one knows names in upper case.
+        var shouting = new com.fasterxml.jackson.databind.ObjectMapper()
+                .setPropertyNamingStrategy(com.fasterxml.jackson.databind.PropertyNamingStrategies.UPPER_SNAKE_CASE);
+        var request = UiRequest.of(SAVE).json("{\"NAME\":\"billing\",\"RETRIES\":2}").mapper(shouting).build();
+        assertEquals(new AgentForm("billing", 2), request.body(AgentForm.class));
+    }
+
+    @Test
     void readsQueryValuesAndTheSession() {
         var request = UiRequest.of(SAVE).query("page", "2").query("tag", "a", "b").value("namespace", "acme").build();
 

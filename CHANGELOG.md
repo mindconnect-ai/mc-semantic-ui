@@ -28,13 +28,37 @@ fresh empty one, so nothing has to be moved by hand at release time.
   holds the neutral part: a `UiRoute` (verb and path, declared as a constant,
   which also builds the `UiTrigger` for a button: `DELETE.trigger(name)`), a
   `UiRequest` (path, query, form or JSON body, uploads, user, session), a
-  `UiResponse` (page, patch, not found, forbidden, invalid, navigate, file, stream) and
+  `UiResponse` (page, patch, not found, forbidden, unauthorized, invalid, navigate,
+  file, stream) and
   a `UiRouter` that turns one into the other with no HTTP involved, so the same
   endpoints can be called from a test or a rich client.
   `mc-semantic-ui-endpoint-spring` mounts every route on Spring MVC beside
   existing controllers; `mc-semantic-ui-endpoint-jdk` serves them from the
   JDK's own HTTP server, for tests and demos. Existing controllers and
   `UiActions` keep working unchanged.
+- **Endpoints with annotations.** A class annotated `@UiEndpoint`, with
+  methods annotated `@UiGet`, `@UiPost`, `@UiPut` or `@UiDelete`, gets two
+  classes at compile time. `AgentRoutes` holds its routes as constants and a
+  typed method per route that builds a button's trigger
+  (`AgentRoutes.delete(name)`, `AgentRoutes.save(form)`,
+  `AgentRoutes.deleteRow()` for table rows); it does not refer to the
+  annotated class and can be written to another package
+  (`@UiEndpoint(routes = "...")`), so components can depend on routes without
+  depending on endpoints. `AgentBinding` holds the router registration.
+  Parameters are filled by name and type; only query values (`@UiQuery`) and
+  host values (`@UiValue`) need an annotation. Mistakes such as a path value
+  without a parameter are compile errors. The processor is the new module
+  `mc-semantic-ui-endpoint-processor`, put on the compiler's processor path;
+  the Spring adapter binds annotated beans by itself. Nothing uses reflection
+  at run time.
+  Around the framework: host values can be given as suppliers and found by
+  type, so the caller is resolved only for routes that ask
+  (`request.value(UserId.class, () -> ...)`, `@UiValue UserId caller`); filters
+  can belong to one group of endpoints (`router.add(endpoints, filter)`,
+  `UiFilter.only(...)`); a form field sent several times keeps all its values
+  (`request.fields(name)`, and a `List` in `body(Class)`); on Spring, bodies
+  are read with the application's `ObjectMapper`, and a start-up warning names
+  every controller method a UI endpoint has taken the place of.
 - `SuiHtmlDocument` builds the HTML document around a rendered `UiPage`
   without Spring, for hosts other than Spring MVC.
   `UiPageHtmlMessageConverter` now delegates to it; its output is unchanged.

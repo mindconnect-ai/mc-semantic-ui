@@ -26,8 +26,16 @@ public sealed interface UiResponse {
     record NotFound() implements UiResponse {
     }
 
-    /** The user may not do this. */
-    record Forbidden() implements UiResponse {
+    /**
+     * The user may not do this.
+     *
+     * @param message why not, for the user; may be null
+     */
+    record Forbidden(String message) implements UiResponse {
+    }
+
+    /** Nobody is signed in, and this needs somebody. */
+    record Unauthorized() implements UiResponse {
     }
 
     /**
@@ -86,7 +94,15 @@ public sealed interface UiResponse {
     }
 
     static UiResponse forbidden() {
-        return new Forbidden();
+        return new Forbidden(null);
+    }
+
+    static UiResponse forbidden(String message) {
+        return new Forbidden(message);
+    }
+
+    static UiResponse unauthorized() {
+        return new Unauthorized();
     }
 
     static UiResponse invalid(String message) {

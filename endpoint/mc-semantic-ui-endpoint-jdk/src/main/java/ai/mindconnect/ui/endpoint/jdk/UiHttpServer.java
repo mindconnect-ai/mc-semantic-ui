@@ -242,9 +242,9 @@ public final class UiHttpServer implements AutoCloseable {
         String media = sent.media;
         byte[] body = sent.bytes;
         if (media.equals("application/x-www-form-urlencoded")) {
-            var fields = firstValues(sent.fields());
+            var fields = new LinkedHashMap<>(sent.fields());
             fields.remove("_method");
-            builder.form(fields);
+            builder.fields(fields);
         } else if (media.equals("multipart/form-data")) {
             multipart(body, boundary(sent.contentType), builder);
         } else if (media.equals("application/json") || media.endsWith("+json")) {
@@ -266,9 +266,9 @@ public final class UiHttpServer implements AutoCloseable {
             }
             case UiResponse.Patch patch -> text(exchange, 200, "application/json", MAPPER.writeValueAsString(patch.patch()));
             case UiResponse.NotFound notFound -> status(exchange, 404);
-            case UiResponse.Forbidden forbidden -> status(exchange, 403);
-            case UiResponse.Invalid invalid -> text(exchange, 400, "text/plain; charset=utf-8",
-                    invalid.message() == null ? "" : invalid.message());
+            case UiResponse.Forbidden forbidden -> reason(exchange, 403, forbidden.message());
+            case UiResponse.Unauthorized unauthorized -> status(exchange, 401);
+            case UiResponse.Invalid invalid -> reason(exchange, 400, invalid.message());
             case UiResponse.Navigate navigate -> {
                 exchange.getResponseHeaders().set("Location", navigate.url());
                 status(exchange, 303);
@@ -311,6 +311,12 @@ public final class UiHttpServer implements AutoCloseable {
 
     private static void status(HttpExchange exchange, int status) throws IOException {
         exchange.sendResponseHeaders(status, -1);
+    }
+
+    /** A status with its reason as plain text; with no reason, a status and nothing else. */
+    private static void reason(HttpExchange exchange, int status, String message) throws IOException {
+        if (message == null || message.isEmpty()) status(exchange, status);
+        else text(exchange, status, "text/plain; charset=utf-8", message);
     }
 
     private static void text(HttpExchange exchange, int status, String contentType, String text) throws IOException {
@@ -479,12 +485,6 @@ public final class UiHttpServer implements AutoCloseable {
         return all;
     }
 
-    private static Map<String, String> firstValues(Map<String, List<String>> all) {
-        var first = new LinkedHashMap<String, String>();
-        all.forEach((name, values) -> first.put(name, values.get(0)));
-        return first;
-    }
-
     private static String boundary(String contentType) {
         for (String part : contentType.split(";")) {
             String p = part.trim();
@@ -504,7 +504,7 @@ public final class UiHttpServer implements AutoCloseable {
     private static void multipart(byte[] body, String boundary, UiRequest.Builder builder) {
         String text = new String(body, StandardCharsets.ISO_8859_1);
         String delimiter = "--" + boundary;
-        var fields = new LinkedHashMap<String, String>();
+        var fields = new LinkedHashMap<String, List<String>>();
         var files = new ArrayList<UiUploadedFile>();
 
         int at = text.indexOf(delimiter);
@@ -533,11 +533,12 @@ public final class UiHttpServer implements AutoCloseable {
                 files.add(new UiUploadedFile(name, fileName, type, content.length,
                         () -> new ByteArrayInputStream(content)));
             } else if (name != null) {
-                fields.put(name, new String(body, from, next - from, StandardCharsets.UTF_8));
+                fields.computeIfAbsent(name, n -> new ArrayList<>())
+                        .add(new String(body, from, next - from, StandardCharsets.UTF_8));
             }
             at = next + 2;
         }
-        builder.form(fields).uploads(files);
+        builder.fields(fields).uploads(files);
     }
 
     private static String parameter(String header, String name) {

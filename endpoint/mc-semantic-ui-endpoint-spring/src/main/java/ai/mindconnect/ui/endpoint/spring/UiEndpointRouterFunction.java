@@ -7,6 +7,7 @@ import ai.mindconnect.ui.endpoint.UiRoute;
 import ai.mindconnect.ui.endpoint.UiRouter;
 import ai.mindconnect.ui.endpoint.UiSession;
 import ai.mindconnect.ui.endpoint.UiUploadedFile;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpSession;
@@ -60,6 +61,15 @@ public final class UiEndpointRouterFunction {
      * @return the routes as a router function; one that matches nothing when the router has no routes
      */
     public static RouterFunction<ServerResponse> of(UiRouter router, List<UiRequestCustomizer> customizers) {
+        return of(router, customizers, null);
+    }
+
+    /**
+     * @param mapper reads request bodies; the application's own, so that records are read the way its
+     *               controllers read them. Null for the framework's default.
+     */
+    public static RouterFunction<ServerResponse> of(UiRouter router, List<UiRequestCustomizer> customizers,
+                                                    ObjectMapper mapper) {
         RouterFunction<ServerResponse> all = request -> java.util.Optional.empty();
         // The first match wins here, so the more literal path goes first:
         // /agents/new must be asked before /agents/{name}.
@@ -69,29 +79,30 @@ public final class UiEndpointRouterFunction {
             var predicate = RequestPredicates.method(HttpMethod.valueOf(route.method()))
                     .and(RequestPredicates.path(route.path()));
             all = all.and(RouterFunctions.route(predicate,
-                    request -> write(request, router.dispatch(read(route, request, customizers)))));
+                    request -> write(request, router.dispatch(read(route, request, customizers, mapper)))));
         }
         return all;
     }
 
     // ── request ───────────────────────────────────────────────────────────
 
-    private static UiRequest read(UiRoute route, ServerRequest request, List<UiRequestCustomizer> customizers)
-            throws Exception {
+    private static UiRequest read(UiRoute route, ServerRequest request, List<UiRequestCustomizer> customizers,
+                                  ObjectMapper mapper) throws Exception {
         HttpServletRequest http = request.servletRequest();
         var builder = UiRequest.of(route)
                 .path(request.pathVariables())
                 .query(request.params())
                 .user(http.getUserPrincipal())
                 .locale(http.getLocale())
-                .session(new HttpUiSession(http));
+                .session(new HttpUiSession(http))
+                .mapper(mapper);
 
         MediaType type = request.headers().contentType().orElse(null);
         if (type != null && type.isCompatibleWith(MediaType.MULTIPART_FORM_DATA)) {
-            builder.form(firstValues(request.params()));
+            builder.fields(request.params());
             builder.uploads(uploads(request));
         } else if (type != null && type.isCompatibleWith(MediaType.APPLICATION_FORM_URLENCODED)) {
-            builder.form(firstValues(request.params()));
+            builder.fields(request.params());
         } else if (type != null && (type.isCompatibleWith(MediaType.APPLICATION_JSON)
                 || type.getSubtype().endsWith("+json"))) {
             builder.json(request.body(String.class));
@@ -100,14 +111,6 @@ public final class UiEndpointRouterFunction {
             customizer.customize(http, builder);
         }
         return builder.build();
-    }
-
-    private static Map<String, String> firstValues(MultiValueMap<String, String> params) {
-        var first = new LinkedHashMap<String, String>();
-        params.forEach((name, values) -> {
-            if (!values.isEmpty() && values.get(0) != null) first.put(name, values.get(0));
-        });
-        return first;
     }
 
     private static List<UiUploadedFile> uploads(ServerRequest request) throws Exception {
@@ -172,13 +175,9 @@ public final class UiEndpointRouterFunction {
                     .body(page.page());
             case UiResponse.Patch patch -> ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).body(patch.patch());
             case UiResponse.NotFound notFound -> ServerResponse.notFound().build();
-            case UiResponse.Forbidden forbidden -> ServerResponse.status(HttpStatus.FORBIDDEN).build();
-            case UiResponse.Invalid invalid -> ServerResponse.badRequest().contentType(MediaType.TEXT_PLAIN)
-                    .build((http, out) -> {
-                        out.setCharacterEncoding("UTF-8");
-                        out.getWriter().write(invalid.message() == null ? "" : invalid.message());
-                        return null;
-                    });
+            case UiResponse.Forbidden forbidden -> text(HttpStatus.FORBIDDEN, forbidden.message());
+            case UiResponse.Unauthorized unauthorized -> ServerResponse.status(HttpStatus.UNAUTHORIZED).build();
+            case UiResponse.Invalid invalid -> text(HttpStatus.BAD_REQUEST, invalid.message());
             // 303, so the browser and fetch() follow with a GET whatever the verb was.
             case UiResponse.Navigate navigate -> ServerResponse.seeOther(URI.create(navigate.url())).build();
             case UiResponse.File file -> file(file);
@@ -202,6 +201,16 @@ public final class UiEndpointRouterFunction {
             if (type.isCompatibleWith(MediaType.APPLICATION_JSON)) return false;
         }
         return false;
+    }
+
+    /** A status with its reason as plain text; with no reason, a status and nothing else. */
+    private static ServerResponse text(HttpStatus status, String message) {
+        if (message == null || message.isEmpty()) return ServerResponse.status(status).build();
+        return ServerResponse.status(status).contentType(MediaType.TEXT_PLAIN).build((http, out) -> {
+            out.setCharacterEncoding("UTF-8");
+            out.getWriter().write(message);
+            return null;
+        });
     }
 
     private static ServerResponse file(UiResponse.File file) throws Exception {

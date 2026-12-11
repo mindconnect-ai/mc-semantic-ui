@@ -31,7 +31,10 @@ public final class UiRouter {
     private final List<UiFilter> filters = new ArrayList<>();
     private final Map<Class<?>, Function<Exception, UiResponse>> errors = new LinkedHashMap<>();
 
-    private record Entry(UiRoute route, UiHandler handler) {
+    /** The filters of the group that is registering its routes right now. */
+    private List<UiFilter> group = List.of();
+
+    private record Entry(UiRoute route, UiHandler handler, List<UiFilter> filters) {
     }
 
     /** Lets {@code endpoints} register its routes. */
@@ -40,9 +43,28 @@ public final class UiRouter {
         return this;
     }
 
+    /**
+     * Lets {@code endpoints} register its routes, with filters that run
+     * around the calls to these routes only — a layout that wraps one
+     * application's pages and not its neighbour's. They run inside the
+     * filters of {@link #filter}, the first outermost.
+     */
+    public UiRouter add(UiEndpoints endpoints, UiFilter... around) {
+        List<UiFilter> outer = group;
+        var inner = new ArrayList<>(outer);
+        inner.addAll(List.of(around));
+        group = List.copyOf(inner);
+        try {
+            endpoints.register(this);
+        } finally {
+            group = outer;
+        }
+        return this;
+    }
+
     /** Answers {@code route} with {@code handler}. A verb and path can be answered once only. */
     public UiRouter handle(UiRoute route, UiHandler handler) {
-        if (handlers.putIfAbsent(key(route), new Entry(route, handler)) != null) {
+        if (handlers.putIfAbsent(key(route), new Entry(route, handler, group)) != null) {
             throw new IllegalStateException(route.method() + " " + route.path() + " is already handled");
         }
         return this;
@@ -107,8 +129,10 @@ public final class UiRouter {
     public UiResponse dispatch(UiRequest request) throws Exception {
         Entry entry = handlers.get(key(request.route()));
         UiHandler chain = entry == null ? r -> UiResponse.notFound() : entry.handler();
-        for (int i = filters.size() - 1; i >= 0; i--) {
-            UiFilter filter = filters.get(i);
+        var around = new ArrayList<>(filters);
+        if (entry != null) around.addAll(entry.filters());
+        for (int i = around.size() - 1; i >= 0; i--) {
+            UiFilter filter = around.get(i);
             UiHandler next = chain;
             chain = r -> filter.filter(r, next);
         }
