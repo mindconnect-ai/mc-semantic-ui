@@ -1,0 +1,142 @@
+package ai.mindconnect.ui.endpoint.spring;
+
+import ai.mindconnect.ui.endpoint.UiEndpoints;
+import ai.mindconnect.ui.endpoint.UiEventSink;
+import ai.mindconnect.ui.endpoint.UiResponse;
+import ai.mindconnect.ui.endpoint.UiRoute;
+import ai.mindconnect.ui.model.UiPatch;
+import ai.mindconnect.ui.model.UiToast;
+import org.junit.jupiter.api.Test;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.SpringBootConfiguration;
+import org.springframework.boot.autoconfigure.EnableAutoConfiguration;
+import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.context.annotation.Bean;
+
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * The adapter behind a real Tomcat, found by Spring Boot's auto-configuration
+ * alone: what a mock servlet cannot show — events arriving while the stream
+ * is still open, and the server noticing that the client has gone.
+ */
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@org.junit.jupiter.api.Timeout(30)
+class UiEndpointTomcatTest {
+
+    static final UiRoute WATCH = UiRoute.post("/watch").streaming();
+    static final UiRoute SAVE = UiRoute.post("/save");
+
+    static final BlockingQueue<UiEventSink> SINKS = new ArrayBlockingQueue<>(4);
+
+    record Form(String name) {
+    }
+
+    @SpringBootConfiguration
+    @EnableAutoConfiguration
+    static class App {
+        @Bean
+        UiEndpoints endpoints() {
+            return router -> router
+                    .handle(WATCH, r -> UiResponse.stream("stock", "Stock", "/agents", SINKS::add))
+                    .handle(SAVE, r -> UiResponse.patch(UiPatch.of().toast(UiToast.success(r.body(Form.class).name()))));
+        }
+
+        @Bean
+        UiRouterCustomizer errors() {
+            return router -> router
+                    .handle(UiRoute.get("/missing"), r -> { throw new java.util.NoSuchElementException(); })
+                    .onError(java.util.NoSuchElementException.class, e -> UiResponse.notFound());
+        }
+    }
+
+    @LocalServerPort
+    int port;
+
+    @Autowired
+    ai.mindconnect.ui.endpoint.UiRouter router;
+
+    private final HttpClient client = HttpClient.newHttpClient();
+
+    private HttpRequest.Builder to(String path) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + path));
+    }
+
+    @Test
+    void theAutoConfigurationMountsTheEndpoints() throws Exception {
+        assertEquals(3, router.routes().size());
+        assertEquals(404, client.send(to("/missing").build(), HttpResponse.BodyHandlers.discarding()).statusCode());
+        var response = client.send(to("/save").header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"ada\"}")).build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, response.statusCode());
+        assertTrue(response.body().contains("ada"), response.body());
+    }
+
+    @Test
+    void eventsArriveWhileTheStreamIsOpenAndItEndsWhenTheSinkCloses() throws Exception {
+        HttpResponse<InputStream> response = client.send(
+                to("/watch").POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofInputStream());
+        assertEquals("stock", response.headers().firstValue("Sui-Stream-Channel").orElseThrow());
+        assertTrue(response.headers().firstValue("Content-Type").orElseThrow().startsWith("text/event-stream"));
+
+        UiEventSink sink = SINKS.poll(5, TimeUnit.SECONDS);
+        assertNotNull(sink);
+        var reader = new BufferedReader(new InputStreamReader(response.body(), StandardCharsets.UTF_8));
+
+        // The headers above arrived before any event was sent: the adapter opens with a heartbeat.
+        assertEquals(":heartbeat", reader.readLine());
+        assertEquals("", reader.readLine());
+
+        // One at a time: each must be readable before the next is sent, or it was buffered, not streamed.
+        sink.send("delta", 1, java.util.Map.of("text", "hi"));
+        assertEquals("event:delta", reader.readLine());
+        assertEquals("id:1", reader.readLine());
+        assertEquals("data:{\"text\":\"hi\"}", reader.readLine());
+        assertEquals("", reader.readLine());
+
+        sink.heartbeat();
+        assertEquals(":heartbeat", reader.readLine());
+        assertEquals("", reader.readLine());
+
+        var closed = new CountDownLatch(1);
+        sink.onClose(closed::countDown);
+        sink.close();
+        assertEquals(null, reader.readLine());
+        assertTrue(closed.await(5, TimeUnit.SECONDS));
+    }
+
+    @Test
+    void theSinkLearnsThatTheClientHasGone() throws Exception {
+        HttpResponse<InputStream> response = client.send(
+                to("/watch").POST(HttpRequest.BodyPublishers.noBody()).build(), HttpResponse.BodyHandlers.ofInputStream());
+        UiEventSink sink = SINKS.poll(5, TimeUnit.SECONDS);
+        assertNotNull(sink);
+        var closed = new CountDownLatch(1);
+        sink.onClose(closed::countDown);
+
+        response.body().close();
+
+        // The server only finds out when it next writes; a heartbeat is exactly that write.
+        for (int i = 0; i < 50 && closed.getCount() > 0; i++) {
+            sink.heartbeat();
+            Thread.sleep(100);
+        }
+        assertTrue(closed.await(1, TimeUnit.SECONDS), "onClose did not run after the client left");
+    }
+}

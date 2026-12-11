@@ -172,6 +172,21 @@
             </dependency>
             <dependency>
                 <groupId>ai.mindconnect</groupId>
+                <artifactId>mc-semantic-ui-endpoint</artifactId>
+                <version>0.4.6-SNAPSHOT</version>
+            </dependency>
+            <dependency>
+                <groupId>ai.mindconnect</groupId>
+                <artifactId>mc-semantic-ui-endpoint-spring</artifactId>
+                <version>0.4.6-SNAPSHOT</version>
+            </dependency>
+            <dependency>
+                <groupId>ai.mindconnect</groupId>
+                <artifactId>mc-semantic-ui-endpoint-jdk</artifactId>
+                <version>0.4.6-SNAPSHOT</version>
+            </dependency>
+            <dependency>
+                <groupId>ai.mindconnect</groupId>
                 <artifactId>mc-semantic-ui-javafx</artifactId>
                 <version>0.4.6-SNAPSHOT</version>
             </dependency>
