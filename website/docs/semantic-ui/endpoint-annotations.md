@@ -160,6 +160,7 @@ this order:
 | annotated `@UiUploaded("field")` | The uploaded files of one form field, as `UiUploadedFile` or `List<UiUploadedFile>`. |
 | annotated `@UiBody` | The body, as below. Needed only to say that it may be missing. |
 | annotated `@UiRequestHeader("If-None-Match")` | A header of the call, as `String` (absent: `null`) or `Optional<String>` (absent: empty). The name's case does not matter. A transport without headers gives nothing. |
+| annotated `@UiCookie("relogin")` | A cookie the caller sent, as `String` (absent: `null`) or `Optional<String>` (absent: empty), by its exact name. |
 | annotated `@UiValue` | A value the host put in for the call, such as the caller or a tenant. `@UiValue("tenant") String tenant` reads it by name; a bare `@UiValue UserId caller` finds it by the parameter's type. See [Host values](#host-values). |
 | `UiRequest`, `UiSession`, `Principal`, `Locale` | By type: the request itself, its session, the signed-in user, the locale. |
 | `UiUploadedFile`, `List<UiUploadedFile>` | Every uploaded file, whatever its form field (the single one is the first, or `null`). The route becomes an upload route. |
@@ -387,7 +388,7 @@ Mistakes surface when you compile, on the method or parameter concerned:
 - a `@UiQuery` that is both required and has a fallback, or a fallback that
   does not read as the parameter's number type
 - `@UiUploaded` on something that is not an uploaded file, `@UiRequestHeader`
-  on something that is not a `String` or `Optional<String>`
+  or `@UiCookie` on something that is not a `String` or `Optional<String>`
 - a parameter the processor cannot place: a `String` or number that is neither
   in the path nor annotated
 - more than one parameter that would be read from the body

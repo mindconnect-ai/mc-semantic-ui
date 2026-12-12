@@ -36,6 +36,13 @@ fresh empty one, so nothing has to be moved by hand at release time.
   and the four-argument `new UiResponse.File(...)` are gone; use
   `UiResponse.notFound()` and `UiResponse.file(...)`, or the full record
   constructor.
+- **Endpoints: `UiResponse.WithHeaders` has four components.** Beside the
+  headers it carries the cookies, and `cacheFor` is a `UiResponse.CacheFor`
+  (duration, and whether everyone may keep it) instead of a `Duration`.
+- **Endpoints: a refusal carries a content type.** `NotFound`, `Forbidden`,
+  `Invalid`, `TooLarge`, `Unavailable` and `Failed` are `(message,
+  contentType)`; the one-argument constructors stay, a record pattern with one
+  component does not.
 - **Endpoints: an upload above the limit is the router's to answer.** On a
   route of the router it no longer ends in Spring's error handling: the route
   is called, through the filters and `onError` mappings, and answers `413`
@@ -68,6 +75,29 @@ fresh empty one, so nothing has to be moved by hand at release time.
   Spring hits before a route is chosen; resolved lazily, or with no
   `MultipartResolver` and the container's own limit, the route sees the same
   request. The JDK server gets `maxBodySize(bytes)`.
+
+- **Endpoints: one address per screen, with the application's shell.** A
+  `UiAppShell` (`router.shell(...)`, or a bean on Spring) answers a browser
+  that loads the address of a page with the application's own SPA shell, and
+  the SPA's JSON fetch of the same address gets the page: no second address
+  for the data, no forward, no servlet filter. Only a `GET` answered with a
+  page is replaced; files, JSON, streams and refusals go out as they are.
+- **Endpoints: the host the caller addressed.** `UiRequest.host()` is the
+  name without a port, behind a proxy the outside one: on Spring the server
+  name, which follows `server.forward-headers-strategy`; on the JDK server the
+  `Host` header. For per-host branding.
+- **Endpoints: cookies.** `withCookie(UiResponse.Cookie)` and
+  `withCookie(name, value, maxAge)` set one on any answer (path, max age,
+  `HttpOnly`, `Secure` — also set by Spring over HTTPS —, `SameSite`);
+  `UiRequest.cookie(name)` and `@UiCookie("name")` read one.
+- **Endpoints: a document of its own, and refusals with one.**
+  `UiResponse.html(html)` answers HTML that is not a page of the framework, and
+  `forbidden(message, contentType)` / `notFound(message, contentType)` refuse
+  with a page of the application's own instead of plain text.
+- **Endpoints: `cacheForEveryone(duration)`** lets a shared cache keep an
+  answer too (`Cache-Control: public, …`); `cacheFor` stays private.
+- **Endpoints: `UiRequest.prefersHtml()`** says whether the caller would rather
+  have a page as HTML than as JSON, by the weights of `Accept`.
 
 ### Fixed
 
