@@ -33,8 +33,8 @@ import java.lang.annotation.Target;
  *
  * <p>A method's parameters are filled by name and type: one named like a
  * {@code {value}} in the path gets that value ({@link UiPath} when it is
- * named differently); {@link UiQuery} and {@link UiValue} mark the two that
- * cannot be told by name; {@link UiRequest}, {@link UiSession},
+ * named differently); {@link UiQuery}, {@link UiRequestHeader} and {@link UiValue}
+ * mark those that cannot be told by name; {@link UiRequest}, {@link UiSession},
  * {@code Principal}, {@code Locale} and {@link UiUploadedFile} are known by
  * their type ({@link UiUploaded} picks a form field); whatever is left — one at
  * most — is the body, and a call that sends none is refused unless

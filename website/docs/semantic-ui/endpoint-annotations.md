@@ -56,6 +56,11 @@ ending in `Endpoints` gets `Routes` and `Binding` appended. To choose the name
 yourself, say `@UiEndpoint(value = "/agents", name = "Agent")` on a class
 called `AgentUiService`: it gets `AgentRoutes` and `AgentBinding`.
 
+A method's path is joined to the class's without a trailing slash: on
+`@UiEndpoint("/agents")`, `@UiGet`, `@UiGet("")` and `@UiGet("/")` are all
+`GET /agents`, so two of them on one class are reported as one route answered
+twice. A call to `/agents/` reaches it all the same.
+
 ### Routes in a package of their own
 
 `AgentRoutes` holds only addresses and triggers. It does not refer to the
@@ -154,6 +159,8 @@ this order:
 | annotated `@UiPath("id")` | The path value `{id}`, for a parameter that is named differently: `@UiPath("id") UUID agentId`. |
 | annotated `@UiUploaded("field")` | The uploaded files of one form field, as `UiUploadedFile` or `List<UiUploadedFile>`. |
 | annotated `@UiBody` | The body, as below. Needed only to say that it may be missing. |
+| annotated `@UiRequestHeader("If-None-Match")` | A header of the call, as `String` (absent: `null`) or `Optional<String>` (absent: empty). The name's case does not matter. A transport without headers gives nothing. |
+| annotated `@UiCookie("relogin")` | A cookie the caller sent, as `String` (absent: `null`) or `Optional<String>` (absent: empty), by its exact name. |
 | annotated `@UiValue` | A value the host put in for the call, such as the caller or a tenant. `@UiValue("tenant") String tenant` reads it by name; a bare `@UiValue UserId caller` finds it by the parameter's type. See [Host values](#host-values). |
 | `UiRequest`, `UiSession`, `Principal`, `Locale` | By type: the request itself, its session, the signed-in user, the locale. |
 | `UiUploadedFile`, `List<UiUploadedFile>` | Every uploaded file, whatever its form field (the single one is the first, or `null`). The route becomes an upload route. |
@@ -197,7 +204,8 @@ UiPatch attach(@UiPath("id") UUID agentId,
 
 A fallback is written as text and read like a value from the query string. The
 annotation is called `@UiUploaded` because `UiUpload` is the upload field of the
-UI model, and an endpoint class usually imports both packages.
+UI model, and an endpoint class usually imports both packages; `@UiRequestHeader`
+is not `@UiHeader` for the same reason.
 
 A method returns `UiPage`, `Optional<UiPage>` (empty becomes "not found"),
 `UiPatch` or `UiResponse`. It may throw; `router.onError` applies as usual.
@@ -379,7 +387,8 @@ Mistakes surface when you compile, on the method or parameter concerned:
   `@UiPath` with it; a `@UiPath` that names a value the path does not have
 - a `@UiQuery` that is both required and has a fallback, or a fallback that
   does not read as the parameter's number type
-- `@UiUploaded` on something that is not an uploaded file
+- `@UiUploaded` on something that is not an uploaded file, `@UiRequestHeader`
+  or `@UiCookie` on something that is not a `String` or `Optional<String>`
 - a parameter the processor cannot place: a `String` or number that is neither
   in the path nor annotated
 - more than one parameter that would be read from the body

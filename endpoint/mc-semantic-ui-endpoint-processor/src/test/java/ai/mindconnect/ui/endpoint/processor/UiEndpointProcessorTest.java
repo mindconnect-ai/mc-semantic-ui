@@ -251,6 +251,14 @@ class UiEndpointProcessorTest {
                 b -> b.form(java.util.Map.of("prompt", "hi"))));
     }
 
+    @Test
+    void neverCallsTheMethodWithABodyThatWasTooLarge() throws Exception {
+        assertEquals("Above 10 MB", assertInstanceOf(UiResponse.TooLarge.class, call("POST", "/agents/import",
+                b -> b.tooLarge("Above 10 MB"))).message());
+        assertEquals("/agents", assertInstanceOf(UiResponse.Navigate.class, call("DELETE", "/agents/billing",
+                b -> b.tooLarge("Above 10 MB"))).url());
+    }
+
     // ---- what a call must bring ----
 
     private static final String STRICT = """
@@ -506,6 +514,16 @@ class UiEndpointProcessorTest {
     }
 
     @Test
+    void takesAnEmptyPathAndASlashAsOneAddress(@TempDir Path out) throws Exception {
+        assertEquals(List.of("GET /a is answered by two methods"), compile(out, "demo.A", endpoint(
+                "@UiGet(\"\") UiPatch one() { return null; } @UiGet(\"/\") UiPatch two() { return null; }")));
+        assertEquals(List.of(), compile(out, "demo.B", endpoint("@UiGet(\"/\") UiPatch list() { return UiPatch.of(); }")
+                .replace("class A", "class B")));
+        UiRouter bound = bind(out, "demo.B", "demo.BBinding");
+        assertEquals(UiRoute.get("/a"), bound.find("GET", "/a/").orElseThrow().route());
+    }
+
+    @Test
     void joinsPathsAndNamesConstants() {
         assertEquals("/", UiEndpointProcessor.join("", ""));
         assertEquals("/files", UiEndpointProcessor.join("", "files"));
@@ -514,6 +532,44 @@ class UiEndpointProcessorTest {
         assertEquals("LIST", UiEndpointProcessor.constant("list"));
         assertEquals("target.save(r.body(AgentEndpoints.Form.class), String x, demo.sub.Other y)", UiEndpointProcessor.shorten(
                 "target.save(r.body(demo.AgentEndpoints.Form.class), java.lang.String x, demo.sub.Other y)", "demo"));
+    }
+
+    // ---- headers ----
+
+    @Test
+    void readsHeadersAsTextOrOptional(@TempDir Path out) throws Exception {
+        assertEquals(List.of(), compile(out, "demo.A", endpoint("""
+                @UiGet UiPatch tag(@UiRequestHeader("If-None-Match") String tag, @UiRequestHeader("X-Trace") Optional<String> trace) {
+                    return UiPatch.of().toast(UiToast.success(tag + " " + trace.orElse("none")));
+                }""").replace("import ai.mindconnect.ui.model.*;", "import ai.mindconnect.ui.model.*; import java.util.*;")));
+        UiRouter bound = bind(out, "demo.A", "demo.ABinding");
+        assertEquals("\"7\" none", toast(bound.dispatch(bound.find("GET", "/a").orElseThrow()
+                .header("if-none-match", "\"7\"").build())));
+        assertEquals("null t1", toast(bound.dispatch(bound.find("GET", "/a").orElseThrow()
+                .header("X-TRACE", "t1").build())));
+        assertEquals(List.of("A @UiRequestHeader parameter is a String or an Optional<String>, not int"), compile(out, "demo.B",
+                endpoint("@UiGet UiPatch tag(@UiRequestHeader(\"X-N\") int n) { return null; }").replace("class A", "class B")));
+    }
+
+    @Test
+    void readsCookiesAsTextOrOptional(@TempDir Path out) throws Exception {
+        assertEquals(List.of(), compile(out, "demo.A", endpoint("""
+                @UiGet UiPatch relogin(@UiCookie("relogin") String relogin, @UiCookie("theme") Optional<String> theme) {
+                    return UiPatch.of().toast(UiToast.success(relogin + " " + theme.orElse("none")));
+                }""").replace("import ai.mindconnect.ui.model.*;", "import ai.mindconnect.ui.model.*; import java.util.*;")));
+        UiRouter bound = bind(out, "demo.A", "demo.ABinding");
+        assertEquals("1 none", toast(bound.dispatch(bound.find("GET", "/a").orElseThrow().cookie("relogin", "1").build())));
+        assertEquals("null dark", toast(bound.dispatch(bound.find("GET", "/a").orElseThrow()
+                .header("Cookie", "theme=dark").build())));
+        assertEquals(List.of("A @UiCookie parameter is a String or an Optional<String>, not int"), compile(out, "demo.B",
+                endpoint("@UiGet UiPatch tag(@UiCookie(\"n\") int n) { return null; }").replace("class A", "class B")));
+    }
+
+    private static UiRouter bind(Path out, String endpoints, String binding) throws Exception {
+        var loader = new URLClassLoader(new java.net.URL[] {out.toUri().toURL()}, UiEndpointProcessorTest.class.getClassLoader());
+        Class<?> type = loader.loadClass(endpoints);
+        return new UiRouter().add((UiEndpoints) loader.loadClass(binding).getMethod("bind", type)
+                .invoke(null, type.getConstructor().newInstance()));
     }
 
     // ---- helpers ----

@@ -63,7 +63,8 @@ public class UiPage extends UiNode {
      * {@code Sui-Stream-Channel} header on the original POST response.
      * The client uses it as a key into its local registry of live
      * readers: if no reader exists, the client GETs {@code resumeUrl}
-     * with {@code lastSeq=0} and treats the result as a regular SSE
+     * with one {@code lastSeq} (the last event id it saw, else the url's
+     * own, else 0) and treats the result as a regular SSE
      * stream of patches / done / error events.
      */
     @Data

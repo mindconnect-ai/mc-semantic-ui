@@ -13,9 +13,10 @@ import java.util.function.Supplier;
 
 /**
  * One call to an endpoint, as the logic needs to see it: the values from the
- * path and the query, what was sent, who is asking. No headers, no cookies, no
- * web framework — an adapter builds it from whatever its host hands over, a
- * test or a rich client builds it directly:
+ * path and the query, what was sent, who is asking. No web framework, and
+ * headers and cookies only for the endpoint that asks for one by name — an
+ * adapter builds it from whatever its host hands over, a test or a rich client
+ * builds it directly:
  *
  * <pre>{@code
  * var request = UiRequest.of(AgentEndpoints.DELETE).path("name", "billing").build();
@@ -30,6 +31,7 @@ public final class UiRequest {
     private final UiRoute route;
     private final Map<String, String> path;
     private final Map<String, List<String>> query;
+    private final Map<String, List<String>> headers;
     private final Map<String, List<String>> fields;
     private final String json;
     private final ObjectMapper mapper;
@@ -38,11 +40,14 @@ public final class UiRequest {
     private final Map<String, Object> values;
     private final Locale locale;
     private final UiSession session;
+    private final String tooLarge;
+    private final String host;
 
     private UiRequest(Builder b) {
         this.route = b.route;
         this.path = Map.copyOf(b.path);
         this.query = Map.copyOf(b.query);
+        this.headers = java.util.Collections.unmodifiableMap(b.headers);
         this.fields = b.fields == null ? null : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(b.fields));
         this.json = b.json;
         this.mapper = b.mapper == null ? MAPPER : b.mapper;
@@ -51,6 +56,8 @@ public final class UiRequest {
         this.values = Map.copyOf(b.values);
         this.locale = b.locale == null ? Locale.getDefault() : b.locale;
         this.session = b.session == null ? UiSession.inMemory() : b.session;
+        this.tooLarge = b.tooLarge;
+        this.host = b.host;
     }
 
     public static Builder of(UiRoute route) {
@@ -157,12 +164,90 @@ public final class UiRequest {
     }
 
     /**
+     * A header of the call, by a name in any case, or null: when it was not
+     * sent, or the transport has no headers.
+     */
+    public String header(String name) {
+        List<String> all = headers.get(name);
+        return all == null || all.isEmpty() ? null : all.get(0);
+    }
+
+    /**
+     * A cookie the caller sent, by its exact name, or null: when it was not
+     * sent, or the transport has no headers. Set one with
+     * {@link UiResponse#withCookie}.
+     */
+    public String cookie(String name) {
+        for (String header : headers.getOrDefault("Cookie", List.of())) {
+            for (String pair : header.split(";")) {
+                int eq = pair.indexOf('=');
+                if (eq > 0 && pair.substring(0, eq).strip().equals(name)) {
+                    String value = pair.substring(eq + 1).strip();
+                    return value.length() > 1 && value.startsWith("\"") && value.endsWith("\"")
+                            ? value.substring(1, value.length() - 1) : value;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The name of the host the caller addressed, as the caller sees it —
+     * behind a proxy the outside name, where the transport is set up to trust
+     * the proxy's forwarded headers —, without a port; null when the transport
+     * does not know. For what differs by address: one installation serving
+     * several brands.
+     */
+    public String host() {
+        return host;
+    }
+
+    /**
+     * Whether the caller would rather have a page as HTML than as JSON: a
+     * browser loading the address, as opposed to a script fetching it. Decided
+     * by the {@code Accept} header — of HTML and JSON, the one it names with
+     * the higher weight, and of two equal ones the first; wildcards count for
+     * neither. False without the header.
+     */
+    public boolean prefersHtml() {
+        String accept = header("Accept");
+        if (accept == null) return false;
+        String[] entries = accept.split(",");
+        double html = 0, json = 0;
+        int htmlAt = -1, jsonAt = -1;
+        for (int at = 0; at < entries.length; at++) {
+            String[] parts = entries[at].split(";");
+            String type = parts[0].strip().toLowerCase(Locale.ROOT);
+            double weight = 1;
+            for (int i = 1; i < parts.length; i++) {
+                String parameter = parts[i].strip();
+                if (!parameter.startsWith("q=")) continue;
+                try {
+                    weight = Double.parseDouble(parameter.substring(2));
+                } catch (NumberFormatException unreadable) {
+                    weight = 0;
+                }
+            }
+            if (htmlAt < 0 && type.equals("text/html")) {
+                html = weight;
+                htmlAt = at;
+            } else if (jsonAt < 0 && (type.equals("application/json") || type.endsWith("+json"))) {
+                json = weight;
+                jsonAt = at;
+            }
+        }
+        if (html <= 0) return false;
+        return html != json ? html > json : htmlAt < jsonAt;
+    }
+
+    /**
      * What was sent as flat name/value pairs — the same view whether the
      * client posted an HTML form or a JSON object. Empty when nothing was
      * sent. Of a form field that was sent more than once — a group of
      * checkboxes — this has the first value; {@link #fields} has them all.
      */
     public Map<String, String> form() {
+        refuseWhatWasTooLarge();
         var flat = new LinkedHashMap<String, String>();
         if (fields != null) {
             fields.forEach((name, all) -> {
@@ -186,6 +271,7 @@ public final class UiRequest {
      * one, from the form's fields otherwise. Null when nothing was sent.
      */
     public <T> T body(Class<T> type) {
+        refuseWhatWasTooLarge();
         try {
             if (json != null && !json.isBlank()) return mapper.readValue(json, type);
             if (fields == null) return null;
@@ -211,17 +297,20 @@ public final class UiRequest {
 
     /** Every value a posted form has under {@code name}; empty when none. */
     public List<String> fields(String name) {
+        refuseWhatWasTooLarge();
         return fields == null ? List.of() : fields.getOrDefault(name, List.of());
     }
 
     /** The files of an upload; empty when there are none. */
     public List<UiUploadedFile> uploads() {
+        refuseWhatWasTooLarge();
         return uploads;
     }
 
     /** The files that came in the form field {@code field}; every file when {@code field} is null or empty. */
     public List<UiUploadedFile> uploads(String field) {
-        if (field == null || field.isEmpty()) return uploads;
+        if (field == null || field.isEmpty()) return uploads();
+        refuseWhatWasTooLarge();
         return uploads.stream().filter(file -> field.equals(file.field())).toList();
     }
 
@@ -281,6 +370,10 @@ public final class UiRequest {
         return session;
     }
 
+    private void refuseWhatWasTooLarge() {
+        if (tooLarge != null) throw new TooLargeException(tooLarge);
+    }
+
     private JsonNode tree() {
         if (json == null || json.isBlank()) return null;
         try {
@@ -301,12 +394,25 @@ public final class UiRequest {
         }
     }
 
+    /**
+     * What was sent is more than the host takes, and was not read: an upload
+     * above the server's limit. Unless an {@link UiRouter#onError} mapping
+     * says otherwise — a toast instead, say — the router answers it with
+     * {@link UiResponse#tooLarge}.
+     */
+    public static final class TooLargeException extends RuntimeException {
+        TooLargeException(String message) {
+            super(message);
+        }
+    }
+
     /** Puts a request together; used by adapters, tests and rich clients. */
     public static final class Builder {
 
         private final UiRoute route;
         private final Map<String, String> path = new LinkedHashMap<>();
         private final Map<String, List<String>> query = new LinkedHashMap<>();
+        private final Map<String, List<String>> headers = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         private Map<String, List<String>> fields;
         private String json;
         private ObjectMapper mapper;
@@ -315,6 +421,8 @@ public final class UiRequest {
         private final Map<String, Object> values = new LinkedHashMap<>();
         private Locale locale;
         private UiSession session;
+        private String tooLarge;
+        private String host;
 
         private Builder(UiRoute route) {
             this.route = java.util.Objects.requireNonNull(route, "route");
@@ -342,6 +450,44 @@ public final class UiRequest {
         public Builder query(Map<String, List<String>> values) {
             values.forEach((name, all) -> query.put(name, List.copyOf(all)));
             return this;
+        }
+
+        /** A header of the call; the transports that have them pass them on. */
+        public Builder header(String name, String... values) {
+            headers.put(name, List.of(values));
+            return this;
+        }
+
+        public Builder headers(Map<String, List<String>> values) {
+            values.forEach((name, all) -> {
+                if (name != null && all != null) headers.put(name, all.stream().filter(java.util.Objects::nonNull).toList());
+            });
+            return this;
+        }
+
+        /** A cookie the caller sent; added to the call's {@code Cookie} header. */
+        public Builder cookie(String name, String value) {
+            String pair = name + "=" + value;
+            List<String> sent = headers.get("Cookie");
+            headers.put("Cookie", List.of(sent == null || sent.isEmpty() ? pair : sent.get(0) + "; " + pair));
+            return this;
+        }
+
+        /** The name of the host the caller addressed, as the caller sees it; a port after it is dropped. */
+        public Builder host(String host) {
+            this.host = withoutPort(host);
+            return this;
+        }
+
+        private static String withoutPort(String host) {
+            if (host == null || host.isBlank()) return null;
+            String name = host.strip();
+            if (name.startsWith("[")) {
+                int end = name.indexOf(']');
+                return end < 0 ? name : name.substring(0, end + 1);
+            }
+            int colon = name.indexOf(':');
+            return colon < 0 || name.indexOf(':', colon + 1) >= 0 ? name : name.substring(0, colon);
         }
 
         /** The fields of a posted form. */
@@ -417,6 +563,16 @@ public final class UiRequest {
 
         public Builder session(UiSession session) {
             this.session = session;
+            return this;
+        }
+
+        /**
+         * What was sent was more than the host takes, and is not there to be
+         * read: an endpoint that reads the body, the form or the uploads gets
+         * a {@link TooLargeException} with {@code message}.
+         */
+        public Builder tooLarge(String message) {
+            this.tooLarge = message == null ? "What was sent is too large" : message;
             return this;
         }
 

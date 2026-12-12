@@ -102,6 +102,11 @@ throws `IllegalStateException`. When two routes match the same address, the one
 with fewer values in its path wins, so `/agents/new` and `/agents/export` are
 found before `/agents/{name}`, in whatever order they were registered.
 
+A trailing slash makes no difference. `UiRoute.get("/agents/")` is the route
+`/agents` (only `/` itself keeps its slash), so handling both is handling one
+route twice, and a call to `/agents/` reaches the handler of `/agents` — in the
+router, on Spring and on the JDK server alike.
+
 A handler is a `UiHandler`: one method, `UiResponse handle(UiRequest request)
 throws Exception`. A lambda or a method reference will do.
 
@@ -148,17 +153,31 @@ Everything a handler can read:
 | `uploads()` | The uploaded files as `List<UiUploadedFile>`; empty when none. |
 | `uploads("attachment")` | Only the files that came in that form field. |
 | `requireUploads("attachment")` | The same, for an endpoint that cannot do without a file: none is answered as invalid. |
+| `header("If-None-Match")` | A header of the call, by a name in any case, or `null`: when it was not sent, or the transport has none. |
+| `cookie("relogin")` | A cookie the caller sent, by its exact name, or `null`. Read from the `Cookie` header, so a transport without headers has none. |
+| `host()` | The name of the host the caller addressed, without a port, as the caller sees it: behind a proxy the outside name, where the transport trusts the proxy's forwarded headers. `null` when the transport does not know. |
+| `prefersHtml()` | Whether the caller would rather have a page as HTML than as JSON: of the two, the one `Accept` weighs higher, of equal weights the first. A browser loading the address, as opposed to the SPA fetching it. |
 | `user()` | Who is signed in, as a `java.security.Principal`, or `null`. |
 | `value("tenant", String.class)` | A named value the host put in for this call, or `null`. |
 | `locale()` | The user's locale. |
 | `session()` | State that lives as long as the user's session. |
 | `route()` | The route that was called. |
 
-There are no headers and no cookies. What the host knows and the logic needs
-comes in through `user()` and `value(...)`; the host fills them (see
+A header or a cookie only for an endpoint that asks for one by name: a
+conditional request's `If-None-Match`, say. What the host knows and the
+logic needs comes in through `user()` and `value(...)`; the host fills them (see
 [`UiRequestCustomizer`](#running-on-spring-boot) for Spring and
 [`customize`](#running-on-the-jdk-server) for the JDK server). Signing in is
 the host's business. `user()` only says who it was.
+
+`host()` is not `header("Host")`: behind a proxy the `Host` header names the
+server the proxy talks to, and the name the browser used comes in a forwarded
+header, which may only be believed where a proxy is known to set it. That is
+the transport's to decide. On Spring it is the servlet's server name, so it
+follows `server.forward-headers-strategy` (`native` or `framework`); without
+it, it is the `Host` header. The JDK server reads the `Host` header and trusts
+no forwarded header. Use it for what differs by address, such as one
+installation serving several brands.
 
 `session()` keeps one object per key and creates it the first time it is asked
 for:
@@ -174,6 +193,21 @@ private UiResponse delete(UiRequest request) {
     return UiResponse.page(pages.list(agents.search(""))
             .toast(UiToast.info(deleted.size() + " deleted in this session.")));
 }
+```
+
+To keep a value in place of the one before, such as the chat the user last
+looked at, `put(key, value)` replaces it, and `remove(key)` or a `null` value
+takes it out:
+
+```java
+request.session().put("last-shown-chat", chatId);
+```
+
+`get(key)` reads a value without creating anything — not the value, not the
+session — and gives `null` when there is none:
+
+```java
+String chatId = request.session().get("last-shown-chat");
 ```
 
 An upload arrives as `UiUploadedFile` records: `field()`, `name()`,
@@ -196,28 +230,64 @@ private UiResponse importAgents(UiRequest request) throws Exception {
 
 Ordinary fields sent along with the files are in `form()`.
 
+An upload above the host's limit is not read. The adapter still calls the
+route, with a request whose body, form and uploads are missing; reading any of
+them throws `UiRequest.TooLargeException`, which the router answers with
+`UiResponse.tooLarge(...)`, a `413`. Map it to what the user should see instead:
+
+```java
+router.onError(UiRequest.TooLargeException.class, e -> UiResponse.patch(UiPatch.of()
+        .toast(UiToast.error("Files may be 10 MB at most.").title("Upload failed"))));
+```
+
+On Spring the limit is `spring.servlet.multipart.max-file-size` and
+`max-request-size`. Spring reads the parts before it chooses a route, so the
+adapter also brings a `HandlerExceptionResolver`
+(`UiEndpointRouterFunction.uploadLimit`, declared by the auto-configuration)
+that sends a refused upload to the route of the router it was meant for; an
+upload to any other address goes on to Spring's own handling. With
+`spring.servlet.multipart.resolve-lazily=true` the route reads the parts itself
+and the resolver is not needed; with multipart switched off in Spring
+(`spring.servlet.multipart.enabled=false`) the route reads the servlet
+container's parts, and the container's own limit (a `MultipartConfigElement`)
+counts. The handler sees the same request in all three cases: the path and
+query values, the headers and the caller, and a body that is too large. A
+servlet without any multipart configuration cannot read parts at all; that is a
+setup mistake, not an upload that is too large. The JDK server takes `maxBodySize(bytes)`, for
+every body; without it there is no limit.
+
 ### Answering
 
 `UiResponse` names the outcome, not how it travels. Each adapter translates.
 
 | Factory | Meaning | Over HTTP |
 |---|---|---|
-| `UiResponse.page(page)` | A whole page. | `200`. JSON or HTML, whichever the `Accept` header names first: HTML for a browser loading the address, JSON for the SPA's fetch. |
+| `UiResponse.page(page)` | A whole page. | `200`. JSON or HTML, whichever the `Accept` header prefers: HTML for a browser loading the address — or the application's [shell](#one-address-per-screen-the-app-shell) where it has one —, JSON for the SPA's fetch. |
 | `UiResponse.page(optional)` | The page, or not found when the `Optional` is empty. | As `page` or `notFound`. |
 | `UiResponse.patch(patch)` | Changes to the page the user is looking at. | `200`, JSON. |
 | `UiResponse.text(text)`, `text(text, contentType)` | Text that is not a page: markdown, CSV, a log. | `200` with that content type, `text/plain` when none is given; UTF-8. |
-| `UiResponse.notFound()`, `notFound(message)` | What was asked for does not exist; optionally what. | `404`, with the message as plain text if there is one. |
-| `UiResponse.forbidden()`, `forbidden(message)` | The user may not do this; optionally why. | `403`, with the message as plain text if there is one. |
-| `UiResponse.unauthorized()` | Nobody is signed in, and this needs somebody. | `401`. |
-| `UiResponse.invalid(message)` | What was sent cannot be used. For mistakes in the call itself; what a user typed wrong is better answered with a patch that marks the field. | `400` with the message as plain text. |
-| `UiResponse.tooLarge(message)` | What was sent or asked for is more than the endpoint takes or gives. | `413` with the message as plain text. |
-| `UiResponse.unavailable(message)` | The call was right, but something the endpoint needs is switched off or not reachable. | `503` with the message as plain text. |
-| `UiResponse.failed(message)` | The endpoint tried and did not manage. For a failure it reports itself; one it does not expect is simply thrown. | `500` with the message as plain text. |
+| `UiResponse.html(html)` | A document of the application's own rather than a page of the framework: an SPA shell, a sign-in page. | `200`, `text/html`, UTF-8. |
+| `UiResponse.notFound()`, `notFound(message)`, `notFound(message, contentType)` | What was asked for does not exist; optionally what, in plain text or a document of its own. | `404`, with the message as plain text, or of the given type, if there is one. |
+| `UiResponse.forbidden()`, `forbidden(message)`, `forbidden(message, contentType)` | The user may not do this; optionally why, in plain text or a document of its own. | `403`, with the message as plain text, or of the given type, if there is one. |
+| `UiResponse.unauthorized()`, `unauthorized(message)`, `unauthorized(message, contentType)` | Nobody is signed in, and this needs somebody; optionally how to sign in, in plain text or a document of its own. | `401`, with the message as plain text, or of the given type, if there is one. |
+| `UiResponse.invalid()`, `invalid(message)`, `invalid(message, contentType)` | What was sent cannot be used. For mistakes in the call itself; what a user typed wrong is better answered with a patch that marks the field. | `400`, with the message as plain text, or of the given type, if there is one. |
+| `UiResponse.tooLarge()`, `tooLarge(message)`, `tooLarge(message, contentType)` | What was sent or asked for is more than the endpoint takes or gives. | `413`, with the message as plain text, or of the given type, if there is one. |
+| `UiResponse.unavailable()`, `unavailable(message)`, `unavailable(message, contentType)` | The call was right, but something the endpoint needs is switched off or not reachable. | `503`, with the message as plain text, or of the given type, if there is one. |
+| `UiResponse.failed()`, `failed(message)`, `failed(message, contentType)` | The endpoint tried and did not manage. For a failure it reports itself; one it does not expect is simply thrown. | `500`, with the message as plain text, or of the given type, if there is one. |
 | `UiResponse.navigate(url)` | Continue at another address. | `303` with `Location`, so the client follows with a GET whatever the verb was. |
+| `UiResponse.done()` | Done, and there is nothing to show for it: a stream cancelled, a mark removed. | `204`, no body. |
+| `UiResponse.json(value)` | Data for a script rather than a screen: a list, a record, a single node, written as JSON as it is, with no page or patch around it. A `UiNode` is written as the node's JSON. | `200`, `application/json`. Spring writes it with the application's message converters. |
 | `UiResponse.file(...)` | A file for the user to keep. | `200` with `Content-Disposition: attachment` (the file name as UTF-8) and `X-Content-Type-Options: nosniff`. The content type is `application/octet-stream` when none is given or the given one cannot be read. `Content-Length` only when the size is known. |
 | `UiResponse.file(...).inline()` | The same file, for the browser to show in place: an image, a PDF. | As above with `Content-Disposition: inline`. |
 | `UiResponse.file(name, contentType, out -> ...)` | A file that is made while it is sent: an archive, an export. | As `file`, without `Content-Length`. See below. |
 | `UiResponse.stream(...)` | A stream of events that outlives the call. | `200`, `text/event-stream`, with the headers `Sui-Stream-Channel`, `Sui-Stream-Label` and `Sui-Stream-Return-Href` for the values that were given. |
+
+Every refusal — not found, forbidden, unauthorized, invalid, too large, unavailable, failed —
+says why in plain text, or in a document of its own when it names a content
+type: the record carries a `contentType` beside the `message`, and each has
+the same three factories — `x()`, `x(message)`, `x(message, contentType)`.
+`UiResponse.forbidden(page, "text/html")` is a page of the application's own
+that comes with a `403`, where a raw status would only say the number.
 
 A file is either bytes you supply or a file on disk:
 
@@ -246,6 +316,50 @@ handle(EXPORT, r -> {
     return UiResponse.file("export.zip", "application/zip", out -> archive.get().writeTo(out));
 });
 ```
+
+### Headers, cookies and caching
+
+Where a caller needs a header, any answer can carry one, and any answer can say
+how long it may be kept:
+
+```java
+handle(ICON, r -> UiResponse.file(icon, "image/png").inline().cacheFor(Duration.ofHours(1)));
+handle(STYLE, r -> UiResponse.text(css, "text/css").cacheForEveryone(Duration.ofDays(1)));
+handle(ICON_NAMES, r -> UiResponse.json(names).withHeader("Cache-Control", "max-age=86400"));
+```
+
+`cacheFor(duration)` is the meaning: the caller may keep the answer for that
+long, for itself only. On the web it is `Cache-Control: private, max-age=…`.
+`cacheForEveryone(duration)` lets a cache shared by many callers keep it too,
+`Cache-Control: public, max-age=…`: only for what is the same whoever asks.
+`cacheFor(Duration.ZERO)` means: do not keep it. Both put a
+`UiResponse.Caching(duration, forEveryone)` into the answer's `WithHeaders`.
+
+A cookie is set the same way, and read back with `cookie(name)` or `@UiCookie`:
+
+```java
+return UiResponse.forbidden(page, "text/html")
+        .withCookie(UiResponse.Cookie.of("relogin", "1").withMaxAge(Duration.ofMinutes(10)));
+```
+
+`Cookie.of(name, value)` is hidden from scripts, `SameSite=Lax`, for the whole
+application (the context path on Spring, `/` on the JDK server) and kept until
+the browser closes; `withMaxAge`, `withPath`, `withSameSite`, `withHttpOnly`
+and `withSecure` change that, and a zero `maxAge` removes the cookie. Spring
+marks it `Secure` by itself when the call came over HTTPS. A later cookie of
+the same name replaces an earlier one; `withCookie(name, value, maxAge)` is the
+short form.
+`withHeader(name, value)` adds a header as it is; a later one of the same name,
+in any case, replaces an earlier one, an explicit `Cache-Control` wins over
+`cacheFor`, and a header given here wins over the one the adapter sets for the
+kind of answer (a `Content-Type`, say). A transport without headers ignores
+them.
+
+They wrap the answer in a `UiResponse.WithHeaders`, which only whoever calls
+`router.dispatch` sees — the adapters, a test. A filter never does: the router
+hands it the answer without the headers and puts them back around whatever the
+filter returns, so a filter that puts every `Page` into a layout finds a page
+with an `ETag` too, and the `ETag` stays. Headers the filter adds itself win.
 
 ## Building triggers from routes
 
@@ -373,7 +487,36 @@ and Handlebars on the classpath, which is optional in the core:
 ```
 
 Without it a browser that asks for HTML gets a `406`. A JSON-only backend for
-the SPA client needs neither.
+the SPA client needs neither, and an application with an SPA shell of its own
+declares that instead (next section).
+
+### One address per screen: the app shell
+
+An application whose browser side is a single-page app has a shell: an HTML
+document that loads the scripts and then fetches each screen as JSON. With a
+`UiAppShell` bean, a browser that loads the address of a page gets the shell,
+and the SPA's fetch of the same address gets the page. So a screen has one
+address, the one in the address bar, and there is no second address for the
+data, no forward and no servlet filter:
+
+```java
+@Bean
+UiAppShell shell(Shells shells) {
+    return (request, page) -> UiResponse.html(shells.indexFor(request.host())).cacheFor(Duration.ZERO);
+}
+```
+
+The router answers with the shell when a `GET` has been answered with a page
+and the caller `prefersHtml()`; it answers in the page's place, without the
+page's headers and cookies. Everything else a route answers goes out as it is:
+a file, JSON, a stream, a refusal, a page fetched as JSON. The page is worked
+out first, so an address that does not exist is a `404` for the browser too;
+the shell may use the page, to seed itself with it. The router has it as
+`router.shell(...)`, so the JDK server does the same, and so does a test that
+calls `dispatch` with an `Accept` header. On Spring the auto-configuration also
+applies the shell to the pages that annotated controllers answer
+(`UiAppShellAdvice`), so a screen that is still a controller has one address
+too.
 
 ### Optional beans
 
@@ -714,8 +857,9 @@ UiFilter.only(route -> route.path().startsWith("/admin/"), adminLayout)
 ```
 
 Group filters run inside the global ones. Because `UiResponse` is a sealed interface with one record per kind
-(`Page`, `Patch`, `NotFound`, `Forbidden`, `Unauthorized`, `Invalid`, `Navigate`, `File`, `Stream`), a
-filter can look at what a handler answered and replace it.
+(`Page`, `Patch`, `NotFound`, `Forbidden`, `Unauthorized`, `Invalid`, `TooLarge`, `Unavailable`, `Failed`, `Navigate`, `Done`, `Json`, `File`,
+`Stream`), a filter can look at what a handler answered and replace it. Headers the handler set are not in
+its way: see [Headers, cookies and caching](#headers-cookies-and-caching).
 
 `onError` turns an exception thrown by a handler or a filter into a response:
 
@@ -778,7 +922,8 @@ class AgentEndpointsTest {
 ```
 
 The builder has one method for each thing a handler can read:
-`path(name, value)`, `query(name, values...)`, `json(text)`, `form(map)`,
+`path(name, value)`, `query(name, values...)`, `header(name, values...)`, `cookie(name, value)`,
+`host(name)`, `json(text)`, `form(map)`,
 `uploads(list)`, `user(principal)`, `value(name, value)`, `locale(locale)` and
 `session(session)`. Filters and `onError` mappings run as they do in
 production, because they belong to the router and not to the adapter.
@@ -806,9 +951,11 @@ try (var server = UiHttpServer.on(router).start()) {
   with the host framework.
 - **Annotation-based parameter binding.** No `@PathVariable`, no
   `@RequestParam`. A handler reads what it needs from `UiRequest`.
-- **Raw headers, cookies and status codes.** A handler names the outcome and
-  the adapter translates. What a handler needs from a header, the host puts
-  into the request as a named value.
+- **Status codes.** A handler names the outcome and the adapter translates.
+  Headers and cookies are an explicit extra in both directions, `header(name)`,
+  `cookie(name)`, `withHeader(name, value)` and `withCookie(...)`; what every
+  call needs from a header, such as who is calling, the host puts into the
+  request as a named value.
 
 When an endpoint needs one of these, write it as a controller of the host
 framework. The two live side by side.
