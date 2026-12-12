@@ -53,6 +53,8 @@ import java.util.function.Function;
 public final class UiHttpServer implements AutoCloseable {
 
     private static final String SESSION_COOKIE = "SUI_SESSION";
+    /** The exchange attribute under which the endpoint's own headers wait to be sent. */
+    private static final String HEADERS = UiHttpServer.class.getName() + ".headers";
     private static final ObjectMapper MAPPER = new ObjectMapper().findAndRegisterModules();
 
     private final UiRouter router;
@@ -257,6 +259,15 @@ public final class UiHttpServer implements AutoCloseable {
     /** @return whether the exchange stays open after this call, as a stream's does */
     private boolean write(HttpExchange exchange, UiResponse response) throws IOException {
         switch (response) {
+            case UiResponse.WithHeaders with -> {
+                var headers = new java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+                headers.putAll(with.headers());
+                if (with.cacheFor() != null && !headers.containsKey("Cache-Control")) {
+                    headers.put("Cache-Control", "private, max-age=" + with.cacheFor().toSeconds());
+                }
+                exchange.setAttribute(HEADERS, headers);
+                return write(exchange, with.response());
+            }
             case UiResponse.Page page -> {
                 if (html != null && wantsHtml(exchange)) {
                     text(exchange, 200, "text/html; charset=utf-8", html.apply(page.page()));
@@ -287,7 +298,7 @@ public final class UiHttpServer implements AutoCloseable {
                 // The type is the one the endpoint named: a browser must not guess another from the bytes.
                 headers.set("X-Content-Type-Options", "nosniff");
                 // To this server 0 means "length unknown, send chunked" and -1 "no body at all".
-                exchange.sendResponseHeaders(200, file.size() > 0 ? file.size() : file.size() == 0 ? -1 : 0);
+                send(exchange, 200, file.size() > 0 ? file.size() : file.size() == 0 ? -1 : 0);
                 if (file.size() != 0) {
                     try (var out = exchange.getResponseBody()) {
                         file.content().writeTo(out);
@@ -301,7 +312,7 @@ public final class UiHttpServer implements AutoCloseable {
                 if (stream.channelId() != null) headers.set("Sui-Stream-Channel", stream.channelId());
                 if (stream.label() != null) headers.set("Sui-Stream-Label", stream.label());
                 if (stream.returnHref() != null) headers.set("Sui-Stream-Return-Href", stream.returnHref());
-                exchange.sendResponseHeaders(200, 0);
+                send(exchange, 200, 0);
                 exchange.getResponseBody().flush();
                 stream.open().accept(new ExchangeSink(exchange));
                 return true;
@@ -320,7 +331,16 @@ public final class UiHttpServer implements AutoCloseable {
     }
 
     private static void status(HttpExchange exchange, int status) throws IOException {
-        exchange.sendResponseHeaders(status, -1);
+        send(exchange, status, -1);
+    }
+
+    /** Sends the status and the headers, the endpoint's own last so that they win. */
+    @SuppressWarnings("unchecked")
+    private static void send(HttpExchange exchange, int status, long length) throws IOException {
+        if (exchange.getAttribute(HEADERS) instanceof Map<?, ?> headers) {
+            ((Map<String, String>) headers).forEach(exchange.getResponseHeaders()::set);
+        }
+        exchange.sendResponseHeaders(status, length);
     }
 
     /** A status with its reason as plain text; with no reason, a status and nothing else. */
@@ -343,7 +363,7 @@ public final class UiHttpServer implements AutoCloseable {
     private static void text(HttpExchange exchange, int status, String contentType, String text) throws IOException {
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", contentType);
-        exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
+        send(exchange, status, bytes.length == 0 ? -1 : bytes.length);
         if (bytes.length > 0) exchange.getResponseBody().write(bytes);
     }
 

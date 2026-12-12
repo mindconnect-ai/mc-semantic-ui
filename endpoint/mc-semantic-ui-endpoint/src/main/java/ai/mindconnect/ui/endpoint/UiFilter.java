@@ -7,7 +7,7 @@ package ai.mindconnect.ui.endpoint;
  * router.filter((request, next) -> {
  *     if (request.user() == null) return UiResponse.forbidden();   // instead
  *     var response = next.handle(request);                         // before / after
- *     return response instanceof UiResponse.Page p ? UiResponse.page(layout.wrap(p.page())) : response;
+ *     return response.map(r -> r instanceof UiResponse.Page p ? UiResponse.page(layout.wrap(p.page())) : r);
  * });
  * }</pre>
  *

@@ -28,6 +28,12 @@ fresh empty one, so nothing has to be moved by hand at release time.
   writes a list, a record or a single `UiNode` as bare JSON, without a page or
   patch around it. Both are new cases of the sealed `UiResponse`: a `switch`
   over it without a `default` needs two more branches.
+- **Endpoints: response headers and `cacheFor`.** Any `UiResponse` takes
+  `withHeader(name, value)` and `cacheFor(duration)` (`Cache-Control: private,
+  max-age=…` on the web); both wrap it in the new `UiResponse.WithHeaders`.
+  A filter that looks for a `Page` sees through the wrapper with
+  `response.map(r -> …)`; one that tests `instanceof UiResponse.Page` directly
+  misses a page that carries headers.
 
 ## [0.5.0] - 2026-12-11
 

@@ -10,6 +10,7 @@ import ai.mindconnect.ui.endpoint.UiUploadedFile;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
+import jakarta.servlet.http.HttpServletResponseWrapper;
 import jakarta.servlet.http.HttpSession;
 import jakarta.servlet.http.Part;
 import org.springframework.http.ContentDisposition;
@@ -170,6 +171,7 @@ public final class UiEndpointRouterFunction {
 
     private static ServerResponse write(ServerRequest request, UiResponse response) throws Exception {
         return switch (response) {
+            case UiResponse.WithHeaders with -> new HeaderResponse(write(request, with.response()), headers(with));
             case UiResponse.Page page -> ServerResponse.ok()
                     .contentType(wantsHtml(request) ? MediaType.TEXT_HTML : MediaType.APPLICATION_JSON)
                     .body(page.page());
@@ -257,6 +259,78 @@ public final class UiEndpointRouterFunction {
             return MediaType.parseMediaType(contentType);
         } catch (IllegalArgumentException unreadable) {
             return fallback;
+        }
+    }
+
+    /** The headers of an answer as HTTP has them: {@code cacheFor} as {@code Cache-Control}, unless one is given. */
+    private static Map<String, String> headers(UiResponse.WithHeaders with) {
+        var headers = new java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+        headers.putAll(with.headers());
+        if (with.cacheFor() != null && !headers.containsKey(HttpHeaders.CACHE_CONTROL)) {
+            headers.put(HttpHeaders.CACHE_CONTROL, "private, max-age=" + with.cacheFor().toSeconds());
+        }
+        return headers;
+    }
+
+    /**
+     * Another response with headers of the endpoint's. They are set first, and
+     * the same names set by the response are then dropped, so the endpoint's
+     * win.
+     */
+    private static final class HeaderResponse implements ServerResponse {
+
+        private final ServerResponse response;
+        private final Map<String, String> headers;
+
+        HeaderResponse(ServerResponse response, Map<String, String> headers) {
+            this.response = response;
+            this.headers = headers;
+        }
+
+        @Override
+        public HttpStatusCode statusCode() {
+            return response.statusCode();
+        }
+
+        @Override
+        @SuppressWarnings("removal")
+        public int rawStatusCode() {
+            return response.statusCode().value();
+        }
+
+        @Override
+        public HttpHeaders headers() {
+            var all = new HttpHeaders();
+            all.putAll(response.headers());
+            headers.forEach(all::set);
+            return all;
+        }
+
+        @Override
+        public MultiValueMap<String, jakarta.servlet.http.Cookie> cookies() {
+            return response.cookies();
+        }
+
+        @Override
+        public ModelAndView writeTo(HttpServletRequest request, HttpServletResponse servletResponse, Context context)
+                throws jakarta.servlet.ServletException, java.io.IOException {
+            headers.forEach(servletResponse::setHeader);
+            return response.writeTo(request, new HttpServletResponseWrapper(servletResponse) {
+                @Override
+                public void setHeader(String name, String value) {
+                    if (!headers.containsKey(name)) super.setHeader(name, value);
+                }
+
+                @Override
+                public void addHeader(String name, String value) {
+                    if (!headers.containsKey(name)) super.addHeader(name, value);
+                }
+
+                @Override
+                public void setContentType(String type) {
+                    if (!headers.containsKey(HttpHeaders.CONTENT_TYPE)) super.setContentType(type);
+                }
+            }, context);
         }
     }
 

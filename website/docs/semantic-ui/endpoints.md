@@ -249,6 +249,32 @@ handle(EXPORT, r -> {
 });
 ```
 
+### Headers and caching
+
+Where a caller needs a header, any answer can carry one, and any answer can say
+how long the caller may keep it:
+
+```java
+handle(ICON, r -> UiResponse.file(icon, "image/png").inline().cacheFor(Duration.ofHours(1)));
+handle(ICON_NAMES, r -> UiResponse.json(names).withHeader("Cache-Control", "max-age=86400"));
+```
+
+`cacheFor(duration)` is the meaning: the caller may keep the answer for that
+long, for itself only. On the web it is `Cache-Control: private, max-age=…`.
+`withHeader(name, value)` adds a header as it is; a later one of the same name,
+in any case, replaces an earlier one, an explicit `Cache-Control` wins over
+`cacheFor`, and a header given here wins over the one the adapter sets for the
+kind of answer (a `Content-Type`, say). A transport without headers ignores
+both.
+
+Both wrap the answer in a `UiResponse.WithHeaders`. A filter that looks into an
+answer reaches through it with `map`, which keeps the headers:
+
+```java
+filter((request, next) -> next.handle(request)
+        .map(r -> r instanceof UiResponse.Page p ? UiResponse.page(layout.wrap(p.page())) : r));
+```
+
 ## Building triggers from routes
 
 The route constants are public so that the components that draw the screen can
@@ -691,9 +717,9 @@ var router = new UiRouter()
         .filter((request, next) -> {
             if (request.user() == null) return UiResponse.forbidden();      // instead
             UiResponse response = next.handle(request);                     // before / after
-            return response instanceof UiResponse.Page p
+            return response.map(r -> r instanceof UiResponse.Page p         // through headers
                     ? UiResponse.page(layout.wrap(p.page()))
-                    : response;
+                    : r);
         });
 ```
 
@@ -716,8 +742,8 @@ UiFilter.only(route -> route.path().startsWith("/admin/"), adminLayout)
 ```
 
 Group filters run inside the global ones. Because `UiResponse` is a sealed interface with one record per kind
-(`Page`, `Patch`, `NotFound`, `Forbidden`, `Unauthorized`, `Invalid`, `Navigate`, `File`, `Stream`), a
-filter can look at what a handler answered and replace it.
+(`Page`, `Patch`, `NotFound`, `Forbidden`, `Unauthorized`, `Invalid`, `Navigate`, `NoContent`, `Json`, `File`,
+`Stream`, and `WithHeaders` around any of them), a filter can look at what a handler answered and replace it.
 
 `onError` turns an exception thrown by a handler or a filter into a response:
 

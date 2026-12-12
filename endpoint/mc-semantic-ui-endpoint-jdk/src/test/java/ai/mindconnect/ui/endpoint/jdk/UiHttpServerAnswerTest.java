@@ -8,10 +8,12 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
+import java.io.ByteArrayInputStream;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 
@@ -31,7 +33,15 @@ class UiHttpServerAnswerTest {
         var router = new UiRouter()
                 .handle(UiRoute.delete("/streams/{id}"), r -> UiResponse.noContent())
                 .handle(UiRoute.get("/streams"), r -> UiResponse.json(List.of(Map.of("channelId", "c1"))))
-                .handle(UiRoute.get("/prices"), r -> UiResponse.json(node));
+                .handle(UiRoute.get("/prices"), r -> UiResponse.json(node))
+                .handle(UiRoute.get("/file"), r -> UiResponse.file("a.png", "image/png", 2,
+                        () -> new ByteArrayInputStream(new byte[] {1, 2})).inline().cacheFor(Duration.ofHours(1)))
+                .handle(UiRoute.get("/icons"), r -> UiResponse.json(List.of("add"))
+                        .cacheFor(Duration.ofHours(1)).withHeader("cache-control", "max-age=86400"))
+                .handle(UiRoute.get("/text"), r -> UiResponse.text("a,b").withHeader("Content-Type", "text/csv")
+                        .withHeader("X-Frame-Options", "SAMEORIGIN").withHeader("X-Frame-Options", "DENY"))
+                .handle(UiRoute.get("/gone"), r -> UiResponse.notFound("No such file").withHeader("X-Reason", "gone"))
+                .handle(UiRoute.get("/done"), r -> UiResponse.noContent().withHeader("X-Reason", "done"));
         server = UiHttpServer.on(router).start();
     }
 
@@ -64,5 +74,23 @@ class UiHttpServerAnswerTest {
         var node = send(to("/prices"));
         assertTrue(node.body().contains("\"type\":\"text\""), node.body());
         assertTrue(node.body().contains("\"text\":\"prices\""), node.body());
+    }
+
+    @Test
+    void sendsTheEndpointsHeadersWithAnyAnswer() throws Exception {
+        var file = send(to("/file"));
+        assertEquals("private, max-age=3600", file.headers().firstValue("Cache-Control").orElseThrow());
+        assertEquals("image/png", file.headers().firstValue("Content-Type").orElseThrow());
+        assertEquals(List.of("max-age=86400"), send(to("/icons")).headers().allValues("Cache-Control"));
+        var text = send(to("/text"));
+        assertEquals(List.of("text/csv"), text.headers().allValues("Content-Type"));
+        assertEquals(List.of("DENY"), text.headers().allValues("X-Frame-Options"));
+        assertEquals("a,b", text.body());
+        var gone = send(to("/gone"));
+        assertEquals(404, gone.statusCode());
+        assertEquals("gone", gone.headers().firstValue("X-Reason").orElseThrow());
+        var done = send(to("/done"));
+        assertEquals(204, done.statusCode());
+        assertEquals("done", done.headers().firstValue("X-Reason").orElseThrow());
     }
 }

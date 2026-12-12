@@ -5,14 +5,82 @@ import ai.mindconnect.ui.model.UiPatch;
 
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
+import java.util.Collections;
+import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
+import java.util.TreeMap;
 import java.util.function.Consumer;
+import java.util.function.UnaryOperator;
 
 /**
  * What an endpoint answers with. It names the outcome, not how it travels: no
  * status codes, no header names. Each transport translates.
+ *
+ * <p>Where a transport has headers and a caller needs one — an {@code ETag}, a
+ * {@code Content-Security-Policy} — {@link #withHeader} adds it to any answer,
+ * and {@link #cacheFor} says how long the answer may be kept. Both put the
+ * answer in a {@link WithHeaders}; a filter that looks into an answer reaches
+ * through it with {@link #map}. A transport without headers ignores them.
  */
 public sealed interface UiResponse {
+
+    /**
+     * This answer with a header the transport sends along; a later header of
+     * the same name, in any case, replaces an earlier one. Headers given here
+     * win over those the transport sets for the kind of answer.
+     */
+    default UiResponse withHeader(String name, String value) {
+        return new WithHeaders(this, Map.of(name, value), null);
+    }
+
+    /**
+     * This answer, which the caller may keep for {@code duration} and only
+     * for itself: {@code Cache-Control: private, max-age=…} on the web. An
+     * explicit {@code Cache-Control} {@link #withHeader header} wins.
+     */
+    default UiResponse cacheFor(Duration duration) {
+        return new WithHeaders(this, Map.of(), duration);
+    }
+
+    /**
+     * {@code change} applied to what this answer carries, with headers kept:
+     * for a filter that replaces a page by the page in a layout.
+     */
+    default UiResponse map(UnaryOperator<UiResponse> change) {
+        return change.apply(this);
+    }
+
+    /**
+     * An answer with what the transport sends beside it.
+     *
+     * @param headers  by name, compared without case
+     * @param cacheFor how long the caller may keep the answer, or null to leave that unsaid
+     */
+    record WithHeaders(UiResponse response, Map<String, String> headers, Duration cacheFor) implements UiResponse {
+
+        public WithHeaders {
+            Objects.requireNonNull(response, "response");
+            if (cacheFor != null && cacheFor.isNegative()) throw new IllegalArgumentException("cacheFor is negative: " + cacheFor);
+            var all = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+            if (response instanceof WithHeaders inner) {
+                all.putAll(inner.headers);
+                if (cacheFor == null) cacheFor = inner.cacheFor;
+                response = inner.response;
+            }
+            headers.forEach((name, value) -> {
+                all.remove(Objects.requireNonNull(name, "name"));
+                all.put(name, Objects.requireNonNull(value, name));
+            });
+            headers = Collections.unmodifiableMap(all);
+        }
+
+        @Override
+        public UiResponse map(UnaryOperator<UiResponse> change) {
+            return new WithHeaders(change.apply(response), headers, cacheFor);
+        }
+    }
 
     /** A whole page. */
     record Page(UiPage page) implements UiResponse {
