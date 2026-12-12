@@ -87,6 +87,15 @@ public class UiEndpointAutoConfiguration {
                 () -> adapters.getObject().getMessageConverters());
     }
 
+    /** Answers a browser that loads a page an annotated controller serves with the {@link UiAppShell}, if there is one. */
+    @Bean
+    public UiAppShellAdvice uiAppShellAdvice(ObjectProvider<UiAppShell> shell, ObjectProvider<UiRequestCustomizer> customizers,
+                                             ObjectProvider<ObjectMapper> mapper,
+                                             ObjectProvider<RequestMappingHandlerAdapter> adapters) {
+        return new UiAppShellAdvice(shell::getIfAvailable, customizers.orderedStream().toList(), mapper.getIfUnique(),
+                () -> adapters.getObject().getMessageConverters());
+    }
+
     /**
      * Says at start-up which controller methods a UI endpoint has taken the
      * place of. A router function is asked before the annotated controllers,

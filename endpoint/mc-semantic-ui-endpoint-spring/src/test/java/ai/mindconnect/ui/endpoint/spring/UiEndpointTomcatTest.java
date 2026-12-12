@@ -126,6 +126,11 @@ class UiEndpointTomcatTest {
             return "old";
         }
 
+        @org.springframework.web.bind.annotation.GetMapping("/old-screen")
+        ai.mindconnect.ui.model.UiPage oldScreen() {
+            return ai.mindconnect.ui.model.UiPage.show(new ai.mindconnect.ui.model.UiText());
+        }
+
         @org.springframework.web.bind.annotation.GetMapping("/shop/home/")
         String home() {
             return "old";
@@ -191,6 +196,19 @@ class UiEndpointTomcatTest {
         assertEquals("<html>brand.example</html>", proxied.body());
         var page = client.send(to("/screen").header("Accept", "application/json").build(), HttpResponse.BodyHandlers.ofString());
         assertTrue(page.headers().firstValue("Content-Type").orElseThrow().startsWith("application/json"), page.body());
+    }
+
+    @Test
+    void answersABrowserWithTheShellWhereAControllerServesThePage() throws Exception {
+        var shell = client.send(to("/old-screen").header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8").build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, shell.statusCode());
+        assertEquals("<html>127.0.0.1</html>", shell.body());
+        assertTrue(shell.headers().firstValue("Content-Type").orElseThrow().startsWith("text/html"));
+        var page = client.send(to("/old-screen").header("Accept", "application/json").build(), HttpResponse.BodyHandlers.ofString());
+        assertTrue(page.headers().firstValue("Content-Type").orElseThrow().startsWith("application/json"), page.body());
+        assertEquals("old", client.send(to("/old").header("Accept", "text/html,*/*;q=0.8").build(),
+                HttpResponse.BodyHandlers.ofString()).body());
     }
 
     @Test

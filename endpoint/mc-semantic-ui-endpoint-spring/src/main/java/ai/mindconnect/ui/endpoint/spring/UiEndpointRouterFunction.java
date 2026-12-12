@@ -122,7 +122,7 @@ public final class UiEndpointRouterFunction {
     }
 
     /** What every request carries besides the path, the query and the body. */
-    private static UiRequest.Builder caller(UiRequest.Builder builder, HttpServletRequest http, ObjectMapper mapper) {
+    static UiRequest.Builder caller(UiRequest.Builder builder, HttpServletRequest http, ObjectMapper mapper) {
         var headers = new LinkedHashMap<String, List<String>>();
         for (String name : java.util.Collections.list(http.getHeaderNames())) {
             headers.put(name, java.util.Collections.list(http.getHeaders(name)));
@@ -260,7 +260,7 @@ public final class UiEndpointRouterFunction {
 
     // ── response ──────────────────────────────────────────────────────────
 
-    private static ServerResponse write(ServerRequest request, UiResponse response) throws Exception {
+    static ServerResponse write(ServerRequest request, UiResponse response) throws Exception {
         return switch (response) {
             case UiResponse.WithHeaders with -> new HeaderResponse(write(request, with.response()), headers(with),
                     with.cookies());

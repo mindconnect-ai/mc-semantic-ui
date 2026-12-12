@@ -13,7 +13,8 @@ import ai.mindconnect.ui.model.UiPage;
  * HTML}; it answers in the page's place, without the page's headers or
  * cookies. Whatever else a route answers — a file, JSON, a stream, a refusal
  * — goes out as it is. Without a shell a page is rendered on the server, where
- * the transport can, or sent as JSON.
+ * the transport can, or sent as JSON. On Spring the same holds for a page an
+ * annotated controller answers.
  *
  * <pre>{@code
  * router.shell((request, page) -> UiResponse.html(shellFor(request.host())));

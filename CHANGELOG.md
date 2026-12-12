@@ -81,7 +81,8 @@ fresh empty one, so nothing has to be moved by hand at release time.
   that loads the address of a page with the application's own SPA shell, and
   the SPA's JSON fetch of the same address gets the page: no second address
   for the data, no forward, no servlet filter. Only a `GET` answered with a
-  page is replaced; files, JSON, streams and refusals go out as they are.
+  page is replaced; files, JSON, streams and refusals go out as they are. On
+  Spring it covers the pages of annotated controllers too.
 - **Endpoints: the host the caller addressed.** `UiRequest.host()` is the
   name without a port, behind a proxy the outside one: on Spring the server
   name, which follows `server.forward-headers-strategy`; on the JDK server the

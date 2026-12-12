@@ -503,7 +503,10 @@ a file, JSON, a stream, a refusal, a page fetched as JSON. The page is worked
 out first, so an address that does not exist is a `404` for the browser too;
 the shell may use the page, to seed itself with it. The router has it as
 `router.shell(...)`, so the JDK server does the same, and so does a test that
-calls `dispatch` with an `Accept` header.
+calls `dispatch` with an `Accept` header. On Spring the auto-configuration also
+applies the shell to the pages that annotated controllers answer
+(`UiAppShellAdvice`), so a screen that is still a controller has one address
+too.
 
 ### Optional beans
 
