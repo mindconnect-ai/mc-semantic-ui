@@ -277,6 +277,8 @@ public final class UiHttpServer implements AutoCloseable {
                 exchange.getResponseHeaders().set("Location", navigate.url());
                 status(exchange, 303);
             }
+            case UiResponse.NoContent noContent -> status(exchange, 204);
+            case UiResponse.Json json -> text(exchange, 200, "application/json", MAPPER.writeValueAsString(json.value()));
             case UiResponse.File file -> {
                 var headers = exchange.getResponseHeaders();
                 headers.set("Content-Type", readable(file.contentType()) ? file.contentType() : "application/octet-stream");

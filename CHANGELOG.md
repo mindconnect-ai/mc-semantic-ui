@@ -21,6 +21,14 @@ fresh empty one, so nothing has to be moved by hand at release time.
 
 ## [Unreleased]
 
+### Added
+
+- **Endpoints: `UiResponse.noContent()` and `UiResponse.json(value)`.** The
+  first answers a call that has nothing to show (`204` on the web), the second
+  writes a list, a record or a single `UiNode` as bare JSON, without a page or
+  patch around it. Both are new cases of the sealed `UiResponse`: a `switch`
+  over it without a `default` needs two more branches.
+
 ## [0.5.0] - 2026-12-11
 
 ### Added

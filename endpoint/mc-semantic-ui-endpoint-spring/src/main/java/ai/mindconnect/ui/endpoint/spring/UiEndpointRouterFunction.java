@@ -184,6 +184,13 @@ public final class UiEndpointRouterFunction {
             case UiResponse.Invalid invalid -> text(HttpStatus.BAD_REQUEST, invalid.message());
             // 303, so the browser and fetch() follow with a GET whatever the verb was.
             case UiResponse.Navigate navigate -> ServerResponse.seeOther(URI.create(navigate.url())).build();
+            case UiResponse.NoContent noContent -> ServerResponse.noContent().build();
+            case UiResponse.Json json -> json.value() == null
+                    ? ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).build((http, out) -> {
+                        out.getOutputStream().write("null".getBytes(StandardCharsets.UTF_8));
+                        return null;
+                    })
+                    : ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).body(json.value());
             case UiResponse.File file -> file(file);
             case UiResponse.Stream stream -> new StreamResponse(stream);
         };

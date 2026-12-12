@@ -96,6 +96,19 @@ public sealed interface UiResponse {
     record Navigate(String url) implements UiResponse {
     }
 
+    /** Done, and there is nothing to show for it: a stream cancelled, a mark removed. */
+    record NoContent() implements UiResponse {
+    }
+
+    /**
+     * Data for a script rather than a screen: a list, a record, a single
+     * node — written as JSON as it is, without the page or patch around it.
+     *
+     * @param value what is written; a {@code UiNode} is written as the node's JSON
+     */
+    record Json(Object value) implements UiResponse {
+    }
+
     /**
      * A file: for the user to keep, or — {@link #inline} — for the browser to
      * show.
@@ -190,6 +203,14 @@ public sealed interface UiResponse {
 
     static UiResponse navigate(String url) {
         return new Navigate(url);
+    }
+
+    static UiResponse noContent() {
+        return new NoContent();
+    }
+
+    static UiResponse json(Object value) {
+        return new Json(value);
     }
 
     static File file(String name, String contentType, long size, UiContent content) {

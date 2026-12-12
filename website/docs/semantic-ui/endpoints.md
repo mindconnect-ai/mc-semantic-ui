@@ -214,6 +214,8 @@ Ordinary fields sent along with the files are in `form()`.
 | `UiResponse.unavailable(message)` | The call was right, but something the endpoint needs is switched off or not reachable. | `503` with the message as plain text. |
 | `UiResponse.failed(message)` | The endpoint tried and did not manage. For a failure it reports itself; one it does not expect is simply thrown. | `500` with the message as plain text. |
 | `UiResponse.navigate(url)` | Continue at another address. | `303` with `Location`, so the client follows with a GET whatever the verb was. |
+| `UiResponse.noContent()` | Done, and there is nothing to show for it: a stream cancelled, a mark removed. | `204`, no body. |
+| `UiResponse.json(value)` | Data for a script rather than a screen: a list, a record, a single node, written as JSON as it is, with no page or patch around it. A `UiNode` is written as the node's JSON. | `200`, `application/json`. Spring writes it with the application's message converters. |
 | `UiResponse.file(...)` | A file for the user to keep. | `200` with `Content-Disposition: attachment` (the file name as UTF-8) and `X-Content-Type-Options: nosniff`. The content type is `application/octet-stream` when none is given or the given one cannot be read. `Content-Length` only when the size is known. |
 | `UiResponse.file(...).inline()` | The same file, for the browser to show in place: an image, a PDF. | As above with `Content-Disposition: inline`. |
 | `UiResponse.file(name, contentType, out -> ...)` | A file that is made while it is sent: an archive, an export. | As `file`, without `Content-Length`. See below. |
