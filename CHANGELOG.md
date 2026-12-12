@@ -34,6 +34,10 @@ fresh empty one, so nothing has to be moved by hand at release time.
   A filter that looks for a `Page` sees through the wrapper with
   `response.map(r -> …)`; one that tests `instanceof UiResponse.Page` directly
   misses a page that carries headers.
+- **Endpoints: request headers.** `UiRequest.header(name)` reads a header of
+  the call, by a name in any case; an annotated endpoint asks for one with
+  `@UiRequestHeader("If-None-Match") String` or `Optional<String>`. Both
+  adapters pass every header on; a transport without headers gives none.
 
 ## [0.5.0] - 2026-12-11
 

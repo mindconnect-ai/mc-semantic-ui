@@ -13,9 +13,10 @@ import java.util.function.Supplier;
 
 /**
  * One call to an endpoint, as the logic needs to see it: the values from the
- * path and the query, what was sent, who is asking. No headers, no cookies, no
- * web framework — an adapter builds it from whatever its host hands over, a
- * test or a rich client builds it directly:
+ * path and the query, what was sent, who is asking. No cookies and no web
+ * framework, and headers only for the endpoint that asks for one by name — an
+ * adapter builds it from whatever its host hands over, a test or a rich client
+ * builds it directly:
  *
  * <pre>{@code
  * var request = UiRequest.of(AgentEndpoints.DELETE).path("name", "billing").build();
@@ -30,6 +31,7 @@ public final class UiRequest {
     private final UiRoute route;
     private final Map<String, String> path;
     private final Map<String, List<String>> query;
+    private final Map<String, List<String>> headers;
     private final Map<String, List<String>> fields;
     private final String json;
     private final ObjectMapper mapper;
@@ -43,6 +45,7 @@ public final class UiRequest {
         this.route = b.route;
         this.path = Map.copyOf(b.path);
         this.query = Map.copyOf(b.query);
+        this.headers = java.util.Collections.unmodifiableMap(b.headers);
         this.fields = b.fields == null ? null : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(b.fields));
         this.json = b.json;
         this.mapper = b.mapper == null ? MAPPER : b.mapper;
@@ -154,6 +157,15 @@ public final class UiRequest {
     /** Every value the query string has under {@code name}; empty when none. */
     public List<String> queries(String name) {
         return query.getOrDefault(name, List.of());
+    }
+
+    /**
+     * A header of the call, by a name in any case, or null: when it was not
+     * sent, or the transport has no headers.
+     */
+    public String header(String name) {
+        List<String> all = headers.get(name);
+        return all == null || all.isEmpty() ? null : all.get(0);
     }
 
     /**
@@ -307,6 +319,7 @@ public final class UiRequest {
         private final UiRoute route;
         private final Map<String, String> path = new LinkedHashMap<>();
         private final Map<String, List<String>> query = new LinkedHashMap<>();
+        private final Map<String, List<String>> headers = new java.util.TreeMap<>(String.CASE_INSENSITIVE_ORDER);
         private Map<String, List<String>> fields;
         private String json;
         private ObjectMapper mapper;
@@ -341,6 +354,19 @@ public final class UiRequest {
 
         public Builder query(Map<String, List<String>> values) {
             values.forEach((name, all) -> query.put(name, List.copyOf(all)));
+            return this;
+        }
+
+        /** A header of the call; the transports that have them pass them on. */
+        public Builder header(String name, String... values) {
+            headers.put(name, List.of(values));
+            return this;
+        }
+
+        public Builder headers(Map<String, List<String>> values) {
+            values.forEach((name, all) -> {
+                if (name != null && all != null) headers.put(name, all.stream().filter(java.util.Objects::nonNull).toList());
+            });
             return this;
         }
 

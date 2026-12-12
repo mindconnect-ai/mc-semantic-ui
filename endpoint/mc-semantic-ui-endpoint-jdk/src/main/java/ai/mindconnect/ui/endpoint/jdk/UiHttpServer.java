@@ -235,6 +235,7 @@ public final class UiHttpServer implements AutoCloseable {
 
     private UiRequest read(HttpExchange exchange, UiRequest.Builder builder, Body sent) throws IOException {
         builder.query(pairs(exchange.getRequestURI().getRawQuery()))
+                .headers(exchange.getRequestHeaders())
                 .session(session(exchange));
         String language = exchange.getRequestHeaders().getFirst("Accept-Language");
         if (language != null && !language.isBlank()) {

@@ -154,6 +154,7 @@ this order:
 | annotated `@UiPath("id")` | The path value `{id}`, for a parameter that is named differently: `@UiPath("id") UUID agentId`. |
 | annotated `@UiUploaded("field")` | The uploaded files of one form field, as `UiUploadedFile` or `List<UiUploadedFile>`. |
 | annotated `@UiBody` | The body, as below. Needed only to say that it may be missing. |
+| annotated `@UiRequestHeader("If-None-Match")` | A header of the call, as `String` (absent: `null`) or `Optional<String>` (absent: empty). The name's case does not matter. A transport without headers gives nothing. |
 | annotated `@UiValue` | A value the host put in for the call, such as the caller or a tenant. `@UiValue("tenant") String tenant` reads it by name; a bare `@UiValue UserId caller` finds it by the parameter's type. See [Host values](#host-values). |
 | `UiRequest`, `UiSession`, `Principal`, `Locale` | By type: the request itself, its session, the signed-in user, the locale. |
 | `UiUploadedFile`, `List<UiUploadedFile>` | Every uploaded file, whatever its form field (the single one is the first, or `null`). The route becomes an upload route. |
@@ -197,7 +198,8 @@ UiPatch attach(@UiPath("id") UUID agentId,
 
 A fallback is written as text and read like a value from the query string. The
 annotation is called `@UiUploaded` because `UiUpload` is the upload field of the
-UI model, and an endpoint class usually imports both packages.
+UI model, and an endpoint class usually imports both packages; `@UiRequestHeader`
+is not `@UiHeader` for the same reason.
 
 A method returns `UiPage`, `Optional<UiPage>` (empty becomes "not found"),
 `UiPatch` or `UiResponse`. It may throw; `router.onError` applies as usual.

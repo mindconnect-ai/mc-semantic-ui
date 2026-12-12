@@ -516,6 +516,30 @@ class UiEndpointProcessorTest {
                 "target.save(r.body(demo.AgentEndpoints.Form.class), java.lang.String x, demo.sub.Other y)", "demo"));
     }
 
+    // ---- headers, several paths ----
+
+    @Test
+    void readsHeadersAsTextOrOptional(@TempDir Path out) throws Exception {
+        assertEquals(List.of(), compile(out, "demo.A", endpoint("""
+                @UiGet UiPatch tag(@UiRequestHeader("If-None-Match") String tag, @UiRequestHeader("X-Trace") Optional<String> trace) {
+                    return UiPatch.of().toast(UiToast.success(tag + " " + trace.orElse("none")));
+                }""").replace("import ai.mindconnect.ui.model.*;", "import ai.mindconnect.ui.model.*; import java.util.*;")));
+        UiRouter bound = bind(out, "demo.A", "demo.ABinding");
+        assertEquals("\"7\" none", toast(bound.dispatch(bound.find("GET", "/a").orElseThrow()
+                .header("if-none-match", "\"7\"").build())));
+        assertEquals("null t1", toast(bound.dispatch(bound.find("GET", "/a").orElseThrow()
+                .header("X-TRACE", "t1").build())));
+        assertEquals(List.of("A @UiRequestHeader parameter is a String or an Optional<String>, not int"), compile(out, "demo.B",
+                endpoint("@UiGet UiPatch tag(@UiRequestHeader(\"X-N\") int n) { return null; }").replace("class A", "class B")));
+    }
+
+    private static UiRouter bind(Path out, String endpoints, String binding) throws Exception {
+        var loader = new URLClassLoader(new java.net.URL[] {out.toUri().toURL()}, UiEndpointProcessorTest.class.getClassLoader());
+        Class<?> type = loader.loadClass(endpoints);
+        return new UiRouter().add((UiEndpoints) loader.loadClass(binding).getMethod("bind", type)
+                .invoke(null, type.getConstructor().newInstance()));
+    }
+
     // ---- helpers ----
 
     private static String endpoint(String members) {

@@ -93,6 +93,7 @@ public final class UiEndpointRouterFunction {
         var builder = UiRequest.of(route)
                 .path(request.pathVariables())
                 .query(request.params())
+                .headers(request.headers().asHttpHeaders())
                 .user(http.getUserPrincipal())
                 .locale(http.getLocale())
                 .session(new HttpUiSession(http))

@@ -148,14 +148,16 @@ Everything a handler can read:
 | `uploads()` | The uploaded files as `List<UiUploadedFile>`; empty when none. |
 | `uploads("attachment")` | Only the files that came in that form field. |
 | `requireUploads("attachment")` | The same, for an endpoint that cannot do without a file: none is answered as invalid. |
+| `header("If-None-Match")` | A header of the call, by a name in any case, or `null`: when it was not sent, or the transport has none. |
 | `user()` | Who is signed in, as a `java.security.Principal`, or `null`. |
 | `value("tenant", String.class)` | A named value the host put in for this call, or `null`. |
 | `locale()` | The user's locale. |
 | `session()` | State that lives as long as the user's session. |
 | `route()` | The route that was called. |
 
-There are no headers and no cookies. What the host knows and the logic needs
-comes in through `user()` and `value(...)`; the host fills them (see
+There are no cookies, and a header only for an endpoint that asks for one by
+name: a conditional request's `If-None-Match`, say. What the host knows and the
+logic needs comes in through `user()` and `value(...)`; the host fills them (see
 [`UiRequestCustomizer`](#running-on-spring-boot) for Spring and
 [`customize`](#running-on-the-jdk-server) for the JDK server). Signing in is
 the host's business. `user()` only says who it was.
@@ -806,7 +808,7 @@ class AgentEndpointsTest {
 ```
 
 The builder has one method for each thing a handler can read:
-`path(name, value)`, `query(name, values...)`, `json(text)`, `form(map)`,
+`path(name, value)`, `query(name, values...)`, `header(name, values...)`, `json(text)`, `form(map)`,
 `uploads(list)`, `user(principal)`, `value(name, value)`, `locale(locale)` and
 `session(session)`. Filters and `onError` mappings run as they do in
 production, because they belong to the router and not to the adapter.
@@ -834,9 +836,10 @@ try (var server = UiHttpServer.on(router).start()) {
   with the host framework.
 - **Annotation-based parameter binding.** No `@PathVariable`, no
   `@RequestParam`. A handler reads what it needs from `UiRequest`.
-- **Raw headers, cookies and status codes.** A handler names the outcome and
-  the adapter translates. What a handler needs from a header, the host puts
-  into the request as a named value.
+- **Cookies and status codes.** A handler names the outcome and the adapter
+  translates. Headers are an explicit extra in both directions, `header(name)`
+  and `withHeader(name, value)`; what every call needs from a header, such as
+  who is calling, the host puts into the request as a named value.
 
 When an endpoint needs one of these, write it as a controller of the host
 framework. The two live side by side.

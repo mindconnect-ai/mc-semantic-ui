@@ -34,6 +34,7 @@ class UiHttpServerAnswerTest {
                 .handle(UiRoute.delete("/streams/{id}"), r -> UiResponse.noContent())
                 .handle(UiRoute.get("/streams"), r -> UiResponse.json(List.of(Map.of("channelId", "c1"))))
                 .handle(UiRoute.get("/prices"), r -> UiResponse.json(node))
+                .handle(UiRoute.get("/tag"), r -> UiResponse.text(r.header("if-none-match") + " " + r.header("X-Missing")))
                 .handle(UiRoute.get("/file"), r -> UiResponse.file("a.png", "image/png", 2,
                         () -> new ByteArrayInputStream(new byte[] {1, 2})).inline().cacheFor(Duration.ofHours(1)))
                 .handle(UiRoute.get("/icons"), r -> UiResponse.json(List.of("add"))
@@ -92,5 +93,10 @@ class UiHttpServerAnswerTest {
         var done = send(to("/done"));
         assertEquals(204, done.statusCode());
         assertEquals("done", done.headers().firstValue("X-Reason").orElseThrow());
+    }
+
+    @Test
+    void readsAHeaderByANameInAnyCase() throws Exception {
+        assertEquals("\"7\" null", send(to("/tag").header("If-None-Match", "\"7\"")).body());
     }
 }

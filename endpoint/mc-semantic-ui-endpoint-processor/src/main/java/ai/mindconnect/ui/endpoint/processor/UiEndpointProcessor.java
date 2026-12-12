@@ -97,14 +97,14 @@ public final class UiEndpointProcessor extends AbstractProcessor {
 
     // ---- reading the annotated class ----
 
-    private enum Kind { PATH, QUERY, VALUE, REQUEST, SESSION, USER, LOCALE, UPLOAD, UPLOADS, FORM, BODY }
+    private enum Kind { PATH, QUERY, HEADER, VALUE, REQUEST, SESSION, USER, LOCALE, UPLOAD, UPLOADS, FORM, BODY }
 
     /**
      * One parameter of an endpoint method.
      *
      * @param name     the parameter's name in the source
-     * @param key      the name it is read under: in the path, the query string, the host's values
-     *                 or the upload's form fields
+     * @param key      the name it is read under: in the path, the query string, the headers, the
+     *                 host's values or the upload's form fields
      * @param required a call without it is refused
      * @param fallback what a query value is read from when it is absent, or null
      */
@@ -264,6 +264,14 @@ public final class UiEndpointProcessor extends AbstractProcessor {
                 return null;
             }
             return new Param(Kind.QUERY, name, key.isEmpty() ? name : key, type, required, fallback);
+        }
+        AnnotationMirror header = mirror(variable, API + "UiRequestHeader");
+        if (header != null) {
+            if (!typeName.equals("java.lang.String") && !typeName.equals("java.util.Optional<java.lang.String>")) {
+                error(variable, "A @UiRequestHeader parameter is a String or an Optional<String>, not " + typeName);
+                return null;
+            }
+            return new Param(Kind.HEADER, name, text(header, "value"), type);
         }
         AnnotationMirror pathValue = mirror(variable, API + "UiPath");
         if (pathValue != null) {
@@ -497,6 +505,8 @@ public final class UiEndpointProcessor extends AbstractProcessor {
                     + escape(param.fallback) + "\")"
                     : text ? "r.query(\"" + escape(param.key) + "\")"
                     : "r.query(\"" + escape(param.key) + "\", " + type + ".class)";
+            case HEADER -> text ? "r.header(\"" + escape(param.key) + "\")"
+                    : "java.util.Optional.ofNullable(r.header(\"" + escape(param.key) + "\"))";
             case VALUE -> param.key.isEmpty() ? "r.value(" + type + ".class)"
                     : "r.value(\"" + escape(param.key) + "\", " + type + ".class)";
             case REQUEST -> "r";
