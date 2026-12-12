@@ -16,10 +16,7 @@ public interface UiSession {
     void remove(String key);
 
     /** Keeps {@code value} under {@code key}, in place of what was there; a null value removes it. */
-    default void put(String key, Object value) {
-        remove(key);
-        if (value != null) get(key, () -> value);
-    }
+    void put(String key, Object value);
 
     /** A session held in memory: for a rich client, a test, or a host that has no session of its own. */
     static UiSession inMemory() {

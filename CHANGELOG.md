@@ -27,6 +27,14 @@ fresh empty one, so nothing has to be moved by hand at release time.
   trailing slash from its path (`/` stays), and a call to `/agents/` reaches
   the route `/agents` in the router, on Spring and on the JDK server. A
   router that handled `/x` and `/x/` as two routes now refuses the second.
+- **Endpoints: `UiSession.put(key, value)` is abstract.** An own `UiSession`
+  implements it.
+- **Endpoints: fewer ways to build an answer.** `new UiResponse.NotFound()`
+  and the four-argument `new UiResponse.File(...)` are gone; use
+  `UiResponse.notFound()` and `UiResponse.file(...)`, or the full record
+  constructor.
+- **Endpoints: `UiResponse.map` is gone.** A filter gets every answer without
+  its headers (see Added).
 
 ### Added
 

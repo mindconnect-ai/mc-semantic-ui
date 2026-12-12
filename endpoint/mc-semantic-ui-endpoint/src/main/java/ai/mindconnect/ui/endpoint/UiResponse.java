@@ -91,10 +91,6 @@ public sealed interface UiResponse {
      * @param message what is missing, for whoever made the call; may be null
      */
     record NotFound(String message) implements UiResponse {
-
-        public NotFound() {
-            this(null);
-        }
     }
 
     /**
@@ -174,10 +170,6 @@ public sealed interface UiResponse {
      */
     record File(String name, String contentType, long size, UiContent content, boolean attachment) implements UiResponse {
 
-        public File(String name, String contentType, long size, UiContent content) {
-            this(name, contentType, size, content, true);
-        }
-
         /** The same file, for the browser to show in place: an image, a PDF. */
         public File inline() {
             return new File(name, contentType, size, content, false);
@@ -204,7 +196,7 @@ public sealed interface UiResponse {
 
     /** The page, or {@link #notFound()} when there is none. */
     static UiResponse page(Optional<UiPage> page) {
-        return page.<UiResponse>map(Page::new).orElseGet(NotFound::new);
+        return page.<UiResponse>map(Page::new).orElseGet(UiResponse::notFound);
     }
 
     static UiResponse patch(UiPatch patch) {
@@ -221,7 +213,7 @@ public sealed interface UiResponse {
     }
 
     static UiResponse notFound() {
-        return new NotFound();
+        return new NotFound(null);
     }
 
     static UiResponse notFound(String message) {
@@ -269,7 +261,7 @@ public sealed interface UiResponse {
     }
 
     static File file(String name, String contentType, long size, UiContent content) {
-        return new File(name, contentType, size, content);
+        return new File(name, contentType, size, content, true);
     }
 
     /**
@@ -279,7 +271,7 @@ public sealed interface UiResponse {
      * send, and answer {@link #notFound(String)} or {@link #tooLarge} instead.
      */
     static File file(String name, String contentType, UiContent.Writer writer) {
-        return new File(name, contentType, -1, UiContent.written(writer));
+        return new File(name, contentType, -1, UiContent.written(writer), true);
     }
 
     /** A file on disk, under its own name. */
@@ -290,7 +282,7 @@ public sealed interface UiResponse {
         } catch (java.io.IOException e) {
             size = -1;
         }
-        return new File(file.getFileName().toString(), contentType, size, () -> Files.newInputStream(file));
+        return new File(file.getFileName().toString(), contentType, size, () -> Files.newInputStream(file), true);
     }
 
     static UiResponse stream(String channelId, String label, String returnHref, Consumer<UiEventSink> open) {
