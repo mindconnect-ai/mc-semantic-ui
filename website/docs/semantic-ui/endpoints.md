@@ -178,6 +178,14 @@ private UiResponse delete(UiRequest request) {
 }
 ```
 
+To keep a value in place of the one before, such as the chat the user last
+looked at, `put(key, value)` replaces it, and `remove(key)` or a `null` value
+takes it out:
+
+```java
+request.session().put("last-shown-chat", chatId);
+```
+
 An upload arrives as `UiUploadedFile` records: `field()`, `name()`,
 `contentType()`, `size()` and `content()`. `content().open()` opens the bytes
 and the caller closes the stream. The file name is what the client claimed;

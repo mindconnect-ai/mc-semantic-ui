@@ -37,6 +37,10 @@ class UiHttpServerAnswerTest {
                 // What the processor writes for @UiGet({"", "/api"}) on @UiEndpoint("/registry").
                 .handle(UiRoute.get("/registry"), r -> UiResponse.text("registries"))
                 .handle(UiRoute.get("/registry/api"), r -> UiResponse.text("registries"))
+                .handle(UiRoute.post("/shown/{id}"), r -> {
+                    r.session().put("shown", "-".equals(r.path("id")) ? null : r.path("id"));
+                    return UiResponse.text(r.session().get("shown", () -> "none"));
+                })
                 .handle(UiRoute.get("/tag"), r -> UiResponse.text(r.header("if-none-match") + " " + r.header("X-Missing")))
                 .handle(UiRoute.get("/file"), r -> UiResponse.file("a.png", "image/png", 2,
                         () -> new ByteArrayInputStream(new byte[] {1, 2})).inline().cacheFor(Duration.ofHours(1)))
@@ -108,5 +112,16 @@ class UiHttpServerAnswerTest {
         for (String path : List.of("/registry", "/registry/api")) {
             assertEquals("registries", send(to(path)).body());
         }
+    }
+
+    @Test
+    void replacesAValueInTheSession() throws Exception {
+        var withCookies = HttpClient.newBuilder().cookieHandler(new java.net.CookieManager()).build();
+        for (String[] call : new String[][] {{"a", "a"}, {"b", "b"}, {"-", "none"}}) {
+            var answer = withCookies.send(to("/shown/" + call[0]).POST(HttpRequest.BodyPublishers.noBody()).build(),
+                    HttpResponse.BodyHandlers.ofString());
+            assertEquals(call[1], answer.body());
+        }
+        assertEquals(1, server.sessions());
     }
 }

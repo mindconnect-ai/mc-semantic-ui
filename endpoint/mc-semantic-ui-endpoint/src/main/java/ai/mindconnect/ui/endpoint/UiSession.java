@@ -15,6 +15,12 @@ public interface UiSession {
 
     void remove(String key);
 
+    /** Keeps {@code value} under {@code key}, in place of what was there; a null value removes it. */
+    default void put(String key, Object value) {
+        remove(key);
+        if (value != null) get(key, () -> value);
+    }
+
     /** A session held in memory: for a rich client, a test, or a host that has no session of its own. */
     static UiSession inMemory() {
         Map<String, Object> values = new ConcurrentHashMap<>();
@@ -28,6 +34,12 @@ public interface UiSession {
             @Override
             public void remove(String key) {
                 values.remove(key);
+            }
+
+            @Override
+            public void put(String key, Object value) {
+                if (value == null) values.remove(key);
+                else values.put(key, value);
             }
         };
     }

@@ -43,6 +43,10 @@ class UiEndpointRouterFunctionAnswerTest {
                 // What the processor writes for @UiGet({"", "/api"}) on @UiEndpoint("/registry").
                 .handle(UiRoute.get("/registry"), r -> UiResponse.text("registries"))
                 .handle(UiRoute.get("/registry/api"), r -> UiResponse.text("registries"))
+                .handle(UiRoute.post("/shown/{id}"), r -> {
+                    r.session().put("shown", "-".equals(r.path("id")) ? null : r.path("id"));
+                    return UiResponse.text(r.session().get("shown", () -> "none"));
+                })
                 .handle(UiRoute.get("/tag"), r -> UiResponse.text(r.header("if-none-match") + " " + r.header("X-Missing")))
                 .handle(UiRoute.get("/file"), r -> UiResponse.file("a.png", "image/png", 2,
                         () -> new ByteArrayInputStream(new byte[] {1, 2})).inline().cacheFor(Duration.ofHours(1)))
@@ -109,5 +113,13 @@ class UiEndpointRouterFunctionAnswerTest {
         for (String path : List.of("/registry", "/registry/api")) {
             mvc.perform(get(path)).andExpect(content().string("registries"));
         }
+    }
+
+    @Test
+    void replacesAValueInTheSession() throws Exception {
+        var session = new org.springframework.mock.web.MockHttpSession();
+        mvc.perform(post("/shown/a").session(session)).andExpect(content().string("a"));
+        mvc.perform(post("/shown/b").session(session)).andExpect(content().string("b"));
+        mvc.perform(post("/shown/-").session(session)).andExpect(content().string("none"));
     }
 }

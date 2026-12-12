@@ -43,6 +43,8 @@ fresh empty one, so nothing has to be moved by hand at release time.
   class names the first. The verb annotations' `value` is now a `String[]`:
   `@UiGet("/x")` still compiles, code that reads `value()` by reflection gets
   an array.
+- **Endpoints: `UiSession.put(key, value)`** replaces a value in the session
+  (a null value removes it), instead of `remove` followed by `get(key, () -> value)`.
 
 ## [0.5.0] - 2026-12-11
 

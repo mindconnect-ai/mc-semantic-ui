@@ -166,6 +166,12 @@ public final class UiEndpointRouterFunction {
             HttpSession session = http.getSession(false);
             if (session != null) session.removeAttribute(key);
         }
+
+        @Override
+        public void put(String key, Object value) {
+            if (value == null) remove(key);
+            else http.getSession(true).setAttribute(key, value);
+        }
     }
 
     // ── response ──────────────────────────────────────────────────────────

@@ -473,6 +473,12 @@ public final class UiHttpServer implements AutoCloseable {
             public synchronized void remove(String key) {
                 if (created != null) created.values.remove(key);
             }
+
+            @Override
+            public void put(String key, Object value) {
+                if (value == null) remove(key);
+                else stored().values.put(key, value);
+            }
         };
     }
 
