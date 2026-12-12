@@ -12,7 +12,6 @@ import jakarta.servlet.http.HttpServletRequest;
 import jakarta.servlet.http.HttpServletResponse;
 import jakarta.servlet.http.HttpServletResponseWrapper;
 import jakarta.servlet.http.HttpSession;
-import jakarta.servlet.http.Part;
 import org.springframework.http.ContentDisposition;
 import org.springframework.http.HttpHeaders;
 import org.springframework.http.HttpMethod;
@@ -25,6 +24,7 @@ import org.springframework.http.converter.HttpMessageConverter;
 import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
+import org.springframework.web.multipart.support.StandardMultipartHttpServletRequest;
 import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.function.RequestPredicates;
@@ -205,26 +205,17 @@ public final class UiEndpointRouterFunction {
         }
     }
 
-    private static List<UiUploadedFile> uploads(ServerRequest request) throws Exception {
+    private static List<UiUploadedFile> uploads(ServerRequest request) {
         var files = new ArrayList<UiUploadedFile>();
-        // Where a MultipartResolver has been at work (Spring Boot's default) the files are
-        // on Spring's request; the plain servlet parts are the fallback.
+        // Where a MultipartResolver has been at work (Spring Boot's default) the files are on
+        // Spring's request. Without one the servlet's parts are read the same way, so that a
+        // part above the container's limit is a MaxUploadSizeExceededException here too.
         var resolved = WebUtils.getNativeRequest(request.servletRequest(), MultipartHttpServletRequest.class);
-        if (resolved != null) {
-            resolved.getMultiFileMap().forEach((field, all) -> {
-                for (MultipartFile file : all) {
-                    files.add(new UiUploadedFile(field, file.getOriginalFilename(), file.getContentType(),
-                            file.getSize(), file::getInputStream));
-                }
-            });
-            return files;
-        }
-        request.multipartData().forEach((field, all) -> {
-            for (Part part : all) {
-                // A part without a file name is an ordinary field; those are in the form.
-                if (part.getSubmittedFileName() == null) continue;
-                files.add(new UiUploadedFile(field, part.getSubmittedFileName(), part.getContentType(),
-                        part.getSize(), part::getInputStream));
+        if (resolved == null) resolved = new StandardMultipartHttpServletRequest(request.servletRequest());
+        resolved.getMultiFileMap().forEach((field, all) -> {
+            for (MultipartFile file : all) {
+                files.add(new UiUploadedFile(field, file.getOriginalFilename(), file.getContentType(),
+                        file.getSize(), file::getInputStream));
             }
         });
         return files;

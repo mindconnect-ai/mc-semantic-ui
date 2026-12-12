@@ -52,7 +52,9 @@ fresh empty one, so nothing has to be moved by hand at release time.
   throws `UiRequest.TooLargeException`, answered as `UiResponse.tooLarge(...)`
   or whatever `router.onError` maps it to (a toast, say). On Spring a new
   `HandlerExceptionResolver` bean does this for the multipart limit, which
-  Spring hits before a route is chosen; the JDK server gets `maxBodySize(bytes)`.
+  Spring hits before a route is chosen; resolved lazily, or with no
+  `MultipartResolver` and the container's own limit, the route sees the same
+  request. The JDK server gets `maxBodySize(bytes)`.
 
 ## [0.5.0] - 2026-12-11
 

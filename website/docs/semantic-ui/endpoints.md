@@ -228,7 +228,13 @@ adapter also brings a `HandlerExceptionResolver`
 that sends a refused upload to the route of the router it was meant for; an
 upload to any other address goes on to Spring's own handling. With
 `spring.servlet.multipart.resolve-lazily=true` the route reads the parts itself
-and the resolver is not needed. The JDK server takes `maxBodySize(bytes)`, for
+and the resolver is not needed; with multipart switched off in Spring
+(`spring.servlet.multipart.enabled=false`) the route reads the servlet
+container's parts, and the container's own limit (a `MultipartConfigElement`)
+counts. The handler sees the same request in all three cases: the path and
+query values, the headers and the caller, and a body that is too large. A
+servlet without any multipart configuration cannot read parts at all; that is a
+setup mistake, not an upload that is too large. The JDK server takes `maxBodySize(bytes)`, for
 every body; without it there is no limit.
 
 ### Answering

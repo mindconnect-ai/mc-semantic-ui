@@ -24,8 +24,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * An upload above the multipart limit, behind a real Tomcat: refused before
- * any route is chosen (Spring Boot's default) or while the route reads it
- * (resolved lazily), and answered by the router either way.
+ * any route is chosen (Spring Boot's default), while the route reads it
+ * (resolved lazily) or by the container itself (no MultipartResolver), and
+ * answered by the router each way, with the same request.
  */
 @org.junit.jupiter.api.Timeout(30)
 class UiEndpointUploadLimitTest {
@@ -91,21 +92,43 @@ class UiEndpointUploadLimitTest {
         }
 
         @Test
-        void leavesAnEndpointThatDoesNotReadTheBodyAndOtherAddressesAlone() throws Exception {
+        void leavesAnEndpointThatDoesNotReadTheBodyAlone() throws Exception {
             assertEquals("no body read", upload("/note", 100).body());
+        }
+    }
+
+    abstract static class SpringLimit extends Limit {
+
+        @Test
+        void leavesOtherAddressesToSpring() throws Exception {
             assertEquals(413, upload("/api/upload", 100).statusCode());
+        }
+    }
+
+    /** The servlet container's own limit, with no MultipartResolver in between. */
+    @org.springframework.context.annotation.Configuration
+    static class ContainerLimit {
+        @Bean
+        jakarta.servlet.MultipartConfigElement multipartConfig() {
+            return new jakarta.servlet.MultipartConfigElement("", 10, -1, 0);
         }
     }
 
     @Nested
     @SpringBootTest(classes = App.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
             properties = "spring.servlet.multipart.max-file-size=10B")
-    class ReadBeforeTheRoute extends Limit {
+    class ReadBeforeTheRoute extends SpringLimit {
     }
 
     @Nested
     @SpringBootTest(classes = App.class, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
             properties = {"spring.servlet.multipart.max-file-size=10B", "spring.servlet.multipart.resolve-lazily=true"})
-    class ReadByTheRoute extends Limit {
+    class ReadByTheRoute extends SpringLimit {
+    }
+
+    @Nested
+    @SpringBootTest(classes = {App.class, ContainerLimit.class}, webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+            properties = "spring.servlet.multipart.enabled=false")
+    class ReadWithoutAResolver extends Limit {
     }
 }
