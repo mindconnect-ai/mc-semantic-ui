@@ -303,9 +303,9 @@ public final class UiHttpServer implements AutoCloseable {
             case UiResponse.WithHeaders with -> {
                 var headers = new java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
                 headers.putAll(with.headers());
-                if (with.cacheFor() != null && !headers.containsKey("Cache-Control")) {
-                    headers.put("Cache-Control", (with.cacheFor().everyone() ? "public" : "private")
-                            + ", max-age=" + with.cacheFor().duration().toSeconds());
+                if (with.caching() != null && !headers.containsKey("Cache-Control")) {
+                    headers.put("Cache-Control", (with.caching().forEveryone() ? "public" : "private")
+                            + ", max-age=" + with.caching().duration().toSeconds());
                 }
                 exchange.setAttribute(HEADERS, headers);
                 exchange.setAttribute(COOKIES, with.cookies());
@@ -326,13 +326,14 @@ public final class UiHttpServer implements AutoCloseable {
                     reason(exchange, 503, unavailable.message(), unavailable.contentType());
             case UiResponse.Failed failed -> reason(exchange, 500, failed.message(), failed.contentType());
             case UiResponse.Forbidden forbidden -> reason(exchange, 403, forbidden.message(), forbidden.contentType());
-            case UiResponse.Unauthorized unauthorized -> status(exchange, 401);
+            case UiResponse.Unauthorized unauthorized ->
+                    reason(exchange, 401, unauthorized.message(), unauthorized.contentType());
             case UiResponse.Invalid invalid -> reason(exchange, 400, invalid.message(), invalid.contentType());
             case UiResponse.Navigate navigate -> {
                 exchange.getResponseHeaders().set("Location", navigate.url());
                 status(exchange, 303);
             }
-            case UiResponse.NoContent noContent -> status(exchange, 204);
+            case UiResponse.Done done -> status(exchange, 204);
             case UiResponse.Json json -> text(exchange, 200, "application/json", MAPPER.writeValueAsString(json.value()));
             case UiResponse.File file -> {
                 var headers = exchange.getResponseHeaders();
@@ -524,6 +525,11 @@ public final class UiHttpServer implements AutoCloseable {
             @Override
             public <T> T get(String key, java.util.function.Supplier<T> create) {
                 return stored().values.get(key, create);
+            }
+
+            @Override
+            public synchronized <T> T get(String key) {
+                return created == null ? null : created.values.get(key);
             }
 
             @Override

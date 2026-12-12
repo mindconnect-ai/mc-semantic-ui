@@ -246,6 +246,13 @@ public final class UiEndpointRouterFunction {
         }
 
         @Override
+        @SuppressWarnings("unchecked")
+        public <T> T get(String key) {
+            HttpSession session = http.getSession(false);
+            return session == null ? null : (T) session.getAttribute(key);
+        }
+
+        @Override
         public void remove(String key) {
             HttpSession session = http.getSession(false);
             if (session != null) session.removeAttribute(key);
@@ -275,11 +282,12 @@ public final class UiEndpointRouterFunction {
                     text(HttpStatus.SERVICE_UNAVAILABLE, unavailable.message(), unavailable.contentType());
             case UiResponse.Failed failed -> text(HttpStatus.INTERNAL_SERVER_ERROR, failed.message(), failed.contentType());
             case UiResponse.Forbidden forbidden -> text(HttpStatus.FORBIDDEN, forbidden.message(), forbidden.contentType());
-            case UiResponse.Unauthorized unauthorized -> ServerResponse.status(HttpStatus.UNAUTHORIZED).build();
+            case UiResponse.Unauthorized unauthorized ->
+                    text(HttpStatus.UNAUTHORIZED, unauthorized.message(), unauthorized.contentType());
             case UiResponse.Invalid invalid -> text(HttpStatus.BAD_REQUEST, invalid.message(), invalid.contentType());
             // 303, so the browser and fetch() follow with a GET whatever the verb was.
             case UiResponse.Navigate navigate -> ServerResponse.seeOther(URI.create(navigate.url())).build();
-            case UiResponse.NoContent noContent -> ServerResponse.noContent().build();
+            case UiResponse.Done done -> ServerResponse.noContent().build();
             case UiResponse.Json json -> json.value() == null
                     ? ServerResponse.ok().contentType(MediaType.APPLICATION_JSON).build((http, out) -> {
                         out.getOutputStream().write("null".getBytes(StandardCharsets.UTF_8));
@@ -357,13 +365,13 @@ public final class UiEndpointRouterFunction {
         }
     }
 
-    /** The headers of an answer as HTTP has them: {@code cacheFor} as {@code Cache-Control}, unless one is given. */
+    /** The headers of an answer as HTTP has them: {@code caching} as {@code Cache-Control}, unless one is given. */
     private static Map<String, String> headers(UiResponse.WithHeaders with) {
         var headers = new java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
         headers.putAll(with.headers());
-        if (with.cacheFor() != null && !headers.containsKey(HttpHeaders.CACHE_CONTROL)) {
-            headers.put(HttpHeaders.CACHE_CONTROL, (with.cacheFor().everyone() ? "public" : "private")
-                    + ", max-age=" + with.cacheFor().duration().toSeconds());
+        if (with.caching() != null && !headers.containsKey(HttpHeaders.CACHE_CONTROL)) {
+            headers.put(HttpHeaders.CACHE_CONTROL, (with.caching().forEveryone() ? "public" : "private")
+                    + ", max-age=" + with.caching().duration().toSeconds());
         }
         return headers;
     }

@@ -13,6 +13,9 @@ public interface UiSession {
     /** The value kept under {@code key}; made by {@code create} the first time it is asked for. */
     <T> T get(String key, Supplier<T> create);
 
+    /** The value kept under {@code key}, or null when there is none; makes nothing, the session included. */
+    <T> T get(String key);
+
     void remove(String key);
 
     /** Keeps {@code value} under {@code key}, in place of what was there; a null value removes it. */
@@ -26,6 +29,12 @@ public interface UiSession {
             @SuppressWarnings("unchecked")
             public <T> T get(String key, Supplier<T> create) {
                 return (T) values.computeIfAbsent(key, k -> create.get());
+            }
+
+            @Override
+            @SuppressWarnings("unchecked")
+            public <T> T get(String key) {
+                return (T) values.get(key);
             }
 
             @Override

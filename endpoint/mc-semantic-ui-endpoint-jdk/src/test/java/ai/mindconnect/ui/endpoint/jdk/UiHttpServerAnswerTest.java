@@ -31,13 +31,15 @@ class UiHttpServerAnswerTest {
         var node = new UiText();
         node.setText("prices");
         var router = new UiRouter()
-                .handle(UiRoute.delete("/streams/{id}"), r -> UiResponse.noContent())
+                .handle(UiRoute.delete("/streams/{id}"), r -> UiResponse.done())
                 .handle(UiRoute.get("/streams"), r -> UiResponse.json(List.of(Map.of("channelId", "c1"))))
                 .handle(UiRoute.get("/prices"), r -> UiResponse.json(node))
                 .handle(UiRoute.post("/shown/{id}"), r -> {
                     r.session().put("shown", "-".equals(r.path("id")) ? null : r.path("id"));
                     return UiResponse.text(r.session().get("shown", () -> "none"));
                 })
+                .handle(UiRoute.get("/shown"), r -> UiResponse.text(String.valueOf(r.session().<String>get("shown"))))
+                .handle(UiRoute.get("/who"), r -> UiResponse.unauthorized("<a>Sign in</a>", "text/html"))
                 .handle(UiRoute.get("/tag"), r -> UiResponse.text(r.header("if-none-match") + " " + r.header("X-Missing")))
                 .handle(UiRoute.get("/file"), r -> UiResponse.file("a.png", "image/png", 2,
                         () -> new ByteArrayInputStream(new byte[] {1, 2})).inline().cacheFor(Duration.ofHours(1)))
@@ -46,7 +48,7 @@ class UiHttpServerAnswerTest {
                 .handle(UiRoute.get("/text"), r -> UiResponse.text("a,b").withHeader("Content-Type", "text/csv")
                         .withHeader("X-Frame-Options", "SAMEORIGIN").withHeader("X-Frame-Options", "DENY"))
                 .handle(UiRoute.get("/gone"), r -> UiResponse.notFound("No such file").withHeader("X-Reason", "gone"))
-                .handle(UiRoute.get("/done"), r -> UiResponse.noContent().withHeader("X-Reason", "done"))
+                .handle(UiRoute.get("/done"), r -> UiResponse.done().withHeader("X-Reason", "done"))
                 .handle(UiRoute.get("/brand"), r -> UiResponse.text(r.host() + " " + r.cookie("relogin")))
                 .handle(UiRoute.get("/no-access"), r -> UiResponse.forbidden("<h1>No access</h1>", "text/html")
                         .withCookie(UiResponse.Cookie.of("relogin", "1").withMaxAge(Duration.ofMinutes(10))))
@@ -70,10 +72,25 @@ class UiHttpServerAnswerTest {
     }
 
     @Test
-    void answersNoContentWithoutABody() throws Exception {
+    void answersDoneWithoutABody() throws Exception {
         var answer = send(to("/streams/c1").DELETE());
         assertEquals(204, answer.statusCode());
         assertEquals("", answer.body());
+    }
+
+    @Test
+    void readsFromTheSessionWithoutStartingOne() throws Exception {
+        var answer = send(to("/shown"));
+        assertEquals("null", answer.body());
+        assertTrue(answer.headers().firstValue("Set-Cookie").isEmpty());
+    }
+
+    @Test
+    void refusesTheUnknownCallerWithADocumentOfItsOwn() throws Exception {
+        var answer = send(to("/who"));
+        assertEquals(401, answer.statusCode());
+        assertTrue(answer.headers().firstValue("Content-Type").orElseThrow().startsWith("text/html"));
+        assertEquals("<a>Sign in</a>", answer.body());
     }
 
     @Test

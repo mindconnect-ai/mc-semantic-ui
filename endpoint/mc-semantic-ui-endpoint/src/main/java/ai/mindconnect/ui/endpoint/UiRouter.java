@@ -189,11 +189,11 @@ public final class UiRouter {
             });
             if (kept[0] == null) return answer;
             if (!(answer instanceof UiResponse.WithHeaders own)) {
-                return new UiResponse.WithHeaders(answer, kept[0].headers(), kept[0].cookies(), kept[0].cacheFor());
+                return new UiResponse.WithHeaders(answer, kept[0].headers(), kept[0].cookies(), kept[0].caching());
             }
             var underneath = new UiResponse.WithHeaders(own.response(), kept[0].headers(), kept[0].cookies(),
-                    kept[0].cacheFor());
-            return new UiResponse.WithHeaders(underneath, own.headers(), own.cookies(), own.cacheFor());
+                    kept[0].caching());
+            return new UiResponse.WithHeaders(underneath, own.headers(), own.cookies(), own.caching());
         };
     }
 

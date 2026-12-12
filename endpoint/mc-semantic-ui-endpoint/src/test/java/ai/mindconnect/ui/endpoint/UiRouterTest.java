@@ -109,7 +109,7 @@ class UiRouterTest {
         assertInstanceOf(UiResponse.Page.class, shown.get(0));
         assertSame(layout, assertInstanceOf(UiResponse.Page.class, answer.response()).page());
         assertEquals(Map.of("ETag", "\"1\"", "X-Frame-Options", "DENY", "X-Outer", "1"), Map.copyOf(answer.headers()));
-        assertEquals(java.time.Duration.ofMinutes(1), answer.cacheFor().duration());
+        assertEquals(java.time.Duration.ofMinutes(1), answer.caching().duration());
     }
 
     @Test

@@ -59,9 +59,10 @@ public sealed interface UiResponse {
      * This answer, which the caller may keep for {@code duration} and only
      * for itself: {@code Cache-Control: private, max-age=…} on the web. An
      * explicit {@code Cache-Control} {@link #withHeader header} wins.
+     * {@code cacheFor(Duration.ZERO)} means: do not keep it.
      */
     default UiResponse cacheFor(Duration duration) {
-        return new WithHeaders(this, Map.of(), List.of(), new CacheFor(duration, false));
+        return new WithHeaders(this, Map.of(), List.of(), new Caching(duration, false));
     }
 
     /**
@@ -71,19 +72,19 @@ public sealed interface UiResponse {
      * never for what depends on the caller.
      */
     default UiResponse cacheForEveryone(Duration duration) {
-        return new WithHeaders(this, Map.of(), List.of(), new CacheFor(duration, true));
+        return new WithHeaders(this, Map.of(), List.of(), new Caching(duration, true));
     }
 
     /**
      * How long an answer may be kept.
      *
-     * @param everyone a cache shared by many callers may keep it too, not only the caller
+     * @param forEveryone a cache shared by many callers may keep it too, not only the caller
      */
-    record CacheFor(Duration duration, boolean everyone) {
+    record Caching(Duration duration, boolean forEveryone) {
 
-        public CacheFor {
+        public Caching {
             Objects.requireNonNull(duration, "duration");
-            if (duration.isNegative()) throw new IllegalArgumentException("cacheFor is negative: " + duration);
+            if (duration.isNegative()) throw new IllegalArgumentException("caching duration is negative: " + duration);
         }
     }
 
@@ -138,9 +139,9 @@ public sealed interface UiResponse {
      *
      * @param headers  by name, compared without case
      * @param cookies  one per name, the one given last winning
-     * @param cacheFor how long the answer may be kept, or null to leave that unsaid
+     * @param caching  how long the answer may be kept, or null to leave that unsaid
      */
-    record WithHeaders(UiResponse response, Map<String, String> headers, List<Cookie> cookies, CacheFor cacheFor)
+    record WithHeaders(UiResponse response, Map<String, String> headers, List<Cookie> cookies, Caching caching)
             implements UiResponse {
 
         public WithHeaders {
@@ -150,7 +151,7 @@ public sealed interface UiResponse {
             if (response instanceof WithHeaders inner) {
                 all.putAll(inner.headers);
                 inner.cookies.forEach(cookie -> jar.put(cookie.name(), cookie));
-                if (cacheFor == null) cacheFor = inner.cacheFor;
+                if (caching == null) caching = inner.caching;
                 response = inner.response;
             }
             headers.forEach((name, value) -> {
@@ -210,8 +211,18 @@ public sealed interface UiResponse {
         }
     }
 
-    /** Nobody is signed in, and this needs somebody. */
-    record Unauthorized() implements UiResponse {
+    /**
+     * Nobody is signed in, and this needs somebody.
+     *
+     * @param message how to sign in, for whoever made the call; may be null
+     * @param contentType what the message is written in — {@code text/html} for a page of its own —,
+     *                    or null for plain text
+     */
+    record Unauthorized(String message, String contentType) implements UiResponse {
+
+        public Unauthorized(String message) {
+            this(message, null);
+        }
     }
 
     /**
@@ -220,7 +231,7 @@ public sealed interface UiResponse {
      * a user typed wrong is better answered with a {@link Patch} that marks
      * the field.
      *
-     * @param message what is wrong, for whoever made the call
+     * @param message what is wrong, for whoever made the call; may be null
      * @param contentType what the message is written in — {@code text/html} for a page of its own —,
      *                    or null for plain text
      */
@@ -281,7 +292,7 @@ public sealed interface UiResponse {
     }
 
     /** Done, and there is nothing to show for it: a stream cancelled, a mark removed. */
-    record NoContent() implements UiResponse {
+    record Done() implements UiResponse {
     }
 
     /**
@@ -363,18 +374,6 @@ public sealed interface UiResponse {
         return new NotFound(message, contentType);
     }
 
-    static UiResponse tooLarge(String message) {
-        return new TooLarge(message);
-    }
-
-    static UiResponse unavailable(String message) {
-        return new Unavailable(message);
-    }
-
-    static UiResponse failed(String message) {
-        return new Failed(message);
-    }
-
     static UiResponse forbidden() {
         return new Forbidden(null);
     }
@@ -389,19 +388,76 @@ public sealed interface UiResponse {
     }
 
     static UiResponse unauthorized() {
-        return new Unauthorized();
+        return new Unauthorized(null);
+    }
+
+    static UiResponse unauthorized(String message) {
+        return new Unauthorized(message);
+    }
+
+    /** Nobody is signed in, said in {@code message} of {@code contentType}: a page of its own, say. */
+    static UiResponse unauthorized(String message, String contentType) {
+        return new Unauthorized(message, contentType);
+    }
+
+    static UiResponse invalid() {
+        return new Invalid(null);
     }
 
     static UiResponse invalid(String message) {
         return new Invalid(message);
     }
 
+    /** What was sent cannot be used, said in {@code message} of {@code contentType}: a page of its own, say. */
+    static UiResponse invalid(String message, String contentType) {
+        return new Invalid(message, contentType);
+    }
+
+    static UiResponse tooLarge() {
+        return new TooLarge(null);
+    }
+
+    static UiResponse tooLarge(String message) {
+        return new TooLarge(message);
+    }
+
+    /** More than is taken or given, said in {@code message} of {@code contentType}: a page of its own, say. */
+    static UiResponse tooLarge(String message, String contentType) {
+        return new TooLarge(message, contentType);
+    }
+
+    static UiResponse unavailable() {
+        return new Unavailable(null);
+    }
+
+    static UiResponse unavailable(String message) {
+        return new Unavailable(message);
+    }
+
+    /** Not now, said in {@code message} of {@code contentType}: a page of its own, say. */
+    static UiResponse unavailable(String message, String contentType) {
+        return new Unavailable(message, contentType);
+    }
+
+    static UiResponse failed() {
+        return new Failed(null);
+    }
+
+    static UiResponse failed(String message) {
+        return new Failed(message);
+    }
+
+    /** It did not work, said in {@code message} of {@code contentType}: a page of its own, say. */
+    static UiResponse failed(String message, String contentType) {
+        return new Failed(message, contentType);
+    }
+
     static UiResponse navigate(String url) {
         return new Navigate(url);
     }
 
-    static UiResponse noContent() {
-        return new NoContent();
+    static UiResponse done() {
+        return new Done();
     }
 
     static UiResponse json(Object value) {

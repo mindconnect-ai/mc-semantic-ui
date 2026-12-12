@@ -37,7 +37,7 @@ class UiEndpointRouterFunctionAnswerTest {
         var node = new UiText();
         node.setText("prices");
         var router = new UiRouter()
-                .handle(UiRoute.delete("/streams/{id}"), r -> UiResponse.noContent())
+                .handle(UiRoute.delete("/streams/{id}"), r -> UiResponse.done())
                 .handle(UiRoute.get("/streams"), r -> UiResponse.json(List.of(Map.of("channelId", "c1"))))
                 .handle(UiRoute.get("/prices"), r -> UiResponse.json(node))
                 .handle(UiRoute.get("/nothing"), r -> UiResponse.json(null))
@@ -68,7 +68,7 @@ class UiEndpointRouterFunctionAnswerTest {
     }
 
     @Test
-    void answersNoContentWithoutABody() throws Exception {
+    void answersDoneWithoutABody() throws Exception {
         mvc.perform(delete("/streams/c1")).andExpect(status().isNoContent())
                 .andExpect(content().string(""));
     }
