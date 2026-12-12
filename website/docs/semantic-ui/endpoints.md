@@ -203,6 +203,13 @@ takes it out:
 request.session().put("last-shown-chat", chatId);
 ```
 
+`get(key)` reads a value without creating anything — not the value, not the
+session — and gives `null` when there is none:
+
+```java
+String chatId = request.session().get("last-shown-chat");
+```
+
 An upload arrives as `UiUploadedFile` records: `field()`, `name()`,
 `contentType()`, `size()` and `content()`. `content().open()` opens the bytes
 and the caller closes the stream. The file name is what the client claimed;
@@ -262,22 +269,23 @@ every body; without it there is no limit.
 | `UiResponse.html(html)` | A document of the application's own rather than a page of the framework: an SPA shell, a sign-in page. | `200`, `text/html`, UTF-8. |
 | `UiResponse.notFound()`, `notFound(message)`, `notFound(message, contentType)` | What was asked for does not exist; optionally what, in plain text or a document of its own. | `404`, with the message as plain text, or of the given type, if there is one. |
 | `UiResponse.forbidden()`, `forbidden(message)`, `forbidden(message, contentType)` | The user may not do this; optionally why, in plain text or a document of its own. | `403`, with the message as plain text, or of the given type, if there is one. |
-| `UiResponse.unauthorized()` | Nobody is signed in, and this needs somebody. | `401`. |
-| `UiResponse.invalid(message)` | What was sent cannot be used. For mistakes in the call itself; what a user typed wrong is better answered with a patch that marks the field. | `400` with the message as plain text. |
-| `UiResponse.tooLarge(message)` | What was sent or asked for is more than the endpoint takes or gives. | `413` with the message as plain text. |
-| `UiResponse.unavailable(message)` | The call was right, but something the endpoint needs is switched off or not reachable. | `503` with the message as plain text. |
-| `UiResponse.failed(message)` | The endpoint tried and did not manage. For a failure it reports itself; one it does not expect is simply thrown. | `500` with the message as plain text. |
+| `UiResponse.unauthorized()`, `unauthorized(message)`, `unauthorized(message, contentType)` | Nobody is signed in, and this needs somebody; optionally how to sign in, in plain text or a document of its own. | `401`, with the message as plain text, or of the given type, if there is one. |
+| `UiResponse.invalid()`, `invalid(message)`, `invalid(message, contentType)` | What was sent cannot be used. For mistakes in the call itself; what a user typed wrong is better answered with a patch that marks the field. | `400`, with the message as plain text, or of the given type, if there is one. |
+| `UiResponse.tooLarge()`, `tooLarge(message)`, `tooLarge(message, contentType)` | What was sent or asked for is more than the endpoint takes or gives. | `413`, with the message as plain text, or of the given type, if there is one. |
+| `UiResponse.unavailable()`, `unavailable(message)`, `unavailable(message, contentType)` | The call was right, but something the endpoint needs is switched off or not reachable. | `503`, with the message as plain text, or of the given type, if there is one. |
+| `UiResponse.failed()`, `failed(message)`, `failed(message, contentType)` | The endpoint tried and did not manage. For a failure it reports itself; one it does not expect is simply thrown. | `500`, with the message as plain text, or of the given type, if there is one. |
 | `UiResponse.navigate(url)` | Continue at another address. | `303` with `Location`, so the client follows with a GET whatever the verb was. |
-| `UiResponse.noContent()` | Done, and there is nothing to show for it: a stream cancelled, a mark removed. | `204`, no body. |
+| `UiResponse.done()` | Done, and there is nothing to show for it: a stream cancelled, a mark removed. | `204`, no body. |
 | `UiResponse.json(value)` | Data for a script rather than a screen: a list, a record, a single node, written as JSON as it is, with no page or patch around it. A `UiNode` is written as the node's JSON. | `200`, `application/json`. Spring writes it with the application's message converters. |
 | `UiResponse.file(...)` | A file for the user to keep. | `200` with `Content-Disposition: attachment` (the file name as UTF-8) and `X-Content-Type-Options: nosniff`. The content type is `application/octet-stream` when none is given or the given one cannot be read. `Content-Length` only when the size is known. |
 | `UiResponse.file(...).inline()` | The same file, for the browser to show in place: an image, a PDF. | As above with `Content-Disposition: inline`. |
 | `UiResponse.file(name, contentType, out -> ...)` | A file that is made while it is sent: an archive, an export. | As `file`, without `Content-Length`. See below. |
 | `UiResponse.stream(...)` | A stream of events that outlives the call. | `200`, `text/event-stream`, with the headers `Sui-Stream-Channel`, `Sui-Stream-Label` and `Sui-Stream-Return-Href` for the values that were given. |
 
-Every refusal — not found, forbidden, invalid, too large, unavailable, failed —
+Every refusal — not found, forbidden, unauthorized, invalid, too large, unavailable, failed —
 says why in plain text, or in a document of its own when it names a content
-type: the record carries a `contentType` beside the `message`.
+type: the record carries a `contentType` beside the `message`, and each has
+the same three factories — `x()`, `x(message)`, `x(message, contentType)`.
 `UiResponse.forbidden(page, "text/html")` is a page of the application's own
 that comes with a `403`, where a raw status would only say the number.
 
@@ -324,6 +332,8 @@ handle(ICON_NAMES, r -> UiResponse.json(names).withHeader("Cache-Control", "max-
 long, for itself only. On the web it is `Cache-Control: private, max-age=…`.
 `cacheForEveryone(duration)` lets a cache shared by many callers keep it too,
 `Cache-Control: public, max-age=…`: only for what is the same whoever asks.
+`cacheFor(Duration.ZERO)` means: do not keep it. Both put a
+`UiResponse.Caching(duration, forEveryone)` into the answer's `WithHeaders`.
 
 A cookie is set the same way, and read back with `cookie(name)` or `@UiCookie`:
 
@@ -847,7 +857,7 @@ UiFilter.only(route -> route.path().startsWith("/admin/"), adminLayout)
 ```
 
 Group filters run inside the global ones. Because `UiResponse` is a sealed interface with one record per kind
-(`Page`, `Patch`, `NotFound`, `Forbidden`, `Unauthorized`, `Invalid`, `Navigate`, `NoContent`, `Json`, `File`,
+(`Page`, `Patch`, `NotFound`, `Forbidden`, `Unauthorized`, `Invalid`, `TooLarge`, `Unavailable`, `Failed`, `Navigate`, `Done`, `Json`, `File`,
 `Stream`), a filter can look at what a handler answered and replace it. Headers the handler set are not in
 its way: see [Headers, cookies and caching](#headers-cookies-and-caching).
 

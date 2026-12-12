@@ -27,7 +27,7 @@ fresh empty one, so nothing has to be moved by hand at release time.
   trailing slash from its path (`/` stays), and a call to `/agents/` reaches
   the route `/agents` in the router, on Spring and on the JDK server. A
   router that handled `/x` and `/x/` as two routes now refuses the second.
-- **Endpoints: three more kinds of `UiResponse`.** `NoContent`, `Json` and
+- **Endpoints: three more kinds of `UiResponse`.** `Done`, `Json` and
   `WithHeaders` (see Added): a `switch` over a response without a `default`
   needs three more branches.
 - **Endpoints: `UiSession` has an abstract `put(key, value)`.** An own
@@ -37,12 +37,15 @@ fresh empty one, so nothing has to be moved by hand at release time.
   `UiResponse.notFound()` and `UiResponse.file(...)`, or the full record
   constructor.
 - **Endpoints: `UiResponse.WithHeaders` has four components.** Beside the
-  headers it carries the cookies, and `cacheFor` is a `UiResponse.CacheFor`
-  (duration, and whether everyone may keep it) instead of a `Duration`.
+  headers it carries the cookies, and `caching` is a `UiResponse.Caching`
+  (duration, and whether it is for everyone) instead of a `cacheFor` `Duration`.
 - **Endpoints: a refusal carries a content type.** `NotFound`, `Forbidden`,
-  `Invalid`, `TooLarge`, `Unavailable` and `Failed` are `(message,
-  contentType)`; the one-argument constructors stay, a record pattern with one
-  component does not.
+  `Unauthorized`, `Invalid`, `TooLarge`, `Unavailable` and `Failed` are
+  `(message, contentType)`; the one-argument constructors stay, a record
+  pattern with one component (or none, for `Unauthorized`) does not. Each has
+  the factories `x()`, `x(message)` and `x(message, contentType)`.
+- **Endpoints: `UiSession` has an abstract `get(key)`**, which reads a value
+  without creating it or the session. An own `UiSession` implements it.
 - **Endpoints: an upload above the limit is the router's to answer.** On a
   route of the router it no longer ends in Spring's error handling: the route
   is called, through the filters and `onError` mappings, and answers `413`
@@ -50,7 +53,7 @@ fresh empty one, so nothing has to be moved by hand at release time.
 
 ### Added
 
-- **Endpoints: `UiResponse.noContent()` and `UiResponse.json(value)`.** The
+- **Endpoints: `UiResponse.done()` and `UiResponse.json(value)`.** The
   first answers a call that has nothing to show (`204` on the web), the second
   writes a list, a record or a single `UiNode` as bare JSON, without a page or
   patch around it. Both are new cases of the sealed `UiResponse`: a `switch`
