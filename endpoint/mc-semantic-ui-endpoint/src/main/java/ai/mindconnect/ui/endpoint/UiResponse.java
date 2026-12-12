@@ -12,7 +12,6 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.TreeMap;
 import java.util.function.Consumer;
-import java.util.function.UnaryOperator;
 
 /**
  * What an endpoint answers with. It names the outcome, not how it travels: no
@@ -21,8 +20,9 @@ import java.util.function.UnaryOperator;
  * <p>Where a transport has headers and a caller needs one — an {@code ETag}, a
  * {@code Content-Security-Policy} — {@link #withHeader} adds it to any answer,
  * and {@link #cacheFor} says how long the answer may be kept. Both put the
- * answer in a {@link WithHeaders}; a filter that looks into an answer reaches
- * through it with {@link #map}. A transport without headers ignores them.
+ * answer in a {@link WithHeaders}, which only whoever dispatches sees: a
+ * filter gets the answer without it, and the router puts the headers back
+ * around whatever the filter answers. A transport without headers ignores them.
  */
 public sealed interface UiResponse {
 
@@ -42,14 +42,6 @@ public sealed interface UiResponse {
      */
     default UiResponse cacheFor(Duration duration) {
         return new WithHeaders(this, Map.of(), duration);
-    }
-
-    /**
-     * {@code change} applied to what this answer carries, with headers kept:
-     * for a filter that replaces a page by the page in a layout.
-     */
-    default UiResponse map(UnaryOperator<UiResponse> change) {
-        return change.apply(this);
     }
 
     /**
@@ -74,11 +66,6 @@ public sealed interface UiResponse {
                 all.put(name, Objects.requireNonNull(value, name));
             });
             headers = Collections.unmodifiableMap(all);
-        }
-
-        @Override
-        public UiResponse map(UnaryOperator<UiResponse> change) {
-            return new WithHeaders(change.apply(response), headers, cacheFor);
         }
     }
 

@@ -38,9 +38,9 @@ fresh empty one, so nothing has to be moved by hand at release time.
 - **Endpoints: response headers and `cacheFor`.** Any `UiResponse` takes
   `withHeader(name, value)` and `cacheFor(duration)` (`Cache-Control: private,
   max-age=…` on the web); both wrap it in the new `UiResponse.WithHeaders`.
-  A filter that looks for a `Page` sees through the wrapper with
-  `response.map(r -> …)`; one that tests `instanceof UiResponse.Page` directly
-  misses a page that carries headers.
+  Only the caller of `router.dispatch` sees the wrapper: a filter gets the
+  answer without it, so `instanceof UiResponse.Page` still finds every page,
+  and the router puts the headers back around what the filter returns.
 - **Endpoints: request headers.** `UiRequest.header(name)` reads a header of
   the call, by a name in any case; an annotated endpoint asks for one with
   `@UiRequestHeader("If-None-Match") String` or `Optional<String>`. Both

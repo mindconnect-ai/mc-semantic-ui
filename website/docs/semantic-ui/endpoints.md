@@ -302,13 +302,11 @@ in any case, replaces an earlier one, an explicit `Cache-Control` wins over
 kind of answer (a `Content-Type`, say). A transport without headers ignores
 both.
 
-Both wrap the answer in a `UiResponse.WithHeaders`. A filter that looks into an
-answer reaches through it with `map`, which keeps the headers:
-
-```java
-filter((request, next) -> next.handle(request)
-        .map(r -> r instanceof UiResponse.Page p ? UiResponse.page(layout.wrap(p.page())) : r));
-```
+Both wrap the answer in a `UiResponse.WithHeaders`, which only whoever calls
+`router.dispatch` sees — the adapters, a test. A filter never does: the router
+hands it the answer without the headers and puts them back around whatever the
+filter returns, so a filter that puts every `Page` into a layout finds a page
+with an `ETag` too, and the `ETag` stays. Headers the filter adds itself win.
 
 ## Building triggers from routes
 
@@ -752,9 +750,9 @@ var router = new UiRouter()
         .filter((request, next) -> {
             if (request.user() == null) return UiResponse.forbidden();      // instead
             UiResponse response = next.handle(request);                     // before / after
-            return response.map(r -> r instanceof UiResponse.Page p         // through headers
+            return response instanceof UiResponse.Page p
                     ? UiResponse.page(layout.wrap(p.page()))
-                    : r);
+                    : response;
         });
 ```
 
@@ -778,7 +776,8 @@ UiFilter.only(route -> route.path().startsWith("/admin/"), adminLayout)
 
 Group filters run inside the global ones. Because `UiResponse` is a sealed interface with one record per kind
 (`Page`, `Patch`, `NotFound`, `Forbidden`, `Unauthorized`, `Invalid`, `Navigate`, `NoContent`, `Json`, `File`,
-`Stream`, and `WithHeaders` around any of them), a filter can look at what a handler answered and replace it.
+`Stream`), a filter can look at what a handler answered and replace it. Headers the handler set are not in
+its way: see [Headers and caching](#headers-and-caching).
 
 `onError` turns an exception thrown by a handler or a filter into a response:
 

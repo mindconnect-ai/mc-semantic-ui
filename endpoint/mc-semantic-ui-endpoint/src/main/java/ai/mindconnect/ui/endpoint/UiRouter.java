@@ -128,7 +128,9 @@ public final class UiRouter {
     /**
      * Answers {@code request}: through the filters, to the handler of its
      * route, and back. A route nobody handles is answered with
-     * {@link UiResponse#notFound()}.
+     * {@link UiResponse#notFound()}. A filter sees the handler's answer
+     * without its {@link UiResponse.WithHeaders headers}; they come back
+     * here, around what the filters answered.
      *
      * @throws Exception whatever a handler or filter threw and {@link #onError} does not map
      */
@@ -138,9 +140,7 @@ public final class UiRouter {
         var around = new ArrayList<>(filters);
         if (entry != null) around.addAll(entry.filters());
         for (int i = around.size() - 1; i >= 0; i--) {
-            UiFilter filter = around.get(i);
-            UiHandler next = chain;
-            chain = r -> filter.filter(r, next);
+            chain = withoutHeaders(around.get(i), chain);
         }
         try {
             return chain.handle(request);
@@ -154,6 +154,29 @@ public final class UiRouter {
             if (e instanceof UiRequest.TooLargeException tooLarge) return UiResponse.tooLarge(tooLarge.getMessage());
             throw e;
         }
+    }
+
+    /**
+     * {@code filter} around {@code next}, seeing the answer without its
+     * headers: {@code instanceof UiResponse.Page} finds every page, and the
+     * headers go back around whatever the filter answers, its own winning.
+     */
+    private static UiHandler withoutHeaders(UiFilter filter, UiHandler next) {
+        return request -> {
+            var kept = new UiResponse.WithHeaders[1];
+            UiResponse answer = filter.filter(request, r -> {
+                UiResponse response = next.handle(r);
+                if (!(response instanceof UiResponse.WithHeaders with)) return response;
+                kept[0] = with;
+                return with.response();
+            });
+            if (kept[0] == null) return answer;
+            if (!(answer instanceof UiResponse.WithHeaders own)) {
+                return new UiResponse.WithHeaders(answer, kept[0].headers(), kept[0].cacheFor());
+            }
+            var underneath = new UiResponse.WithHeaders(own.response(), kept[0].headers(), kept[0].cacheFor());
+            return new UiResponse.WithHeaders(underneath, own.headers(), own.cacheFor());
+        };
     }
 
     private static String key(UiRoute route) {

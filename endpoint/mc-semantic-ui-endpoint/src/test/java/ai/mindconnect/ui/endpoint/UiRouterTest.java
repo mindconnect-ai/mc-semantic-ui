@@ -90,6 +90,29 @@ class UiRouterTest {
     }
 
     @Test
+    void showsAFilterTheAnswerWithoutHeadersAndKeepsThemAroundWhatItAnswers() throws Exception {
+        var shown = new ArrayList<UiResponse>();
+        var layout = UiPage.show(new UiText());
+        var router = new UiRouter()
+                .filter((r, next) -> next.handle(r).withHeader("X-Frame-Options", "DENY").withHeader("X-Outer", "1"))
+                .filter((r, next) -> {
+                    UiResponse response = next.handle(r);
+                    shown.add(response);
+                    return response instanceof UiResponse.Page ? UiResponse.page(layout).withHeader("X-Frame-Options", "SAMEORIGIN")
+                            : response;
+                })
+                .handle(DETAIL, r -> UiResponse.page(UiPage.show(new UiText())).withHeader("ETag", "\"1\"")
+                        .withHeader("X-Frame-Options", "ALLOW").cacheFor(java.time.Duration.ofMinutes(1)));
+
+        var answer = assertInstanceOf(UiResponse.WithHeaders.class,
+                router.dispatch(UiRequest.of(DETAIL).path("name", "a").build()));
+        assertInstanceOf(UiResponse.Page.class, shown.get(0));
+        assertSame(layout, assertInstanceOf(UiResponse.Page.class, answer.response()).page());
+        assertEquals(Map.of("ETag", "\"1\"", "X-Frame-Options", "DENY", "X-Outer", "1"), Map.copyOf(answer.headers()));
+        assertEquals(java.time.Duration.ofMinutes(1), answer.cacheFor());
+    }
+
+    @Test
     void mapsExceptionsByTheClosestTypeAndRethrowsTheRest() throws Exception {
         var router = new UiRouter()
                 .onError(RuntimeException.class, e -> UiResponse.forbidden())
