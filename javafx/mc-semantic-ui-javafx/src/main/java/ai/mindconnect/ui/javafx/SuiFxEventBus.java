@@ -1015,20 +1015,29 @@ public class SuiFxEventBus {
     /**
      * Re-attaches to the streams a page says are still running and this bus is
      * not already reading — after a restart, or in a second window. The server
-     * replays from its ring buffer, so {@code lastSeq=0} asks for everything it
-     * still has.
+     * replays from its ring buffer after the url's own {@code lastSeq}, or
+     * everything it still has when the url names none.
      *
      * <p>Quiet on failure: a resume url that 404s means the stream finished
      * between the page being rendered and this call, and the next page will
      * simply not list it.
      */
+    /** The resume url with exactly one {@code lastSeq}: its own when it carries one, otherwise 0. */
+    static String withLastSeq(String resumeUrl) {
+        var query = resumeUrl.indexOf('?') < 0 ? "" : resumeUrl.substring(resumeUrl.indexOf('?') + 1);
+        for (var pair : query.split("&")) {
+            if (pair.startsWith("lastSeq=")) return resumeUrl;
+        }
+        return resumeUrl + (query.isEmpty() && !resumeUrl.endsWith("?") ? "?" : "&") + "lastSeq=0";
+    }
+
     public void reconnectMissingStreams(List<UiPage.ActiveStream> entries) {
         if (entries == null) return;
         for (var entry : entries) {
             if (entry.getChannelId() == null || entry.getResumeUrl() == null) continue;
             if (streams.containsKey(entry.getChannelId())) continue;
 
-            var url = entry.getResumeUrl() + (entry.getResumeUrl().contains("?") ? "&" : "?") + "lastSeq=0";
+            var url = withLastSeq(entry.getResumeUrl());
             var request = HttpRequest.newBuilder(URI.create(renderer.resolve(url)))
                     .header("Accept", "text/event-stream")
                     .GET()

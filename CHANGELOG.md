@@ -69,6 +69,13 @@ fresh empty one, so nothing has to be moved by hand at release time.
   `MultipartResolver` and the container's own limit, the route sees the same
   request. The JDK server gets `maxBodySize(bytes)`.
 
+### Fixed
+
+- **A resumed stream sends one `lastSeq`.** The browser and JavaFX clients
+  appended `lastSeq=0` to a resume URL that already carried one
+  (`?lastSeq=5&lastSeq=0`). The URL now carries exactly one: the last event
+  id the client saw for that channel, otherwise the URL's own, otherwise 0.
+
 ## [0.5.0] - 2026-12-11
 
 ### Added
