@@ -81,7 +81,9 @@ public final class UiRouter {
      * into a response. The closest type wins; an exception nobody maps is
      * thrown on to the caller — except a request that could not be read
      * ({@link UiRequest.InvalidException}), which is answered with
-     * {@link UiResponse#invalid}.
+     * {@link UiResponse#invalid}, and one whose body was too large to be read
+     * ({@link UiRequest.TooLargeException}), answered with
+     * {@link UiResponse#tooLarge}.
      */
     @SuppressWarnings("unchecked")
     public <X extends Exception> UiRouter onError(Class<X> type, Function<? super X, UiResponse> mapping) {
@@ -145,6 +147,7 @@ public final class UiRouter {
             }
             // A request that cannot be read is the caller's mistake, not a failure of the server.
             if (e instanceof UiRequest.InvalidException invalid) return UiResponse.invalid(invalid.getMessage());
+            if (e instanceof UiRequest.TooLargeException tooLarge) return UiResponse.tooLarge(tooLarge.getMessage());
             throw e;
         }
     }

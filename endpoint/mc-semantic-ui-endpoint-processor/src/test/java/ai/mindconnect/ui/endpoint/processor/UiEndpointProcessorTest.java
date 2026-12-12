@@ -251,6 +251,14 @@ class UiEndpointProcessorTest {
                 b -> b.form(java.util.Map.of("prompt", "hi"))));
     }
 
+    @Test
+    void neverCallsTheMethodWithABodyThatWasTooLarge() throws Exception {
+        assertEquals("Above 10 MB", assertInstanceOf(UiResponse.TooLarge.class, call("POST", "/agents/import",
+                b -> b.tooLarge("Above 10 MB"))).message());
+        assertEquals("/agents", assertInstanceOf(UiResponse.Navigate.class, call("DELETE", "/agents/billing",
+                b -> b.tooLarge("Above 10 MB"))).url());
+    }
+
     // ---- what a call must bring ----
 
     private static final String STRICT = """

@@ -40,6 +40,7 @@ public final class UiRequest {
     private final Map<String, Object> values;
     private final Locale locale;
     private final UiSession session;
+    private final String tooLarge;
 
     private UiRequest(Builder b) {
         this.route = b.route;
@@ -54,6 +55,7 @@ public final class UiRequest {
         this.values = Map.copyOf(b.values);
         this.locale = b.locale == null ? Locale.getDefault() : b.locale;
         this.session = b.session == null ? UiSession.inMemory() : b.session;
+        this.tooLarge = b.tooLarge;
     }
 
     public static Builder of(UiRoute route) {
@@ -175,6 +177,7 @@ public final class UiRequest {
      * checkboxes — this has the first value; {@link #fields} has them all.
      */
     public Map<String, String> form() {
+        refuseWhatWasTooLarge();
         var flat = new LinkedHashMap<String, String>();
         if (fields != null) {
             fields.forEach((name, all) -> {
@@ -198,6 +201,7 @@ public final class UiRequest {
      * one, from the form's fields otherwise. Null when nothing was sent.
      */
     public <T> T body(Class<T> type) {
+        refuseWhatWasTooLarge();
         try {
             if (json != null && !json.isBlank()) return mapper.readValue(json, type);
             if (fields == null) return null;
@@ -223,17 +227,20 @@ public final class UiRequest {
 
     /** Every value a posted form has under {@code name}; empty when none. */
     public List<String> fields(String name) {
+        refuseWhatWasTooLarge();
         return fields == null ? List.of() : fields.getOrDefault(name, List.of());
     }
 
     /** The files of an upload; empty when there are none. */
     public List<UiUploadedFile> uploads() {
+        refuseWhatWasTooLarge();
         return uploads;
     }
 
     /** The files that came in the form field {@code field}; every file when {@code field} is null or empty. */
     public List<UiUploadedFile> uploads(String field) {
-        if (field == null || field.isEmpty()) return uploads;
+        if (field == null || field.isEmpty()) return uploads();
+        refuseWhatWasTooLarge();
         return uploads.stream().filter(file -> field.equals(file.field())).toList();
     }
 
@@ -293,6 +300,10 @@ public final class UiRequest {
         return session;
     }
 
+    private void refuseWhatWasTooLarge() {
+        if (tooLarge != null) throw new TooLargeException(tooLarge);
+    }
+
     private JsonNode tree() {
         if (json == null || json.isBlank()) return null;
         try {
@@ -313,6 +324,18 @@ public final class UiRequest {
         }
     }
 
+    /**
+     * What was sent is more than the host takes, and was not read: an upload
+     * above the server's limit. Unless an {@link UiRouter#onError} mapping
+     * says otherwise — a toast instead, say — the router answers it with
+     * {@link UiResponse#tooLarge}.
+     */
+    public static final class TooLargeException extends RuntimeException {
+        TooLargeException(String message) {
+            super(message);
+        }
+    }
+
     /** Puts a request together; used by adapters, tests and rich clients. */
     public static final class Builder {
 
@@ -328,6 +351,7 @@ public final class UiRequest {
         private final Map<String, Object> values = new LinkedHashMap<>();
         private Locale locale;
         private UiSession session;
+        private String tooLarge;
 
         private Builder(UiRoute route) {
             this.route = java.util.Objects.requireNonNull(route, "route");
@@ -443,6 +467,16 @@ public final class UiRequest {
 
         public Builder session(UiSession session) {
             this.session = session;
+            return this;
+        }
+
+        /**
+         * What was sent was more than the host takes, and is not there to be
+         * read: an endpoint that reads the body, the form or the uploads gets
+         * a {@link TooLargeException} with {@code message}.
+         */
+        public Builder tooLarge(String message) {
+            this.tooLarge = message == null ? "What was sent is too large" : message;
             return this;
         }
 

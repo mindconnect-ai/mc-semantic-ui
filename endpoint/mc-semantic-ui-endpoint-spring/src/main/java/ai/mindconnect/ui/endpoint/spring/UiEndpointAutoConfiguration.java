@@ -17,8 +17,10 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.util.ClassUtils;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.ServerResponse;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import java.util.ArrayList;
@@ -69,6 +71,15 @@ public class UiEndpointAutoConfiguration {
     public RouterFunction<ServerResponse> uiEndpointRouterFunction(
             UiRouter router, ObjectProvider<UiRequestCustomizer> customizers, ObjectProvider<ObjectMapper> mapper) {
         return UiEndpointRouterFunction.of(router, customizers.orderedStream().toList(), mapper.getIfUnique());
+    }
+
+    /** Answers an upload above the multipart limit on a route of the router through the router. */
+    @Bean
+    public HandlerExceptionResolver uiEndpointUploadLimit(
+            UiRouter router, ObjectProvider<UiRequestCustomizer> customizers, ObjectProvider<ObjectMapper> mapper,
+            ObjectProvider<RequestMappingHandlerAdapter> adapters) {
+        return UiEndpointRouterFunction.uploadLimit(router, customizers.orderedStream().toList(), mapper.getIfUnique(),
+                () -> adapters.getObject().getMessageConverters());
     }
 
     /**

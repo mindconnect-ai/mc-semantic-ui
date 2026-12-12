@@ -45,6 +45,12 @@ fresh empty one, so nothing has to be moved by hand at release time.
   an array.
 - **Endpoints: `UiSession.put(key, value)`** replaces a value in the session
   (a null value removes it), instead of `remove` followed by `get(key, () -> value)`.
+- **Endpoints: an upload above the limit reaches the router.** The adapter
+  calls the route with a request whose body is marked too large; reading it
+  throws `UiRequest.TooLargeException`, answered as `UiResponse.tooLarge(...)`
+  or whatever `router.onError` maps it to (a toast, say). On Spring a new
+  `HandlerExceptionResolver` bean does this for the multipart limit, which
+  Spring hits before a route is chosen; the JDK server gets `maxBodySize(bytes)`.
 
 ## [0.5.0] - 2026-12-11
 

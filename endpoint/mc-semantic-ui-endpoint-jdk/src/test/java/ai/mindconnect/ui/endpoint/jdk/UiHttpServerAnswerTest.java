@@ -124,4 +124,27 @@ class UiHttpServerAnswerTest {
         }
         assertEquals(1, server.sessions());
     }
+
+    @Test
+    void refusesABodyAboveTheLimitWithoutReadingIt() throws Exception {
+        var router = new UiRouter()
+                .handle(UiRoute.post("/upload").upload(), r -> UiResponse.text(r.uploads().size() + " files"))
+                .handle(UiRoute.post("/note"), r -> UiResponse.text("no body read"));
+        try (var limited = UiHttpServer.on(router).maxBodySize(10).start()) {
+            String boundary = "b0undary";
+            String body = "--" + boundary + "\r\nContent-Disposition: form-data; name=\"files\"; filename=\"a.txt\"\r\n\r\n"
+                    + "x".repeat(100) + "\r\n--" + boundary + "--\r\n";
+            java.util.function.Function<String, HttpRequest> post = path -> HttpRequest.newBuilder(
+                            URI.create("http://127.0.0.1:" + limited.port() + path))
+                    .header("Content-Type", "multipart/form-data; boundary=" + boundary)
+                    .POST(HttpRequest.BodyPublishers.ofString(body)).build();
+            var refused = client.send(post.apply("/upload"), HttpResponse.BodyHandlers.ofString());
+            assertEquals(413, refused.statusCode());
+            assertEquals("The request is larger than the 10 bytes the server takes", refused.body());
+            assertEquals("no body read", client.send(post.apply("/note"), HttpResponse.BodyHandlers.ofString()).body());
+            var small = client.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + limited.port() + "/note"))
+                    .POST(HttpRequest.BodyPublishers.ofString("tiny")).build(), HttpResponse.BodyHandlers.ofString());
+            assertEquals("no body read", small.body());
+        }
+    }
 }

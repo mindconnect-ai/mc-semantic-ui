@@ -63,6 +63,7 @@ public final class UiHttpServer implements AutoCloseable {
     private final SuiAssetRegistry assets;
     private final Map<String, StoredSession> sessions = new ConcurrentHashMap<>();
     private final long sessionTimeoutNanos;
+    private final long maxBodySize;
     private final HttpServer server;
     private final ExecutorService executor;
 
@@ -72,6 +73,7 @@ public final class UiHttpServer implements AutoCloseable {
         this.customizer = b.customizer;
         this.assets = b.assets;
         this.sessionTimeoutNanos = b.sessionTimeout.toNanos();
+        this.maxBodySize = b.maxBodySize;
         this.server = HttpServer.create(new InetSocketAddress(b.host, b.port), 0);
         this.executor = Executors.newVirtualThreadPerTaskExecutor();
         server.setExecutor(executor);
@@ -103,6 +105,7 @@ public final class UiHttpServer implements AutoCloseable {
         private BiConsumer<HttpExchange, UiRequest.Builder> customizer = (exchange, request) -> { };
         private SuiAssetRegistry assets;
         private Duration sessionTimeout = Duration.ofMinutes(30);
+        private long maxBodySize;
 
         private Builder(UiRouter router) {
             this.router = router;
@@ -149,6 +152,17 @@ public final class UiHttpServer implements AutoCloseable {
             return this;
         }
 
+        /**
+         * The most bytes a call may send; zero or less, the default, for no
+         * limit. A larger body is not read: an endpoint that reads it gets
+         * {@link UiRequest.TooLargeException}, which the router answers as
+         * {@link UiResponse#tooLarge} unless it maps it to something else.
+         */
+        public Builder maxBodySize(long bytes) {
+            this.maxBodySize = bytes;
+            return this;
+        }
+
         /** Adds what only this host knows to every request: a user, a tenant. */
         public Builder customize(BiConsumer<HttpExchange, UiRequest.Builder> customizer) {
             this.customizer = customizer;
@@ -176,10 +190,10 @@ public final class UiHttpServer implements AutoCloseable {
                     if (!staticFile(exchange, path)) status(exchange, 404);
                     return;
                 }
-                keepOpen = write(exchange, router.dispatch(read(exchange, route.get(), new Body(exchange))));
+                keepOpen = write(exchange, router.dispatch(read(exchange, route.get(), new Body(exchange, maxBodySize))));
                 return;
             }
-            var body = new Body(exchange);
+            var body = new Body(exchange, maxBodySize);
             var found = router.find(body.method(exchange.getRequestMethod()), path);
             if (found.isEmpty()) {
                 status(exchange, 404);
@@ -206,12 +220,32 @@ public final class UiHttpServer implements AutoCloseable {
         final String contentType;
         final String media;
         final byte[] bytes;
+        /** Why the body was not read, or null when it was. */
+        final String tooLarge;
         private Map<String, List<String>> fields;
 
-        Body(HttpExchange exchange) throws IOException {
+        Body(HttpExchange exchange, long limit) throws IOException {
             this.contentType = exchange.getRequestHeaders().getFirst("Content-Type");
             this.media = contentType == null ? "" : contentType.split(";")[0].trim().toLowerCase();
-            this.bytes = exchange.getRequestBody().readAllBytes();
+            byte[] read = limit <= 0 || announced(exchange) > limit ? null
+                    : exchange.getRequestBody().readNBytes((int) Math.min(limit + 1, Integer.MAX_VALUE));
+            if (limit > 0 && (read == null || read.length > limit)) {
+                this.bytes = new byte[0];
+                this.tooLarge = "The request is larger than the " + limit + " bytes the server takes";
+            } else {
+                this.bytes = read != null ? read : exchange.getRequestBody().readAllBytes();
+                this.tooLarge = null;
+            }
+        }
+
+        /** The length the client announced, or -1. */
+        private static long announced(HttpExchange exchange) {
+            try {
+                String length = exchange.getRequestHeaders().getFirst("Content-Length");
+                return length == null ? -1 : Long.parseLong(length.trim());
+            } catch (NumberFormatException unreadable) {
+                return -1;
+            }
         }
 
         Map<String, List<String>> fields() {
@@ -244,7 +278,9 @@ public final class UiHttpServer implements AutoCloseable {
 
         String media = sent.media;
         byte[] body = sent.bytes;
-        if (media.equals("application/x-www-form-urlencoded")) {
+        if (sent.tooLarge != null) {
+            builder.tooLarge(sent.tooLarge);
+        } else if (media.equals("application/x-www-form-urlencoded")) {
             var fields = new LinkedHashMap<>(sent.fields());
             fields.remove("_method");
             builder.fields(fields);

@@ -20,8 +20,12 @@ import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.MediaType;
 import org.springframework.util.MultiValueMap;
+import org.springframework.core.Ordered;
+import org.springframework.http.converter.HttpMessageConverter;
+import org.springframework.web.multipart.MaxUploadSizeExceededException;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.multipart.MultipartHttpServletRequest;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.ModelAndView;
 import org.springframework.web.servlet.function.RequestPredicates;
 import org.springframework.web.servlet.function.RouterFunction;
@@ -90,29 +94,113 @@ public final class UiEndpointRouterFunction {
     private static UiRequest read(UiRoute route, ServerRequest request, List<UiRequestCustomizer> customizers,
                                   ObjectMapper mapper) throws Exception {
         HttpServletRequest http = request.servletRequest();
-        var builder = UiRequest.of(route)
-                .path(request.pathVariables())
-                .query(request.params())
-                .headers(request.headers().asHttpHeaders())
-                .user(http.getUserPrincipal())
-                .locale(http.getLocale())
-                .session(new HttpUiSession(http))
-                .mapper(mapper);
+        var builder = caller(UiRequest.of(route).path(request.pathVariables()), http, mapper);
 
         MediaType type = request.headers().contentType().orElse(null);
         if (type != null && type.isCompatibleWith(MediaType.MULTIPART_FORM_DATA)) {
-            builder.fields(request.params());
-            builder.uploads(uploads(request));
+            // Resolved lazily, the parts are read here, and an upload above the limit is refused here.
+            try {
+                builder.query(request.params());
+                builder.fields(request.params());
+                builder.uploads(uploads(request));
+            } catch (MaxUploadSizeExceededException tooLarge) {
+                builder.query(query(http.getQueryString())).tooLarge(message(tooLarge));
+            }
         } else if (type != null && type.isCompatibleWith(MediaType.APPLICATION_FORM_URLENCODED)) {
             builder.fields(request.params());
         } else if (type != null && (type.isCompatibleWith(MediaType.APPLICATION_JSON)
                 || type.getSubtype().endsWith("+json"))) {
             builder.json(request.body(String.class));
         }
+        if (type == null || !type.isCompatibleWith(MediaType.MULTIPART_FORM_DATA)) builder.query(request.params());
         for (UiRequestCustomizer customizer : customizers) {
             customizer.customize(http, builder);
         }
         return builder.build();
+    }
+
+    /** What every request carries besides the path, the query and the body. */
+    private static UiRequest.Builder caller(UiRequest.Builder builder, HttpServletRequest http, ObjectMapper mapper) {
+        var headers = new LinkedHashMap<String, List<String>>();
+        for (String name : java.util.Collections.list(http.getHeaderNames())) {
+            headers.put(name, java.util.Collections.list(http.getHeaders(name)));
+        }
+        return builder.headers(headers)
+                .user(http.getUserPrincipal())
+                .locale(http.getLocale())
+                .session(new HttpUiSession(http))
+                .mapper(mapper);
+    }
+
+    /** The query string's values, read without the servlet's parameters, which would read the body too. */
+    private static Map<String, List<String>> query(String encoded) {
+        var all = new LinkedHashMap<String, List<String>>();
+        if (encoded == null || encoded.isEmpty()) return all;
+        for (String pair : encoded.split("&")) {
+            if (pair.isEmpty()) continue;
+            int eq = pair.indexOf('=');
+            String name = java.net.URLDecoder.decode(eq < 0 ? pair : pair.substring(0, eq), StandardCharsets.UTF_8);
+            String value = eq < 0 ? "" : java.net.URLDecoder.decode(pair.substring(eq + 1), StandardCharsets.UTF_8);
+            all.computeIfAbsent(name, n -> new ArrayList<>()).add(value);
+        }
+        return all;
+    }
+
+    private static String message(MaxUploadSizeExceededException tooLarge) {
+        return tooLarge.getMaxUploadSize() > 0
+                ? "The upload is larger than the " + tooLarge.getMaxUploadSize() + " bytes the server takes"
+                : "The upload is larger than the server takes";
+    }
+
+    /**
+     * Answers an upload that the servlet container refused as too large
+     * before any route was chosen — Spring reads the parts of a multipart
+     * request first unless it resolves them lazily — when it was sent to a
+     * route of {@code router}: the route's handler is called with a request
+     * whose body is {@link UiRequest.Builder#tooLarge too large}, through the
+     * router's filters and {@code onError} mappings. A call to any other
+     * address is left to the next resolver. Declare it as a bean (the
+     * auto-configuration does).
+     *
+     * @param converters write pages and patches, as the router function's own do
+     */
+    public static HandlerExceptionResolver uploadLimit(UiRouter router, List<UiRequestCustomizer> customizers,
+                                                       ObjectMapper mapper,
+                                                       Supplier<List<HttpMessageConverter<?>>> converters) {
+        return new UploadLimitResolver(router, customizers, mapper, converters);
+    }
+
+    private record UploadLimitResolver(UiRouter router, List<UiRequestCustomizer> customizers, ObjectMapper mapper,
+                                       Supplier<List<HttpMessageConverter<?>>> converters)
+            implements HandlerExceptionResolver, Ordered {
+
+        @Override
+        public ModelAndView resolveException(HttpServletRequest http, HttpServletResponse response, Object handler,
+                                             Exception exception) {
+            if (!(exception instanceof MaxUploadSizeExceededException tooLarge) || response.isCommitted()) return null;
+            String path = http.getRequestURI().substring(http.getContextPath().length());
+            var found = router.find(http.getMethod(), path);
+            if (found.isEmpty()) return null;
+            try {
+                var builder = caller(found.get(), http, mapper).query(query(http.getQueryString()))
+                        .tooLarge(message(tooLarge));
+                for (UiRequestCustomizer customizer : customizers) {
+                    customizer.customize(http, builder);
+                }
+                List<HttpMessageConverter<?>> writers = converters.get();
+                write(ServerRequest.create(http, writers), router.dispatch(builder.build()))
+                        .writeTo(http, response, () -> writers);
+                return new ModelAndView();
+            } catch (Exception unanswered) {
+                return null;
+            }
+        }
+
+        @Override
+        public int getOrder() {
+            // Before the resolvers of @ExceptionHandler methods: a route of the router is the router's to answer.
+            return Ordered.HIGHEST_PRECEDENCE + 10;
+        }
     }
 
     private static List<UiUploadedFile> uploads(ServerRequest request) throws Exception {

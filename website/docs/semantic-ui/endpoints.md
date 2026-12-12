@@ -206,6 +206,26 @@ private UiResponse importAgents(UiRequest request) throws Exception {
 
 Ordinary fields sent along with the files are in `form()`.
 
+An upload above the host's limit is not read. The adapter still calls the
+route, with a request whose body, form and uploads are missing; reading any of
+them throws `UiRequest.TooLargeException`, which the router answers with
+`UiResponse.tooLarge(...)`, a `413`. Map it to what the user should see instead:
+
+```java
+router.onError(UiRequest.TooLargeException.class, e -> UiResponse.patch(UiPatch.of()
+        .toast(UiToast.error("Files may be 10 MB at most.").title("Upload failed"))));
+```
+
+On Spring the limit is `spring.servlet.multipart.max-file-size` and
+`max-request-size`. Spring reads the parts before it chooses a route, so the
+adapter also brings a `HandlerExceptionResolver`
+(`UiEndpointRouterFunction.uploadLimit`, declared by the auto-configuration)
+that sends a refused upload to the route of the router it was meant for; an
+upload to any other address goes on to Spring's own handling. With
+`spring.servlet.multipart.resolve-lazily=true` the route reads the parts itself
+and the resolver is not needed. The JDK server takes `maxBodySize(bytes)`, for
+every body; without it there is no limit.
+
 ### Answering
 
 `UiResponse` names the outcome, not how it travels. Each adapter translates.
