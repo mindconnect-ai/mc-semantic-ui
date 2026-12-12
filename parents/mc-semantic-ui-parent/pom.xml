@@ -236,7 +236,7 @@
             <dependency>
                 <groupId>ai.mindconnect</groupId>
                 <artifactId>mc-semantic-ui-stateful</artifactId>
-                <version>0.3.1-SNAPSHOT</version>
+                <version>${project.version}</version>
             </dependency>
             <dependency>
                 <groupId>ai.mindconnect</groupId>
