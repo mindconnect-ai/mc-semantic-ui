@@ -36,7 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * alone: what a mock servlet cannot show — events arriving while the stream
  * is still open, and the server noticing that the client has gone.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "server.forward-headers-strategy=framework")
 @org.junit.jupiter.api.Timeout(30)
 class UiEndpointTomcatTest {
 
@@ -74,7 +75,15 @@ class UiEndpointTomcatTest {
             return router -> router
                     .handle(WATCH, r -> UiResponse.stream("stock", "Stock", "/agents", SINKS::add))
                     .handle(SAVE, r -> UiResponse.patch(UiPatch.of().toast(UiToast.success(r.body(Form.class).name()))))
-                    .handle(UiRoute.get("/items/{id}/"), r -> UiResponse.text("item " + r.path("id")));
+                    .handle(UiRoute.get("/items/{id}/"), r -> UiResponse.text("item " + r.path("id")))
+                    .handle(UiRoute.get("/screen"), r -> UiResponse.page(ai.mindconnect.ui.model.UiPage.show(
+                            new ai.mindconnect.ui.model.UiText())));
+        }
+
+        /** The application's shell, by the host the browser addressed. */
+        @Bean
+        ai.mindconnect.ui.endpoint.UiAppShell shell() {
+            return (request, page) -> UiResponse.html("<html>" + request.host() + "</html>");
         }
 
         @Bean
@@ -163,12 +172,25 @@ class UiEndpointTomcatTest {
 
     @Test
     void theAutoConfigurationMountsTheEndpoints() throws Exception {
-        assertEquals(7, router.routes().size());
+        assertEquals(8, router.routes().size());
         assertEquals(404, client.send(to("/missing").build(), HttpResponse.BodyHandlers.discarding()).statusCode());
         var response = client.send(to("/save").header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"ada\"}")).build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(200, response.statusCode());
         assertTrue(response.body().contains("ada"), response.body());
+    }
+
+    @Test
+    void answersABrowserWithTheShellOfTheHostItAddressedAndTheAppWithThePage() throws Exception {
+        var shell = client.send(to("/screen").header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8").build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals("<html>127.0.0.1</html>", shell.body());
+        assertTrue(shell.headers().firstValue("Content-Type").orElseThrow().startsWith("text/html"));
+        var proxied = client.send(to("/screen").header("Accept", "text/html").header("X-Forwarded-Host", "brand.example:443")
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals("<html>brand.example</html>", proxied.body());
+        var page = client.send(to("/screen").header("Accept", "application/json").build(), HttpResponse.BodyHandlers.ofString());
+        assertTrue(page.headers().firstValue("Content-Type").orElseThrow().startsWith("application/json"), page.body());
     }
 
     @Test

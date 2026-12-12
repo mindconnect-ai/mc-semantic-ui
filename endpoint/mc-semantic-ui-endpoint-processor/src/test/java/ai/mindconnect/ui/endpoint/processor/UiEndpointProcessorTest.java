@@ -551,6 +551,20 @@ class UiEndpointProcessorTest {
                 endpoint("@UiGet UiPatch tag(@UiRequestHeader(\"X-N\") int n) { return null; }").replace("class A", "class B")));
     }
 
+    @Test
+    void readsCookiesAsTextOrOptional(@TempDir Path out) throws Exception {
+        assertEquals(List.of(), compile(out, "demo.A", endpoint("""
+                @UiGet UiPatch relogin(@UiCookie("relogin") String relogin, @UiCookie("theme") Optional<String> theme) {
+                    return UiPatch.of().toast(UiToast.success(relogin + " " + theme.orElse("none")));
+                }""").replace("import ai.mindconnect.ui.model.*;", "import ai.mindconnect.ui.model.*; import java.util.*;")));
+        UiRouter bound = bind(out, "demo.A", "demo.ABinding");
+        assertEquals("1 none", toast(bound.dispatch(bound.find("GET", "/a").orElseThrow().cookie("relogin", "1").build())));
+        assertEquals("null dark", toast(bound.dispatch(bound.find("GET", "/a").orElseThrow()
+                .header("Cookie", "theme=dark").build())));
+        assertEquals(List.of("A @UiCookie parameter is a String or an Optional<String>, not int"), compile(out, "demo.B",
+                endpoint("@UiGet UiPatch tag(@UiCookie(\"n\") int n) { return null; }").replace("class A", "class B")));
+    }
+
     private static UiRouter bind(Path out, String endpoints, String binding) throws Exception {
         var loader = new URLClassLoader(new java.net.URL[] {out.toUri().toURL()}, UiEndpointProcessorTest.class.getClassLoader());
         Class<?> type = loader.loadClass(endpoints);

@@ -55,6 +55,8 @@ public final class UiHttpServer implements AutoCloseable {
     private static final String SESSION_COOKIE = "SUI_SESSION";
     /** The exchange attribute under which the endpoint's own headers wait to be sent. */
     private static final String HEADERS = UiHttpServer.class.getName() + ".headers";
+    /** The exchange attribute under which the endpoint's cookies wait to be sent. */
+    private static final String COOKIES = UiHttpServer.class.getName() + ".cookies";
     private static final ObjectMapper MAPPER = new ObjectMapper().findAndRegisterModules();
 
     private final UiRouter router;
@@ -268,8 +270,10 @@ public final class UiHttpServer implements AutoCloseable {
     }
 
     private UiRequest read(HttpExchange exchange, UiRequest.Builder builder, Body sent) throws IOException {
+        // The Host header as it came: this server sits behind no proxy whose forwarded headers it could trust.
         builder.query(pairs(exchange.getRequestURI().getRawQuery()))
                 .headers(exchange.getRequestHeaders())
+                .host(exchange.getRequestHeaders().getFirst("Host"))
                 .session(session(exchange));
         String language = exchange.getRequestHeaders().getFirst("Accept-Language");
         if (language != null && !language.isBlank()) {
@@ -300,9 +304,11 @@ public final class UiHttpServer implements AutoCloseable {
                 var headers = new java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
                 headers.putAll(with.headers());
                 if (with.cacheFor() != null && !headers.containsKey("Cache-Control")) {
-                    headers.put("Cache-Control", "private, max-age=" + with.cacheFor().toSeconds());
+                    headers.put("Cache-Control", (with.cacheFor().everyone() ? "public" : "private")
+                            + ", max-age=" + with.cacheFor().duration().toSeconds());
                 }
                 exchange.setAttribute(HEADERS, headers);
+                exchange.setAttribute(COOKIES, with.cookies());
                 return write(exchange, with.response());
             }
             case UiResponse.Page page -> {
@@ -314,13 +320,14 @@ public final class UiHttpServer implements AutoCloseable {
             }
             case UiResponse.Patch patch -> text(exchange, 200, "application/json", MAPPER.writeValueAsString(patch.patch()));
             case UiResponse.Text text -> text(exchange, 200, textType(text.contentType()), text.text() == null ? "" : text.text());
-            case UiResponse.NotFound notFound -> reason(exchange, 404, notFound.message());
-            case UiResponse.TooLarge tooLarge -> reason(exchange, 413, tooLarge.message());
-            case UiResponse.Unavailable unavailable -> reason(exchange, 503, unavailable.message());
-            case UiResponse.Failed failed -> reason(exchange, 500, failed.message());
-            case UiResponse.Forbidden forbidden -> reason(exchange, 403, forbidden.message());
+            case UiResponse.NotFound notFound -> reason(exchange, 404, notFound.message(), notFound.contentType());
+            case UiResponse.TooLarge tooLarge -> reason(exchange, 413, tooLarge.message(), tooLarge.contentType());
+            case UiResponse.Unavailable unavailable ->
+                    reason(exchange, 503, unavailable.message(), unavailable.contentType());
+            case UiResponse.Failed failed -> reason(exchange, 500, failed.message(), failed.contentType());
+            case UiResponse.Forbidden forbidden -> reason(exchange, 403, forbidden.message(), forbidden.contentType());
             case UiResponse.Unauthorized unauthorized -> status(exchange, 401);
-            case UiResponse.Invalid invalid -> reason(exchange, 400, invalid.message());
+            case UiResponse.Invalid invalid -> reason(exchange, 400, invalid.message(), invalid.contentType());
             case UiResponse.Navigate navigate -> {
                 exchange.getResponseHeaders().set("Location", navigate.url());
                 status(exchange, 303);
@@ -377,10 +384,23 @@ public final class UiHttpServer implements AutoCloseable {
         if (exchange.getAttribute(HEADERS) instanceof Map<?, ?> headers) {
             ((Map<String, String>) headers).forEach(exchange.getResponseHeaders()::set);
         }
+        if (exchange.getAttribute(COOKIES) instanceof List<?> cookies) {
+            for (Object cookie : cookies) exchange.getResponseHeaders().add("Set-Cookie", setCookie((UiResponse.Cookie) cookie));
+        }
         exchange.sendResponseHeaders(status, length);
     }
 
-    /** A status with its reason as plain text; with no reason, a status and nothing else. */
+    /** A cookie as its {@code Set-Cookie} header; this server speaks plain HTTP, so it is secure only when it says so. */
+    private static String setCookie(UiResponse.Cookie cookie) {
+        var header = new StringBuilder(cookie.name()).append('=').append(cookie.value())
+                .append("; Path=").append(cookie.path() == null ? "/" : cookie.path());
+        if (cookie.maxAge() != null) header.append("; Max-Age=").append(cookie.maxAge().toSeconds());
+        if (cookie.httpOnly()) header.append("; HttpOnly");
+        if (cookie.secure()) header.append("; Secure");
+        if (cookie.sameSite() != null) header.append("; SameSite=").append(cookie.sameSite());
+        return header.toString();
+    }
+
     /** Whether a content type reads as {@code type/subtype}, with or without parameters. */
     private static boolean readable(String contentType) {
         return contentType != null && contentType.matches("[\\w!#$&^.+-]+/[\\w!#$&^.+*-]+\\s*(;.*)?");
@@ -392,9 +412,10 @@ public final class UiHttpServer implements AutoCloseable {
         return type + "; charset=utf-8";
     }
 
-    private static void reason(HttpExchange exchange, int status, String message) throws IOException {
+    /** A status with its reason, plain text unless it names a type; with no reason, a status and nothing else. */
+    private static void reason(HttpExchange exchange, int status, String message, String contentType) throws IOException {
         if (message == null || message.isEmpty()) status(exchange, status);
-        else text(exchange, status, "text/plain; charset=utf-8", message);
+        else text(exchange, status, textType(contentType), message);
     }
 
     private static void text(HttpExchange exchange, int status, String contentType, String text) throws IOException {

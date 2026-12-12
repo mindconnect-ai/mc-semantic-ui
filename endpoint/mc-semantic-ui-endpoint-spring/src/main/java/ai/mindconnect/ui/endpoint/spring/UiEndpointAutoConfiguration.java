@@ -1,5 +1,6 @@
 package ai.mindconnect.ui.endpoint.spring;
 
+import ai.mindconnect.ui.endpoint.UiAppShell;
 import ai.mindconnect.ui.endpoint.UiEndpointBinding;
 import ai.mindconnect.ui.endpoint.UiEndpoints;
 import ai.mindconnect.ui.endpoint.UiFilter;
@@ -31,7 +32,9 @@ import java.util.ServiceLoader;
 /**
  * Collects every {@link UiEndpoints} and {@link UiFilter} bean and every bean
  * of a class annotated with {@code @UiEndpoint} into one {@link UiRouter} — a
- * {@link UiEndpointFilter} bean goes around the classes it picks —, lets every {@link UiRouterCustomizer} bean finish it — to
+ * {@link UiEndpointFilter} bean goes around the classes it picks —, answers
+ * a browser loading a page with the {@link UiAppShell} bean where there is
+ * one, lets every {@link UiRouterCustomizer} bean finish it — to
  * map exceptions, say — and mounts it on Spring MVC. An application that
  * wants to build the router entirely by itself declares its own
  * {@code UiRouter} bean and this one steps aside.
@@ -47,8 +50,10 @@ public class UiEndpointAutoConfiguration {
     @ConditionalOnMissingBean
     public UiRouter uiRouter(ObjectProvider<UiFilter> filters, ObjectProvider<UiEndpoints> endpoints,
                              ObjectProvider<UiRouterCustomizer> customizers,
-                             ObjectProvider<UiEndpointFilter> groupFilters, ListableBeanFactory beans) {
+                             ObjectProvider<UiEndpointFilter> groupFilters, ObjectProvider<UiAppShell> shell,
+                             ListableBeanFactory beans) {
         var router = new UiRouter();
+        shell.ifAvailable(router::shell);
         filters.orderedStream().forEach(router::filter);
         endpoints.orderedStream().forEach(router::add);
         for (UiEndpointBinding<?> binding : ServiceLoader.load(UiEndpointBinding.class, ClassUtils.getDefaultClassLoader())) {

@@ -7,6 +7,8 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
@@ -19,10 +21,15 @@ import java.util.function.Consumer;
  *
  * <p>Where a transport has headers and a caller needs one — an {@code ETag}, a
  * {@code Content-Security-Policy} — {@link #withHeader} adds it to any answer,
- * and {@link #cacheFor} says how long the answer may be kept. Both put the
+ * {@link #withCookie} sets a cookie, and {@link #cacheFor} and
+ * {@link #cacheForEveryone} say how long the answer may be kept. They put the
  * answer in a {@link WithHeaders}, which only whoever dispatches sees: a
  * filter gets the answer without it, and the router puts the headers back
  * around whatever the filter answers. A transport without headers ignores them.
+ *
+ * <p>A refusal — {@link NotFound}, {@link Forbidden} and the others — says why
+ * in plain text, or in a document of its own when it names a content type:
+ * {@code UiResponse.forbidden(html, "text/html")}.
  */
 public sealed interface UiResponse {
 
@@ -32,7 +39,20 @@ public sealed interface UiResponse {
      * win over those the transport sets for the kind of answer.
      */
     default UiResponse withHeader(String name, String value) {
-        return new WithHeaders(this, Map.of(name, value), null);
+        return new WithHeaders(this, Map.of(name, value), List.of(), null);
+    }
+
+    /** This answer with a cookie for the caller to keep; a later cookie of the same name replaces an earlier one. */
+    default UiResponse withCookie(Cookie cookie) {
+        return new WithHeaders(this, Map.of(), List.of(cookie), null);
+    }
+
+    /**
+     * This answer with a cookie that is kept for {@code maxAge} — zero removes
+     * it —, hidden from scripts, {@code SameSite=Lax}, for the whole application.
+     */
+    default UiResponse withCookie(String name, String value, Duration maxAge) {
+        return withCookie(Cookie.of(name, value).withMaxAge(maxAge));
     }
 
     /**
@@ -41,23 +61,95 @@ public sealed interface UiResponse {
      * explicit {@code Cache-Control} {@link #withHeader header} wins.
      */
     default UiResponse cacheFor(Duration duration) {
-        return new WithHeaders(this, Map.of(), duration);
+        return new WithHeaders(this, Map.of(), List.of(), new CacheFor(duration, false));
+    }
+
+    /**
+     * This answer, which anybody may keep for {@code duration}, a cache shared
+     * by many callers included: {@code Cache-Control: public, max-age=…} on the
+     * web. Only for what is the same whoever asks — a stylesheet, an icon —,
+     * never for what depends on the caller.
+     */
+    default UiResponse cacheForEveryone(Duration duration) {
+        return new WithHeaders(this, Map.of(), List.of(), new CacheFor(duration, true));
+    }
+
+    /**
+     * How long an answer may be kept.
+     *
+     * @param everyone a cache shared by many callers may keep it too, not only the caller
+     */
+    record CacheFor(Duration duration, boolean everyone) {
+
+        public CacheFor {
+            Objects.requireNonNull(duration, "duration");
+            if (duration.isNegative()) throw new IllegalArgumentException("cacheFor is negative: " + duration);
+        }
+    }
+
+    /**
+     * A cookie the caller keeps and sends back with later calls, where
+     * {@link UiRequest#cookie} reads it. A transport marks it secure by itself
+     * when the call came over an encrypted connection.
+     *
+     * @param maxAge   how long it is kept; zero removes it, null keeps it until the browser closes
+     * @param httpOnly hidden from the page's scripts
+     * @param secure   sent over encrypted connections only, whatever the call came over
+     * @param sameSite {@code Strict}, {@code Lax} or {@code None}; null leaves it to the browser
+     * @param path     where it is sent; null for the whole application
+     */
+    record Cookie(String name, String value, Duration maxAge, boolean httpOnly, boolean secure, String sameSite,
+                  String path) {
+
+        public Cookie {
+            Objects.requireNonNull(name, "name");
+            Objects.requireNonNull(value, "value");
+            if (maxAge != null && maxAge.isNegative()) throw new IllegalArgumentException("maxAge is negative: " + maxAge);
+        }
+
+        /** A cookie for the whole application until the browser closes, hidden from scripts, {@code SameSite=Lax}. */
+        public static Cookie of(String name, String value) {
+            return new Cookie(name, value, null, true, false, "Lax", null);
+        }
+
+        public Cookie withMaxAge(Duration maxAge) {
+            return new Cookie(name, value, maxAge, httpOnly, secure, sameSite, path);
+        }
+
+        public Cookie withHttpOnly(boolean httpOnly) {
+            return new Cookie(name, value, maxAge, httpOnly, secure, sameSite, path);
+        }
+
+        public Cookie withSecure(boolean secure) {
+            return new Cookie(name, value, maxAge, httpOnly, secure, sameSite, path);
+        }
+
+        public Cookie withSameSite(String sameSite) {
+            return new Cookie(name, value, maxAge, httpOnly, secure, sameSite, path);
+        }
+
+        public Cookie withPath(String path) {
+            return new Cookie(name, value, maxAge, httpOnly, secure, sameSite, path);
+        }
     }
 
     /**
      * An answer with what the transport sends beside it.
      *
      * @param headers  by name, compared without case
-     * @param cacheFor how long the caller may keep the answer, or null to leave that unsaid
+     * @param cookies  one per name, the one given last winning
+     * @param cacheFor how long the answer may be kept, or null to leave that unsaid
      */
-    record WithHeaders(UiResponse response, Map<String, String> headers, Duration cacheFor) implements UiResponse {
+    record WithHeaders(UiResponse response, Map<String, String> headers, List<Cookie> cookies, CacheFor cacheFor)
+            implements UiResponse {
 
         public WithHeaders {
             Objects.requireNonNull(response, "response");
-            if (cacheFor != null && cacheFor.isNegative()) throw new IllegalArgumentException("cacheFor is negative: " + cacheFor);
             var all = new TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+            var jar = new LinkedHashMap<String, Cookie>();
             if (response instanceof WithHeaders inner) {
                 all.putAll(inner.headers);
+                inner.cookies.forEach(cookie -> jar.put(cookie.name(), cookie));
                 if (cacheFor == null) cacheFor = inner.cacheFor;
                 response = inner.response;
             }
@@ -65,7 +157,12 @@ public sealed interface UiResponse {
                 all.remove(Objects.requireNonNull(name, "name"));
                 all.put(name, Objects.requireNonNull(value, name));
             });
+            cookies.forEach(cookie -> {
+                jar.remove(cookie.name());
+                jar.put(cookie.name(), cookie);
+            });
             headers = Collections.unmodifiableMap(all);
+            cookies = List.copyOf(jar.values());
         }
     }
 
@@ -89,16 +186,28 @@ public sealed interface UiResponse {
      * What was asked for does not exist.
      *
      * @param message what is missing, for whoever made the call; may be null
+     * @param contentType what the message is written in — {@code text/html} for a page of its own —,
+     *                    or null for plain text
      */
-    record NotFound(String message) implements UiResponse {
+    record NotFound(String message, String contentType) implements UiResponse {
+
+        public NotFound(String message) {
+            this(message, null);
+        }
     }
 
     /**
      * The user may not do this.
      *
      * @param message why not, for the user; may be null
+     * @param contentType what the message is written in — {@code text/html} for a page of its own —,
+     *                    or null for plain text
      */
-    record Forbidden(String message) implements UiResponse {
+    record Forbidden(String message, String contentType) implements UiResponse {
+
+        public Forbidden(String message) {
+            this(message, null);
+        }
     }
 
     /** Nobody is signed in, and this needs somebody. */
@@ -112,8 +221,14 @@ public sealed interface UiResponse {
      * the field.
      *
      * @param message what is wrong, for whoever made the call
+     * @param contentType what the message is written in — {@code text/html} for a page of its own —,
+     *                    or null for plain text
      */
-    record Invalid(String message) implements UiResponse {
+    record Invalid(String message, String contentType) implements UiResponse {
+
+        public Invalid(String message) {
+            this(message, null);
+        }
     }
 
     /**
@@ -121,8 +236,14 @@ public sealed interface UiResponse {
      * or gives.
      *
      * @param message what is too large, for whoever made the call; may be null
+     * @param contentType what the message is written in — {@code text/html} for a page of its own —,
+     *                    or null for plain text
      */
-    record TooLarge(String message) implements UiResponse {
+    record TooLarge(String message, String contentType) implements UiResponse {
+
+        public TooLarge(String message) {
+            this(message, null);
+        }
     }
 
     /**
@@ -130,8 +251,14 @@ public sealed interface UiResponse {
      * needs is switched off or not reachable.
      *
      * @param message what is missing; may be null
+     * @param contentType what the message is written in — {@code text/html} for a page of its own —,
+     *                    or null for plain text
      */
-    record Unavailable(String message) implements UiResponse {
+    record Unavailable(String message, String contentType) implements UiResponse {
+
+        public Unavailable(String message) {
+            this(message, null);
+        }
     }
 
     /**
@@ -139,8 +266,14 @@ public sealed interface UiResponse {
      * itself reports; one it does not expect is simply thrown.
      *
      * @param message what went wrong; may be null
+     * @param contentType what the message is written in — {@code text/html} for a page of its own —,
+     *                    or null for plain text
      */
-    record Failed(String message) implements UiResponse {
+    record Failed(String message, String contentType) implements UiResponse {
+
+        public Failed(String message) {
+            this(message, null);
+        }
     }
 
     /** Continue at another address; the client loads it with a GET. */
@@ -212,12 +345,22 @@ public sealed interface UiResponse {
         return new Text(text, contentType);
     }
 
+    /** A document of the application's own rather than a page of the framework: {@code text/html}. */
+    static UiResponse html(String html) {
+        return new Text(html, "text/html");
+    }
+
     static UiResponse notFound() {
         return new NotFound(null);
     }
 
     static UiResponse notFound(String message) {
         return new NotFound(message);
+    }
+
+    /** Nothing is here, said in {@code message} of {@code contentType}: a page of its own, say. */
+    static UiResponse notFound(String message, String contentType) {
+        return new NotFound(message, contentType);
     }
 
     static UiResponse tooLarge(String message) {
@@ -238,6 +381,11 @@ public sealed interface UiResponse {
 
     static UiResponse forbidden(String message) {
         return new Forbidden(message);
+    }
+
+    /** The user may not do this, said in {@code message} of {@code contentType}: a page of its own, say. */
+    static UiResponse forbidden(String message, String contentType) {
+        return new Forbidden(message, contentType);
     }
 
     static UiResponse unauthorized() {

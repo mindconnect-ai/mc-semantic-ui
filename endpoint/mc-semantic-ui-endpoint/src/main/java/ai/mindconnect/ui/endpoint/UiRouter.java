@@ -31,6 +31,8 @@ public final class UiRouter {
     private final List<UiFilter> filters = new ArrayList<>();
     private final Map<Class<?>, Function<Exception, UiResponse>> errors = new LinkedHashMap<>();
 
+    private UiAppShell shell;
+
     /** The filters of the group that is registering its routes right now. */
     private List<UiFilter> group = List.of();
 
@@ -76,6 +78,15 @@ public final class UiRouter {
     /** Runs {@code filter} around every call. Filters run in the order they were added, the first outermost. */
     public UiRouter filter(UiFilter filter) {
         filters.add(filter);
+        return this;
+    }
+
+    /**
+     * Answers a browser that loads the address of a page with the
+     * application's shell instead of the page; see {@link UiAppShell}.
+     */
+    public UiRouter shell(UiAppShell shell) {
+        this.shell = shell;
         return this;
     }
 
@@ -130,7 +141,8 @@ public final class UiRouter {
      * route, and back. A route nobody handles is answered with
      * {@link UiResponse#notFound()}. A filter sees the handler's answer
      * without its {@link UiResponse.WithHeaders headers}; they come back
-     * here, around what the filters answered.
+     * here, around what the filters answered. A page that a browser loads is
+     * answered by the {@link #shell} instead, where there is one.
      *
      * @throws Exception whatever a handler or filter threw and {@link #onError} does not map
      */
@@ -143,7 +155,12 @@ public final class UiRouter {
             chain = withoutHeaders(around.get(i), chain);
         }
         try {
-            return chain.handle(request);
+            UiResponse answer = chain.handle(request);
+            if (shell != null && "GET".equals(request.route().method()) && request.prefersHtml()) {
+                UiResponse shown = answer instanceof UiResponse.WithHeaders with ? with.response() : answer;
+                if (shown instanceof UiResponse.Page page) return shell.answer(request, page.page());
+            }
+            return answer;
         } catch (Exception e) {
             for (Class<?> type = e.getClass(); type != null; type = type.getSuperclass()) {
                 var mapping = errors.get(type);
@@ -172,10 +189,11 @@ public final class UiRouter {
             });
             if (kept[0] == null) return answer;
             if (!(answer instanceof UiResponse.WithHeaders own)) {
-                return new UiResponse.WithHeaders(answer, kept[0].headers(), kept[0].cacheFor());
+                return new UiResponse.WithHeaders(answer, kept[0].headers(), kept[0].cookies(), kept[0].cacheFor());
             }
-            var underneath = new UiResponse.WithHeaders(own.response(), kept[0].headers(), kept[0].cacheFor());
-            return new UiResponse.WithHeaders(underneath, own.headers(), own.cacheFor());
+            var underneath = new UiResponse.WithHeaders(own.response(), kept[0].headers(), kept[0].cookies(),
+                    kept[0].cacheFor());
+            return new UiResponse.WithHeaders(underneath, own.headers(), own.cookies(), own.cacheFor());
         };
     }
 

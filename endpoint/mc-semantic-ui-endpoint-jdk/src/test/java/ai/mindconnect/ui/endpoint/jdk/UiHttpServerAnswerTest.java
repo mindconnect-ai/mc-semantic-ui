@@ -46,7 +46,13 @@ class UiHttpServerAnswerTest {
                 .handle(UiRoute.get("/text"), r -> UiResponse.text("a,b").withHeader("Content-Type", "text/csv")
                         .withHeader("X-Frame-Options", "SAMEORIGIN").withHeader("X-Frame-Options", "DENY"))
                 .handle(UiRoute.get("/gone"), r -> UiResponse.notFound("No such file").withHeader("X-Reason", "gone"))
-                .handle(UiRoute.get("/done"), r -> UiResponse.noContent().withHeader("X-Reason", "done"));
+                .handle(UiRoute.get("/done"), r -> UiResponse.noContent().withHeader("X-Reason", "done"))
+                .handle(UiRoute.get("/brand"), r -> UiResponse.text(r.host() + " " + r.cookie("relogin")))
+                .handle(UiRoute.get("/no-access"), r -> UiResponse.forbidden("<h1>No access</h1>", "text/html")
+                        .withCookie(UiResponse.Cookie.of("relogin", "1").withMaxAge(Duration.ofMinutes(10))))
+                .handle(UiRoute.get("/style"), r -> UiResponse.text("p{}", "text/css").cacheForEveryone(Duration.ofDays(1)))
+                .handle(UiRoute.get("/agents"), r -> UiResponse.page(ai.mindconnect.ui.model.UiPage.show(node)))
+                .shell((r, page) -> UiResponse.html("<html>shell of " + r.host() + "</html>"));
         server = UiHttpServer.on(router).start();
     }
 
@@ -143,5 +149,34 @@ class UiHttpServerAnswerTest {
                     .POST(HttpRequest.BodyPublishers.ofString("tiny")).build(), HttpResponse.BodyHandlers.ofString());
             assertEquals("no body read", small.body());
         }
+    }
+
+    @Test
+    void readsTheHostTheCallerAddressedAndItsCookies() throws Exception {
+        assertEquals("127.0.0.1 1", send(to("/brand").header("Cookie", "relogin=1")).body());
+    }
+
+    @Test
+    void refusesWithADocumentOfItsOwnAndSetsACookie() throws Exception {
+        var refused = send(to("/no-access"));
+        assertEquals(403, refused.statusCode());
+        assertEquals("text/html; charset=utf-8", refused.headers().firstValue("Content-Type").orElseThrow());
+        assertEquals("<h1>No access</h1>", refused.body());
+        assertEquals("relogin=1; Path=/; Max-Age=600; HttpOnly; SameSite=Lax",
+                refused.headers().firstValue("Set-Cookie").orElseThrow());
+    }
+
+    @Test
+    void letsASharedCacheKeepWhatIsTheSameForEveryone() throws Exception {
+        assertEquals("public, max-age=86400", send(to("/style")).headers().firstValue("Cache-Control").orElseThrow());
+    }
+
+    @Test
+    void answersABrowserWithTheShellAndTheAppWithThePage() throws Exception {
+        var shell = send(to("/agents").header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8"));
+        assertEquals("<html>shell of 127.0.0.1</html>", shell.body());
+        assertEquals("text/html; charset=utf-8", shell.headers().firstValue("Content-Type").orElseThrow());
+        var page = send(to("/agents").header("Accept", "application/json"));
+        assertEquals("application/json", page.headers().firstValue("Content-Type").orElseThrow());
     }
 }

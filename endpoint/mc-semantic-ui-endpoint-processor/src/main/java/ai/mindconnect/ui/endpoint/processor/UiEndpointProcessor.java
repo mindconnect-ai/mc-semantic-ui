@@ -97,13 +97,13 @@ public final class UiEndpointProcessor extends AbstractProcessor {
 
     // ---- reading the annotated class ----
 
-    private enum Kind { PATH, QUERY, HEADER, VALUE, REQUEST, SESSION, USER, LOCALE, UPLOAD, UPLOADS, FORM, BODY }
+    private enum Kind { PATH, QUERY, HEADER, COOKIE, VALUE, REQUEST, SESSION, USER, LOCALE, UPLOAD, UPLOADS, FORM, BODY }
 
     /**
      * One parameter of an endpoint method.
      *
      * @param name     the parameter's name in the source
-     * @param key      the name it is read under: in the path, the query string, the headers, the
+     * @param key      the name it is read under: in the path, the query string, the headers, the cookies, the
      *                 host's values or the upload's form fields
      * @param required a call without it is refused
      * @param fallback what a query value is read from when it is absent, or null
@@ -272,6 +272,14 @@ public final class UiEndpointProcessor extends AbstractProcessor {
                 return null;
             }
             return new Param(Kind.HEADER, name, text(header, "value"), type);
+        }
+        AnnotationMirror cookie = mirror(variable, API + "UiCookie");
+        if (cookie != null) {
+            if (!typeName.equals("java.lang.String") && !typeName.equals("java.util.Optional<java.lang.String>")) {
+                error(variable, "A @UiCookie parameter is a String or an Optional<String>, not " + typeName);
+                return null;
+            }
+            return new Param(Kind.COOKIE, name, text(cookie, "value"), type);
         }
         AnnotationMirror pathValue = mirror(variable, API + "UiPath");
         if (pathValue != null) {
@@ -507,6 +515,8 @@ public final class UiEndpointProcessor extends AbstractProcessor {
                     : "r.query(\"" + escape(param.key) + "\", " + type + ".class)";
             case HEADER -> text ? "r.header(\"" + escape(param.key) + "\")"
                     : "java.util.Optional.ofNullable(r.header(\"" + escape(param.key) + "\"))";
+            case COOKIE -> text ? "r.cookie(\"" + escape(param.key) + "\")"
+                    : "java.util.Optional.ofNullable(r.cookie(\"" + escape(param.key) + "\"))";
             case VALUE -> param.key.isEmpty() ? "r.value(" + type + ".class)"
                     : "r.value(\"" + escape(param.key) + "\", " + type + ".class)";
             case REQUEST -> "r";

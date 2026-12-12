@@ -13,8 +13,8 @@ import java.util.function.Supplier;
 
 /**
  * One call to an endpoint, as the logic needs to see it: the values from the
- * path and the query, what was sent, who is asking. No cookies and no web
- * framework, and headers only for the endpoint that asks for one by name — an
+ * path and the query, what was sent, who is asking. No web framework, and
+ * headers and cookies only for the endpoint that asks for one by name — an
  * adapter builds it from whatever its host hands over, a test or a rich client
  * builds it directly:
  *
@@ -41,6 +41,7 @@ public final class UiRequest {
     private final Locale locale;
     private final UiSession session;
     private final String tooLarge;
+    private final String host;
 
     private UiRequest(Builder b) {
         this.route = b.route;
@@ -56,6 +57,7 @@ public final class UiRequest {
         this.locale = b.locale == null ? Locale.getDefault() : b.locale;
         this.session = b.session == null ? UiSession.inMemory() : b.session;
         this.tooLarge = b.tooLarge;
+        this.host = b.host;
     }
 
     public static Builder of(UiRoute route) {
@@ -168,6 +170,74 @@ public final class UiRequest {
     public String header(String name) {
         List<String> all = headers.get(name);
         return all == null || all.isEmpty() ? null : all.get(0);
+    }
+
+    /**
+     * A cookie the caller sent, by its exact name, or null: when it was not
+     * sent, or the transport has no headers. Set one with
+     * {@link UiResponse#withCookie}.
+     */
+    public String cookie(String name) {
+        for (String header : headers.getOrDefault("Cookie", List.of())) {
+            for (String pair : header.split(";")) {
+                int eq = pair.indexOf('=');
+                if (eq > 0 && pair.substring(0, eq).strip().equals(name)) {
+                    String value = pair.substring(eq + 1).strip();
+                    return value.length() > 1 && value.startsWith("\"") && value.endsWith("\"")
+                            ? value.substring(1, value.length() - 1) : value;
+                }
+            }
+        }
+        return null;
+    }
+
+    /**
+     * The name of the host the caller addressed, as the caller sees it —
+     * behind a proxy the outside name, where the transport is set up to trust
+     * the proxy's forwarded headers —, without a port; null when the transport
+     * does not know. For what differs by address: one installation serving
+     * several brands.
+     */
+    public String host() {
+        return host;
+    }
+
+    /**
+     * Whether the caller would rather have a page as HTML than as JSON: a
+     * browser loading the address, as opposed to a script fetching it. Decided
+     * by the {@code Accept} header — of HTML and JSON, the one it names with
+     * the higher weight, and of two equal ones the first; wildcards count for
+     * neither. False without the header.
+     */
+    public boolean prefersHtml() {
+        String accept = header("Accept");
+        if (accept == null) return false;
+        String[] entries = accept.split(",");
+        double html = 0, json = 0;
+        int htmlAt = -1, jsonAt = -1;
+        for (int at = 0; at < entries.length; at++) {
+            String[] parts = entries[at].split(";");
+            String type = parts[0].strip().toLowerCase(Locale.ROOT);
+            double weight = 1;
+            for (int i = 1; i < parts.length; i++) {
+                String parameter = parts[i].strip();
+                if (!parameter.startsWith("q=")) continue;
+                try {
+                    weight = Double.parseDouble(parameter.substring(2));
+                } catch (NumberFormatException unreadable) {
+                    weight = 0;
+                }
+            }
+            if (htmlAt < 0 && type.equals("text/html")) {
+                html = weight;
+                htmlAt = at;
+            } else if (jsonAt < 0 && (type.equals("application/json") || type.endsWith("+json"))) {
+                json = weight;
+                jsonAt = at;
+            }
+        }
+        if (html <= 0) return false;
+        return html != json ? html > json : htmlAt < jsonAt;
     }
 
     /**
@@ -352,6 +422,7 @@ public final class UiRequest {
         private Locale locale;
         private UiSession session;
         private String tooLarge;
+        private String host;
 
         private Builder(UiRoute route) {
             this.route = java.util.Objects.requireNonNull(route, "route");
@@ -392,6 +463,31 @@ public final class UiRequest {
                 if (name != null && all != null) headers.put(name, all.stream().filter(java.util.Objects::nonNull).toList());
             });
             return this;
+        }
+
+        /** A cookie the caller sent; added to the call's {@code Cookie} header. */
+        public Builder cookie(String name, String value) {
+            String pair = name + "=" + value;
+            List<String> sent = headers.get("Cookie");
+            headers.put("Cookie", List.of(sent == null || sent.isEmpty() ? pair : sent.get(0) + "; " + pair));
+            return this;
+        }
+
+        /** The name of the host the caller addressed, as the caller sees it; a port after it is dropped. */
+        public Builder host(String host) {
+            this.host = withoutPort(host);
+            return this;
+        }
+
+        private static String withoutPort(String host) {
+            if (host == null || host.isBlank()) return null;
+            String name = host.strip();
+            if (name.startsWith("[")) {
+                int end = name.indexOf(']');
+                return end < 0 ? name : name.substring(0, end + 1);
+            }
+            int colon = name.indexOf(':');
+            return colon < 0 || name.indexOf(':', colon + 1) >= 0 ? name : name.substring(0, colon);
         }
 
         /** The fields of a posted form. */

@@ -109,7 +109,7 @@ class UiRouterTest {
         assertInstanceOf(UiResponse.Page.class, shown.get(0));
         assertSame(layout, assertInstanceOf(UiResponse.Page.class, answer.response()).page());
         assertEquals(Map.of("ETag", "\"1\"", "X-Frame-Options", "DENY", "X-Outer", "1"), Map.copyOf(answer.headers()));
-        assertEquals(java.time.Duration.ofMinutes(1), answer.cacheFor());
+        assertEquals(java.time.Duration.ofMinutes(1), answer.cacheFor().duration());
     }
 
     @Test
@@ -254,5 +254,32 @@ class UiRouterTest {
         assertEquals("event: delta\nid: 4\ndata: {\"text\":\"hi\"}\n\n",
                 UiEventSink.frame("delta", 4L, Map.of("text", "hi")));
         assertEquals("event: log\ndata: one\ndata: two\n\n", UiEventSink.frame("log", null, "one\ntwo"));
+    }
+
+    @Test
+    void answersABrowserThatLoadsAPageWithTheShell() throws Exception {
+        var shown = new ArrayList<UiResponse>();
+        var router = new UiRouter()
+                .shell((r, page) -> UiResponse.html("<html>" + r.host() + "</html>"))
+                .filter((r, next) -> {
+                    UiResponse response = next.handle(r);
+                    shown.add(response);
+                    return response;
+                })
+                .handle(DETAIL, r -> UiResponse.page(UiPage.show(new UiText())).withHeader("ETag", "\"1\""))
+                .handle(SAVE, r -> UiResponse.page(UiPage.show(new UiText())))
+                .handle(UiRoute.get("/export"), r -> UiResponse.text("a,b", "text/csv"))
+                .handle(UiRoute.get("/missing"), r -> UiResponse.notFound());
+        String browser = "text/html,application/xhtml+xml,*/*;q=0.8";
+
+        var shell = router.dispatch(UiRequest.of(DETAIL).path("name", "a").header("Accept", browser).host("b.example").build());
+        assertEquals(new UiResponse.Text("<html>b.example</html>", "text/html"), shell);
+        assertInstanceOf(UiResponse.Page.class, shown.get(0));
+
+        var json = router.dispatch(UiRequest.of(DETAIL).path("name", "a").header("Accept", "application/json").build());
+        assertInstanceOf(UiResponse.Page.class, assertInstanceOf(UiResponse.WithHeaders.class, json).response());
+        assertInstanceOf(UiResponse.Page.class, router.dispatch(UiRequest.of(SAVE).header("Accept", browser).build()));
+        assertInstanceOf(UiResponse.Text.class, router.dispatch(UiRequest.of(UiRoute.get("/export")).header("Accept", browser).build()));
+        assertInstanceOf(UiResponse.NotFound.class, router.dispatch(UiRequest.of(UiRoute.get("/missing")).header("Accept", browser).build()));
     }
 }

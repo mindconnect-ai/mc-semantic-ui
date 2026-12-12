@@ -3,6 +3,7 @@ package ai.mindconnect.ui.endpoint.spring;
 import ai.mindconnect.ui.endpoint.UiResponse;
 import ai.mindconnect.ui.endpoint.UiRoute;
 import ai.mindconnect.ui.endpoint.UiRouter;
+import ai.mindconnect.ui.model.UiPage;
 import ai.mindconnect.ui.model.UiText;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.BeforeEach;
@@ -53,7 +54,13 @@ class UiEndpointRouterFunctionAnswerTest {
                         .withHeader("X-Frame-Options", "SAMEORIGIN").withHeader("X-Frame-Options", "DENY"))
                 .handle(UiRoute.get("/gone"), r -> UiResponse.notFound("No such file").withHeader("X-Reason", "gone"))
                 .handle(UiRoute.post("/watch").streaming(), r -> UiResponse.stream("c1", null, null, sink -> { })
-                        .withHeader("X-Accel-Buffering", "no"));
+                        .withHeader("X-Accel-Buffering", "no"))
+                .handle(UiRoute.get("/brand"), r -> UiResponse.text(r.host() + " " + r.cookie("relogin")))
+                .handle(UiRoute.get("/no-access"), r -> UiResponse.forbidden("<h1>No access</h1>", "text/html")
+                        .withCookie(UiResponse.Cookie.of("relogin", "1").withMaxAge(Duration.ofMinutes(10))))
+                .handle(UiRoute.get("/style"), r -> UiResponse.text("p{}", "text/css").cacheForEveryone(Duration.ofDays(1)))
+                .handle(UiRoute.get("/agents"), r -> UiResponse.page(UiPage.show(node)))
+                .shell((r, page) -> UiResponse.html("<html>shell of " + r.host() + "</html>"));
         var mapper = new ObjectMapper().findAndRegisterModules();
         mvc = MockMvcBuilders.routerFunctions(UiEndpointRouterFunction.of(router))
                 .setMessageConverters(new StringHttpMessageConverter(), new MappingJackson2HttpMessageConverter(mapper))
@@ -111,5 +118,47 @@ class UiEndpointRouterFunctionAnswerTest {
         mvc.perform(post("/shown/a").session(session)).andExpect(content().string("a"));
         mvc.perform(post("/shown/b").session(session)).andExpect(content().string("b"));
         mvc.perform(post("/shown/-").session(session)).andExpect(content().string("none"));
+    }
+
+    @Test
+    void readsTheHostTheCallerAddressedAndItsCookies() throws Exception {
+        mvc.perform(get("/brand").with(request -> {
+                    request.setServerName("brand.example");
+                    return request;
+                }).cookie(new jakarta.servlet.http.Cookie("relogin", "1")))
+                .andExpect(content().string("brand.example 1"));
+    }
+
+    @Test
+    void refusesWithADocumentOfItsOwnAndSetsACookie() throws Exception {
+        mvc.perform(get("/no-access")).andExpect(status().isForbidden())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+                .andExpect(content().string("<h1>No access</h1>"))
+                .andExpect(header().string("Set-Cookie", org.hamcrest.Matchers.allOf(
+                        org.hamcrest.Matchers.startsWith("relogin=1; Path=/; Max-Age=600;"),
+                        org.hamcrest.Matchers.containsString("HttpOnly"),
+                        org.hamcrest.Matchers.containsString("SameSite=Lax"),
+                        org.hamcrest.Matchers.not(org.hamcrest.Matchers.containsString("Secure")))));
+        mvc.perform(get("https://localhost/no-access").secure(true))
+                .andExpect(header().string("Set-Cookie", org.hamcrest.Matchers.containsString("Secure")));
+    }
+
+    @Test
+    void letsASharedCacheKeepWhatIsTheSameForEveryone() throws Exception {
+        mvc.perform(get("/style")).andExpect(header().string("Cache-Control", "public, max-age=86400"))
+                .andExpect(content().string("p{}"));
+    }
+
+    @Test
+    void answersABrowserWithTheShellAndTheAppWithThePage() throws Exception {
+        mvc.perform(get("/agents").accept(MediaType.TEXT_HTML, MediaType.APPLICATION_XHTML_XML).with(request -> {
+                    request.setServerName("brand.example");
+                    return request;
+                }))
+                .andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.TEXT_HTML))
+                .andExpect(content().string("<html>shell of brand.example</html>"));
+        mvc.perform(get("/agents").accept(MediaType.APPLICATION_JSON)).andExpect(status().isOk())
+                .andExpect(content().contentTypeCompatibleWith(MediaType.APPLICATION_JSON));
     }
 }
