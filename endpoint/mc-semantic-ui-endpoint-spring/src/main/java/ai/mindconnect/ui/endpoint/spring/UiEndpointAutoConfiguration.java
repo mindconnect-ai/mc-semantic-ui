@@ -117,8 +117,12 @@ public class UiEndpointAutoConfiguration {
         return found;
     }
 
-    /** A path with the names of its values taken out, so that {@code /a/{id}} and {@code /a/{name}} are the same. */
+    /**
+     * A path with the names of its values and a trailing slash taken out, so
+     * that {@code /a/{id}}, {@code /a/{name}} and {@code /a/{id}/} are the same.
+     */
     private static String shape(String path) {
-        return path.replaceAll("\\{[^/}]*}", "{}");
+        String shape = path.replaceAll("\\{[^/}]*}", "{}");
+        return shape.length() > 1 && shape.endsWith("/") ? shape.substring(0, shape.length() - 1) : shape;
     }
 }

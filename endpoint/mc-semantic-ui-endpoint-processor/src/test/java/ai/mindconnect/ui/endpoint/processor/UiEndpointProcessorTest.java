@@ -514,6 +514,16 @@ class UiEndpointProcessorTest {
     }
 
     @Test
+    void takesAnEmptyPathAndASlashAsOneAddress(@TempDir Path out) throws Exception {
+        assertEquals(List.of("GET /a is answered by two methods"), compile(out, "demo.A", endpoint(
+                "@UiGet(\"\") UiPatch one() { return null; } @UiGet(\"/\") UiPatch two() { return null; }")));
+        assertEquals(List.of(), compile(out, "demo.B", endpoint("@UiGet(\"/\") UiPatch list() { return UiPatch.of(); }")
+                .replace("class A", "class B")));
+        UiRouter bound = bind(out, "demo.B", "demo.BBinding");
+        assertEquals(UiRoute.get("/a"), bound.find("GET", "/a/").orElseThrow().route());
+    }
+
+    @Test
     void joinsPathsAndNamesConstants() {
         assertEquals("/", UiEndpointProcessor.join("", ""));
         assertEquals("/files", UiEndpointProcessor.join("", "files"));
@@ -524,7 +534,7 @@ class UiEndpointProcessorTest {
                 "target.save(r.body(demo.AgentEndpoints.Form.class), java.lang.String x, demo.sub.Other y)", "demo"));
     }
 
-    // ---- headers, several paths ----
+    // ---- headers ----
 
     @Test
     void readsHeadersAsTextOrOptional(@TempDir Path out) throws Exception {

@@ -81,8 +81,10 @@ public final class UiEndpointRouterFunction {
         var routes = new ArrayList<>(router.routes());
         routes.sort(java.util.Comparator.comparingInt((UiRoute route) -> route.names().size()));
         for (UiRoute route : routes) {
-            var predicate = RequestPredicates.method(HttpMethod.valueOf(route.method()))
-                    .and(RequestPredicates.path(route.path()));
+            // Spring matches no trailing slash by itself; the router takes /x/ as /x.
+            var path = route.path().equals("/") ? RequestPredicates.path("/")
+                    : RequestPredicates.path(route.path()).or(RequestPredicates.path(route.path() + "/"));
+            var predicate = RequestPredicates.method(HttpMethod.valueOf(route.method())).and(path);
             all = all.and(RouterFunctions.route(predicate,
                     request -> write(request, router.dispatch(read(route, request, customizers, mapper)))));
         }

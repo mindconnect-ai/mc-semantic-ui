@@ -105,6 +105,13 @@ class UiHttpServerAnswerTest {
     }
 
     @Test
+    void answersAPathWithAndWithoutATrailingSlash() throws Exception {
+        assertEquals("[{\"channelId\":\"c1\"}]", send(to("/streams/")).body());
+        assertEquals(204, send(to("/streams/c1/").DELETE()).statusCode());
+        assertEquals(404, send(to("/streams//")).statusCode());
+    }
+
+    @Test
     void replacesAValueInTheSession() throws Exception {
         var withCookies = HttpClient.newBuilder().cookieHandler(new java.net.CookieManager()).build();
         for (String[] call : new String[][] {{"a", "a"}, {"b", "b"}, {"-", "none"}}) {

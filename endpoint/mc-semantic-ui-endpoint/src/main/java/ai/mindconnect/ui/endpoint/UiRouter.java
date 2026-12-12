@@ -62,7 +62,10 @@ public final class UiRouter {
         return this;
     }
 
-    /** Answers {@code route} with {@code handler}. A verb and path can be answered once only. */
+    /**
+     * Answers {@code route} with {@code handler}. A verb and path can be
+     * answered once only; {@code /agents} and {@code /agents/} are one path.
+     */
     public UiRouter handle(UiRoute route, UiHandler handler) {
         if (handlers.putIfAbsent(key(route), new Entry(route, handler, group)) != null) {
             throw new IllegalStateException(route.method() + " " + route.path() + " is already handled");
@@ -100,7 +103,8 @@ public final class UiRouter {
      * The request for a call to {@code method} and {@code path}, with the
      * route and its path values filled in; empty when no route matches. A
      * route with fewer values in its path wins, so {@code /agents/new} is
-     * found before {@code /agents/{name}}.
+     * found before {@code /agents/{name}}. A trailing slash makes no
+     * difference: {@code /agents/} finds {@code /agents}.
      *
      * <p>For transports that have no router of their own.
      *

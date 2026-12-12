@@ -56,6 +56,11 @@ ending in `Endpoints` gets `Routes` and `Binding` appended. To choose the name
 yourself, say `@UiEndpoint(value = "/agents", name = "Agent")` on a class
 called `AgentUiService`: it gets `AgentRoutes` and `AgentBinding`.
 
+A method's path is joined to the class's without a trailing slash: on
+`@UiEndpoint("/agents")`, `@UiGet`, `@UiGet("")` and `@UiGet("/")` are all
+`GET /agents`, so two of them on one class are reported as one route answered
+twice. A call to `/agents/` reaches it all the same.
+
 ### Routes in a package of their own
 
 `AgentRoutes` holds only addresses and triggers. It does not refer to the

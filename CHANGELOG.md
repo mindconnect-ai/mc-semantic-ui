@@ -21,6 +21,13 @@ fresh empty one, so nothing has to be moved by hand at release time.
 
 ## [Unreleased]
 
+### Breaking in 0.6.0
+
+- **Endpoints: a trailing slash makes no difference.** `UiRoute` drops a
+  trailing slash from its path (`/` stays), and a call to `/agents/` reaches
+  the route `/agents` in the router, on Spring and on the JDK server. A
+  router that handled `/x` and `/x/` as two routes now refuses the second.
+
 ### Added
 
 - **Endpoints: `UiResponse.noContent()` and `UiResponse.json(value)`.** The

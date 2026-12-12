@@ -102,6 +102,11 @@ throws `IllegalStateException`. When two routes match the same address, the one
 with fewer values in its path wins, so `/agents/new` and `/agents/export` are
 found before `/agents/{name}`, in whatever order they were registered.
 
+A trailing slash makes no difference. `UiRoute.get("/agents/")` is the route
+`/agents` (only `/` itself keeps its slash), so handling both is handling one
+route twice, and a call to `/agents/` reaches the handler of `/agents` — in the
+router, on Spring and on the JDK server alike.
+
 A handler is a `UiHandler`: one method, `UiResponse handle(UiRequest request)
 throws Exception`. A lambda or a method reference will do.
 

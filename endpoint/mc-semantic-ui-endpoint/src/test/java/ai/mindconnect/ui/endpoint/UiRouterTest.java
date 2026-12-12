@@ -42,6 +42,14 @@ class UiRouterTest {
     void refusesToHandleARouteTwice() {
         var router = new UiRouter().handle(SAVE, r -> UiResponse.notFound());
         assertThrows(IllegalStateException.class, () -> router.handle(UiRoute.post("/agents"), r -> null));
+        assertThrows(IllegalStateException.class, () -> router.handle(UiRoute.post("/agents/"), r -> null));
+    }
+
+    @Test
+    void findsARouteWithOrWithoutATrailingSlash() {
+        var router = new UiRouter().handle(SAVE, r -> UiResponse.notFound()).handle(UiRoute.get("/"), r -> UiResponse.notFound());
+        assertEquals(SAVE, router.find("POST", "/agents/").orElseThrow().route());
+        assertEquals("/", router.find("GET", "/").orElseThrow().route().path());
     }
 
     @Test

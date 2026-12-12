@@ -23,8 +23,13 @@ import java.util.Map;
  * UiAction.danger("delete", "Delete").onClick(DELETE.trigger(agent.name()));
  * }</pre>
  *
+ * <p>A path and the same path with a trailing slash are one address: the
+ * route keeps it without the slash ({@code /} alone stays), and
+ * {@link #match} takes a request for {@code /agents/} as one for
+ * {@code /agents}.
+ *
  * @param method   HTTP verb in upper case
- * @param path     path template; {@code {name}} marks a value
+ * @param path     path template; {@code {name}} marks a value; a trailing slash is dropped
  * @param behavior what a client does with the answer: apply it, read it as a stream, save it as a file
  */
 public record UiRoute(String method, String path, UiTrigger.Behavior behavior) {
@@ -42,6 +47,7 @@ public record UiRoute(String method, String path, UiTrigger.Behavior behavior) {
             throw new IllegalArgumentException("A route's path starts with '/': " + path);
         }
         method = method.toUpperCase();
+        path = withoutTrailingSlash(path);
         if (behavior == null) behavior = UiTrigger.Behavior.APPLY_RESPONSE;
     }
 
@@ -134,7 +140,7 @@ public record UiRoute(String method, String path, UiTrigger.Behavior behavior) {
      */
     public Map<String, String> match(String requestPath) {
         String[] pattern = path.split("/", -1);
-        String[] actual = requestPath.split("/", -1);
+        String[] actual = withoutTrailingSlash(requestPath).split("/", -1);
         if (pattern.length != actual.length) return null;
         var values = new LinkedHashMap<String, String>();
         for (int i = 0; i < pattern.length; i++) {
@@ -146,6 +152,10 @@ public record UiRoute(String method, String path, UiTrigger.Behavior behavior) {
             }
         }
         return values;
+    }
+
+    private static String withoutTrailingSlash(String path) {
+        return path.length() > 1 && path.endsWith("/") ? path.substring(0, path.length() - 1) : path;
     }
 
     private static boolean isValue(String segment) {
