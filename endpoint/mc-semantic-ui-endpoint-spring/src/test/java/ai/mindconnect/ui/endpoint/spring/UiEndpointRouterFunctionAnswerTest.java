@@ -40,6 +40,9 @@ class UiEndpointRouterFunctionAnswerTest {
                 .handle(UiRoute.get("/streams"), r -> UiResponse.json(List.of(Map.of("channelId", "c1"))))
                 .handle(UiRoute.get("/prices"), r -> UiResponse.json(node))
                 .handle(UiRoute.get("/nothing"), r -> UiResponse.json(null))
+                // What the processor writes for @UiGet({"", "/api"}) on @UiEndpoint("/registry").
+                .handle(UiRoute.get("/registry"), r -> UiResponse.text("registries"))
+                .handle(UiRoute.get("/registry/api"), r -> UiResponse.text("registries"))
                 .handle(UiRoute.get("/tag"), r -> UiResponse.text(r.header("if-none-match") + " " + r.header("X-Missing")))
                 .handle(UiRoute.get("/file"), r -> UiResponse.file("a.png", "image/png", 2,
                         () -> new ByteArrayInputStream(new byte[] {1, 2})).inline().cacheFor(Duration.ofHours(1)))
@@ -99,5 +102,12 @@ class UiEndpointRouterFunctionAnswerTest {
     @Test
     void readsAHeaderByANameInAnyCase() throws Exception {
         mvc.perform(get("/tag").header("If-None-Match", "\"7\"")).andExpect(content().string("\"7\" null"));
+    }
+
+    @Test
+    void answersOneHandlerAtEachOfItsPaths() throws Exception {
+        for (String path : List.of("/registry", "/registry/api")) {
+            mvc.perform(get(path)).andExpect(content().string("registries"));
+        }
     }
 }

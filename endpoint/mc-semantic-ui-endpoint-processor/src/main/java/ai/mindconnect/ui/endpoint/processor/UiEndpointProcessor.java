@@ -115,8 +115,15 @@ public final class UiEndpointProcessor extends AbstractProcessor {
         }
     }
 
-    private record Route(ExecutableElement method, String constant, String factory, String path,
+    /** @param others the paths after the first, answered by the same method; the routes class names none of them */
+    private record Route(ExecutableElement method, String constant, String factory, String path, List<String> others,
                          List<String> placeholders, List<Param> params, String wrap, String behavior) {
+
+        List<String> paths() {
+            var all = new ArrayList<String>(List.of(path));
+            all.addAll(others);
+            return all;
+        }
 
         boolean hasPayload() {
             return params.stream().anyMatch(p -> p.kind == Kind.BODY || p.kind == Kind.FORM);
@@ -168,11 +175,17 @@ public final class UiEndpointProcessor extends AbstractProcessor {
                 error(method, "Two endpoint methods are named '" + method.getSimpleName()
                         + "'; each needs its own name, because the route constant and the trigger method are named after it");
                 valid = false;
-            } else if (!addresses.add(route.factory + " " + route.path)) {
-                error(method, route.factory.toUpperCase() + " " + route.path + " is answered by two methods");
-                valid = false;
             } else {
-                routes.add(route);
+                String taken = null;
+                for (String path : route.paths()) {
+                    if (!addresses.add(route.factory + " " + path) && taken == null) taken = path;
+                }
+                if (taken != null) {
+                    error(method, route.factory.toUpperCase() + " " + taken + " is answered by two methods");
+                    valid = false;
+                } else {
+                    routes.add(route);
+                }
             }
         }
         if (valid) write(type, routes, routesPackage, stem);
@@ -180,7 +193,17 @@ public final class UiEndpointProcessor extends AbstractProcessor {
 
     private Route route(ExecutableElement method, String verb, String base) {
         AnnotationMirror annotation = mirror(method, verb);
-        String path = join(base, text(annotation, "value"));
+        List<String> paths = texts(annotation, "value").stream().map(value -> join(base, value)).toList();
+        if (paths.isEmpty()) {
+            error(method, "A route needs a path; @" + verb.substring(API.length()) + "({}) has none");
+            return null;
+        }
+        if (new HashSet<>(paths).size() < paths.size()) {
+            error(method, "The paths " + texts(annotation, "value") + " name one address twice: " + paths
+                    + ". A path is joined to the class's without a trailing slash, so \"\" and \"/\" are the same");
+            return null;
+        }
+        String path = paths.get(0);
         boolean ok = true;
         if (method.getModifiers().contains(Modifier.PRIVATE) || method.getModifiers().contains(Modifier.STATIC)) {
             error(method, "An endpoint method cannot be private or static");
@@ -197,10 +220,12 @@ public final class UiEndpointProcessor extends AbstractProcessor {
             ok = false;
         }
 
-        var placeholders = new ArrayList<String>();
-        for (String segment : path.split("/")) {
-            if (segment.length() > 2 && segment.startsWith("{") && segment.endsWith("}")) {
-                placeholders.add(segment.substring(1, segment.length() - 1));
+        var placeholders = placeholders(path);
+        for (String other : paths.subList(1, paths.size())) {
+            if (!new HashSet<>(placeholders(other)).equals(new HashSet<>(placeholders))) {
+                error(method, "Every path of a method has the same values: " + path + " has " + placeholders
+                        + ", " + other + " has " + placeholders(other));
+                ok = false;
             }
         }
 
@@ -236,7 +261,17 @@ public final class UiEndpointProcessor extends AbstractProcessor {
         }
         String behavior = stream ? ".streaming()" : download ? ".download()" : upload ? ".upload()" : "";
         return new Route(method, constant(method.getSimpleName().toString()), VERBS.get(verb), path,
-                placeholders, params, wrap, behavior);
+                paths.subList(1, paths.size()), placeholders, params, wrap, behavior);
+    }
+
+    private static List<String> placeholders(String path) {
+        var placeholders = new ArrayList<String>();
+        for (String segment : path.split("/")) {
+            if (segment.length() > 2 && segment.startsWith("{") && segment.endsWith("}")) {
+                placeholders.add(segment.substring(1, segment.length() - 1));
+            }
+        }
+        return placeholders;
     }
 
     private Param param(VariableElement variable, List<String> placeholders, String path) {
@@ -439,6 +474,7 @@ public final class UiEndpointProcessor extends AbstractProcessor {
         head.append("import ").append(API).append("UiEndpointBinding;\n");
         head.append("import ").append(API).append("UiEndpoints;\n");
         head.append("import ").append(API).append("UiResponse;\n");
+        if (routes.stream().anyMatch(route -> !route.others.isEmpty())) head.append("import ").append(API).append("UiRoute;\n");
         if (!routesPackage.equals(pkg)) head.append("import ").append(routesClass).append(";\n");
         head.append("\n");
         out = new StringBuilder();
@@ -458,6 +494,11 @@ public final class UiEndpointProcessor extends AbstractProcessor {
             String call = "target." + route.method.getSimpleName() + "(" + String.join(", ", arguments) + ")";
             out.append("            router.handle(").append(routesName).append('.').append(route.constant).append(", r -> ")
                     .append(String.format(route.wrap, call)).append(");\n");
+            for (String other : route.others) {
+                out.append("            router.handle(UiRoute.").append(route.factory).append("(\"").append(escape(other))
+                        .append("\")").append(route.behavior).append(", r -> ").append(String.format(route.wrap, call))
+                        .append(");\n");
+            }
         }
         out.append("        };\n    }\n");
         out.append("\n    @Override\n    public Class<").append(target).append("> type() {\n");

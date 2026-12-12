@@ -533,6 +533,34 @@ class UiEndpointProcessorTest {
                 endpoint("@UiGet UiPatch tag(@UiRequestHeader(\"X-N\") int n) { return null; }").replace("class A", "class B")));
     }
 
+    @Test
+    void answersOneMethodAtSeveralPathsAndNamesTheFirst(@TempDir Path out) throws Exception {
+        assertEquals(List.of(), compile(out, "demo.A", endpoint("""
+                @UiGet({"", "/api"}) UiPatch list() { return UiPatch.of().toast(UiToast.success("list")); }
+                @UiDelete({"/{id}", "/api/{id}"}) UiPatch delete(String id) { return UiPatch.of().toast(UiToast.success("delete " + id)); }
+                @UiGet(value = {"/export", "/api/export"}, download = true) UiResponse export() { return UiResponse.noContent(); }""")));
+        UiRouter bound = bind(out, "demo.A", "demo.ABinding");
+        assertEquals(List.of(UiRoute.get("/a"), UiRoute.get("/a/api"), UiRoute.delete("/a/{id}"), UiRoute.delete("/a/api/{id}"),
+                UiRoute.get("/a/export").download(), UiRoute.get("/a/api/export").download()), bound.routes());
+        assertEquals("list", toast(bound.dispatch(bound.find("GET", "/a/api").orElseThrow().build())));
+        assertEquals("delete 7", toast(bound.dispatch(bound.find("DELETE", "/a/api/7").orElseThrow().build())));
+        String routes = Files.readString(out.resolve("demo/ARoutes.java"));
+        assertTrue(routes.contains("LIST = UiRoute.get(\"/a\");") && !routes.contains("/a/api"), routes);
+    }
+
+    @Test
+    void reportsPathsThatCannotShareAMethod(@TempDir Path out) throws Exception {
+        assertEquals(List.of("The paths [, /] name one address twice: [/a, /a]. A path is joined to the class's without a"
+                + " trailing slash, so \"\" and \"/\" are the same"), compile(out, "demo.A",
+                endpoint("@UiGet({\"\", \"/\"}) UiPatch list() { return null; }")));
+        assertEquals(List.of("Every path of a method has the same values: /a/{id} has [id], /a/api has []"), compile(out, "demo.A",
+                endpoint("@UiGet({\"/{id}\", \"/api\"}) UiPatch one(String id) { return null; }")));
+        assertEquals(List.of("GET /a/api is answered by two methods"), compile(out, "demo.A", endpoint(
+                "@UiGet({\"\", \"/api\"}) UiPatch one() { return null; } @UiGet(\"/api\") UiPatch two() { return null; }")));
+        assertEquals(List.of("A route needs a path; @UiPost({}) has none"), compile(out, "demo.A",
+                endpoint("@UiPost({}) UiPatch save() { return null; }")));
+    }
+
     private static UiRouter bind(Path out, String endpoints, String binding) throws Exception {
         var loader = new URLClassLoader(new java.net.URL[] {out.toUri().toURL()}, UiEndpointProcessorTest.class.getClassLoader());
         Class<?> type = loader.loadClass(endpoints);

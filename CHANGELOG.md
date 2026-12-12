@@ -38,6 +38,11 @@ fresh empty one, so nothing has to be moved by hand at release time.
   the call, by a name in any case; an annotated endpoint asks for one with
   `@UiRequestHeader("If-None-Match") String` or `Optional<String>`. Both
   adapters pass every header on; a transport without headers gives none.
+- **Endpoints: several paths for one method.** `@UiGet({"", "/api"})` (and
+  the other verbs) answers the same call at each path; the generated routes
+  class names the first. The verb annotations' `value` is now a `String[]`:
+  `@UiGet("/x")` still compiles, code that reads `value()` by reflection gets
+  an array.
 
 ## [0.5.0] - 2026-12-11
 

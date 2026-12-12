@@ -218,6 +218,30 @@ UiResponse export() {
 }
 ```
 
+### One method, several paths
+
+A verb annotation takes more than one path. The method then answers the same
+call at each of them, as a screen that is loaded at its own address and
+redrawn by the SPA from an `/api` twin:
+
+```java
+@UiEndpoint("/registry")
+public class RegistryEndpoints {
+
+    @UiGet({"", "/api"})
+    UiPage list() { ... }
+
+    @UiDelete({"/{id}", "/api/{id}"})
+    UiPatch delete(String id) { ... }
+}
+```
+
+Every path is joined to the class's, and every path of a method has the same
+`{values}`. The routes class names the first path only: `RegistryRoutes.LIST`
+is `GET /registry`, and the trigger methods build that address; the binding
+answers all of them. A path is joined without a trailing slash, so `""` and
+`"/"` are one address and cannot both be given.
+
 ### Host values
 
 Some values only the host knows: who is calling, which tenant. The host puts
@@ -381,13 +405,16 @@ Mistakes surface when you compile, on the method or parameter concerned:
   `@UiPath` with it; a `@UiPath` that names a value the path does not have
 - a `@UiQuery` that is both required and has a fallback, or a fallback that
   does not read as the parameter's number type
-- `@UiUploaded` on something that is not an uploaded file
+- `@UiUploaded` on something that is not an uploaded file, `@UiRequestHeader`
+  on something that is not a `String` or `Optional<String>`
 - a parameter the processor cannot place: a `String` or number that is neither
   in the path nor annotated
 - more than one parameter that would be read from the body
 - a return type other than the four above
 - the same verb and path on two methods, or two endpoint methods with the same
   name (the constant and the trigger method are named after it)
+- two paths of one method that name the same address, or that do not have the
+  same `{values}`
 - a private or static endpoint method
 
 Endpoint methods can be package-private: the generated class lives in the same

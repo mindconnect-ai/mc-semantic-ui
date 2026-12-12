@@ -34,6 +34,9 @@ class UiHttpServerAnswerTest {
                 .handle(UiRoute.delete("/streams/{id}"), r -> UiResponse.noContent())
                 .handle(UiRoute.get("/streams"), r -> UiResponse.json(List.of(Map.of("channelId", "c1"))))
                 .handle(UiRoute.get("/prices"), r -> UiResponse.json(node))
+                // What the processor writes for @UiGet({"", "/api"}) on @UiEndpoint("/registry").
+                .handle(UiRoute.get("/registry"), r -> UiResponse.text("registries"))
+                .handle(UiRoute.get("/registry/api"), r -> UiResponse.text("registries"))
                 .handle(UiRoute.get("/tag"), r -> UiResponse.text(r.header("if-none-match") + " " + r.header("X-Missing")))
                 .handle(UiRoute.get("/file"), r -> UiResponse.file("a.png", "image/png", 2,
                         () -> new ByteArrayInputStream(new byte[] {1, 2})).inline().cacheFor(Duration.ofHours(1)))
@@ -98,5 +101,12 @@ class UiHttpServerAnswerTest {
     @Test
     void readsAHeaderByANameInAnyCase() throws Exception {
         assertEquals("\"7\" null", send(to("/tag").header("If-None-Match", "\"7\"")).body());
+    }
+
+    @Test
+    void answersOneHandlerAtEachOfItsPaths() throws Exception {
+        for (String path : List.of("/registry", "/registry/api")) {
+            assertEquals("registries", send(to(path)).body());
+        }
     }
 }
