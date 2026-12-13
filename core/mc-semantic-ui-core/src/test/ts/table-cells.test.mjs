@@ -71,7 +71,8 @@ describe("node cells", () => {
         renderer.seedModels(model);
         const wrapper = fakeElement();
         wrapper.getAttribute = (name) => name === "data-node" ? JSON.stringify(model) : null;
-        const row = fakeElement();
+        wrapper.setAttribute = () => { };
+        const row = { ...fakeElement(), children: [] };
         row.closest = (selector) => selector === '[data-sui="table"][data-node]' ? wrapper : null;
         globalThis.document = { getElementById: () => row };
         globalThis.requestAnimationFrame = () => 0;
@@ -79,8 +80,8 @@ describe("node cells", () => {
 
         renderer.applyPatch({ patches: [{ op: "MERGE", targetId: "p2", attributes: { cells: null } }] });
 
-        assert.match(wrapper.outerHTML, />Trail</);
-        assert.match(wrapper.outerHTML, /open p2/);
-        assert.doesNotMatch(wrapper.outerHTML, /<input/);
+        assert.match(row.outerHTML, />Trail</);
+        assert.match(row.outerHTML, /open p2/);
+        assert.doesNotMatch(row.outerHTML, /<input/);
     });
 });

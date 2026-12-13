@@ -1,4 +1,4 @@
-import type { UiAction, UiNode, UiTable, UiTrigger } from "../model.js";
+import type { UiAction, UiNode, UiTable, UiTableRow, UiTrigger } from "../model.js";
 import type { OutlineHandler, OutlineItemSpec, SnapshotColumn } from "../snapshot.js";
 import { escapeHtml, encodeTrigger, type SuiRenderer } from "../renderer.js";
 import { cls, evt } from "./util.js";
@@ -10,11 +10,6 @@ export function renderTable(node: UiTable, r: SuiRenderer): string {
     const rows = node.rows || [];
     const rowActions = node.rowActions || [];
     const selectMode = node.selectMode ?? "NONE";
-    // All selection inputs in a table share one name so the surrounding
-    // form submits "<table.id>__selection=<row.id>" for SINGLE, or repeated
-    // entries for MULTI. The wrapper-form is the caller's responsibility.
-    const selectionName = `${node.id}__selection`;
-    const selectedIds = new Set<string>(node.selectedRowIds ?? []);
 
     // <th> for the selection column gets no header label by convention.
     const selectionTh = selectMode !== "NONE" ? `<th class="sui-table-selection"></th>` : "";
@@ -27,60 +22,12 @@ export function renderTable(node: UiTable, r: SuiRenderer): string {
         return `<th${idAttr}${sortAttrs(node, c)}>${sortControl(node, c)}</th>`;
     }).join("") + (rowActions.length ? "<th></th>" : "");
 
-    const tbody = rows.map(row => {
-        const data = row.data ?? {};
-        const isSelected = node.selectedRowId != null && row.id === node.selectedRowId;
-        // Substitution context for cellTemplate: row data plus row.id as {id}.
-        const ctx: Record<string, unknown> = { ...data, id: row.id ?? data["id"] };
-        const rowSuffix = String(row.id ?? data["id"] ?? "");
-        // Optional leading selection cell (radio/checkbox).
-        const rowKey = String(row.id ?? data["id"] ?? "");
-        const checked = selectedIds.has(rowKey) ? " checked" : "";
-        const selectionCell = selectMode === "SINGLE"
-            ? `<td class="sui-table-selection"><input type="radio" name="${escapeHtml(selectionName)}" value="${escapeHtml(rowKey)}"${checked}></td>`
-            : selectMode === "MULTI"
-            ? `<td class="sui-table-selection"><input type="checkbox" name="${escapeHtml(selectionName)}" value="${escapeHtml(rowKey)}"${checked}></td>`
-            : "";
-        const cells = cols.map(c => {
-            const key = c.dataKey ?? c.id;
-            // data-label lets the stacked-card mobile layout show "Column: value".
-            const label = c.label ? ` data-label="${escapeHtml(c.label)}"` : "";
-            // A node the row put into this cell wins over value and template.
-            const cellNode = row.cells?.[key];
-            if (cellNode) return `<td${label}>${r.render(cellNode)}</td>`;
-            if (c.cellTemplate) {
-                // Clone, substitute, suffix ids, then dispatch through the
-                // renderer so handlers (link, action, text, …) take over.
-                const cloned = substituteCellTemplate(c.cellTemplate, ctx, rowSuffix);
-                return `<td${label}>${r.render(cloned)}</td>`;
-            }
-            const v = data[key];
-            return `<td${label}>${v != null ? escapeHtml(v) : ""}</td>`;
-        }).join("");
-        // Row-actions get a context object that surfaces both the row's own
-        // {@code id} (UiNode-level) and its {@code data} map — that way the
-        // {id} substitution in trigger templates works whether the id was
-        // promoted to the UiRow or lives in row.data.
-        const rowCtx: Record<string, unknown> = { ...data, id: row.id ?? data["id"] };
-        const actionCells = rowActions.length
-            ? `<td class="sui-table-row-actions">${renderRowActions(rowActions, rowCtx, r)}</td>`
-            : "";
-        // <tr id="..."> so the editor's selection-by-id mechanism can address
-        // the row directly — same reason <th> got an id above.
-        const idAttr = row.id ? ` id="${escapeHtml(row.id)}"` : "";
-        const rowCls = isSelected ? ' class="sui-row--selected" data-selected="true"' : "";
-        return `<tr${idAttr}${rowCls}>${selectionCell}${cells}${actionCells}</tr>`;
-    }).join("");
-
-    const colCount = cols.length + (rowActions.length ? 1 : 0) + (selectMode !== "NONE" ? 1 : 0);
-    const emptyRow = rows.length === 0
-        ? `<tr><td colspan="${colCount}" class="sui-table-empty">No rows.</td></tr>`
-        : "";
+    const tbody = rows.length === 0 ? renderEmptyTableRow(node) : rows.map(row => renderTableRow(node, row, r)).join("");
 
     // The table carries its own serialised model so the patch pipeline can
-    // treat row/column patches as model updates: REPLACE/REMOVE a <tr>/<th>
-    // (or APPEND a row) edits this JSON and re-renders the whole table —
-    // the only way a single column swap can update every cell consistently.
+    // treat row/column patches as model updates: a row patch edits this JSON
+    // and redraws that row (see renderTableRow), a column patch redraws the
+    // table — the only way a column swap can update every cell consistently.
     // Same data-node convention as renderForm.
     const nodeJson = escapeHtml(JSON.stringify(node));
     const stackCls = node.stackOnMobile ? "sui-table sui-table--stack" : "sui-table";
@@ -105,11 +52,75 @@ export function renderTable(node: UiTable, r: SuiRenderer): string {
         <div class="${scrollCls}"${scrollStyle}>
         <table>
             <thead><tr>${thead}</tr></thead>
-            <tbody>${tbody}${emptyRow}</tbody>
+            <tbody>${tbody}</tbody>
         </table>
         </div>
         ${node.pagination ? renderPagination(node.pagination) : ""}
     </div>`;
+}
+
+/**
+ * One row of {@code table} as its {@code <tr>}: the open tag and each cell
+ * ({@code <td>…</td>}, the selection and row-action cells included), in
+ * order. The table draws its rows with it, and a row patch draws one row with
+ * it and replaces only the cells that came out different.
+ */
+export function tableRowParts(table: UiTable, row: UiTableRow, r: SuiRenderer): { open: string; cells: string[] } {
+    const cols = table.columns || [];
+    const rowActions = table.rowActions || [];
+    const selectMode = table.selectMode ?? "NONE";
+    const data = row.data ?? {};
+    const isSelected = table.selectedRowId != null && row.id === table.selectedRowId;
+    // Substitution context for cellTemplate and row actions: row data plus
+    // row.id as {id}, whether the id was promoted to the UiRow or lives in data.
+    const ctx: Record<string, unknown> = { ...data, id: row.id ?? data["id"] };
+    const rowKey = String(row.id ?? data["id"] ?? "");
+    const cells: string[] = [];
+    // Optional leading selection cell (radio/checkbox). All selection inputs
+    // in a table share one name so the surrounding form submits
+    // "<table.id>__selection=<row.id>" for SINGLE, or repeated entries for MULTI.
+    if (selectMode !== "NONE") {
+        const selectionName = `${table.id}__selection`;
+        const checked = (table.selectedRowIds ?? []).includes(rowKey) ? " checked" : "";
+        const inputType = selectMode === "SINGLE" ? "radio" : "checkbox";
+        cells.push(`<td class="sui-table-selection"><input type="${inputType}" name="${escapeHtml(selectionName)}" value="${escapeHtml(rowKey)}"${checked}></td>`);
+    }
+    for (const c of cols) {
+        const key = c.dataKey ?? c.id;
+        // data-label lets the stacked-card mobile layout show "Column: value".
+        const label = c.label ? ` data-label="${escapeHtml(c.label)}"` : "";
+        // A node the row put into this cell wins over value and template.
+        const cellNode = row.cells?.[key];
+        if (cellNode) {
+            cells.push(`<td${label}>${r.render(cellNode)}</td>`);
+        } else if (c.cellTemplate) {
+            // Clone, substitute, suffix ids, then dispatch through the
+            // renderer so handlers (link, action, text, …) take over.
+            cells.push(`<td${label}>${r.render(substituteCellTemplate(c.cellTemplate, ctx, rowKey))}</td>`);
+        } else {
+            const v = data[key];
+            cells.push(`<td${label}>${v != null ? escapeHtml(v) : ""}</td>`);
+        }
+    }
+    if (rowActions.length) cells.push(`<td class="sui-table-row-actions">${renderRowActions(rowActions, ctx, r)}</td>`);
+    // <tr id="..."> so a patch and the editor's selection-by-id mechanism can
+    // address the row directly — same reason <th> got an id above.
+    const idAttr = row.id ? ` id="${escapeHtml(row.id)}"` : "";
+    const rowCls = isSelected ? ' class="sui-row--selected" data-selected="true"' : "";
+    return { open: `<tr${idAttr}${rowCls}>`, cells };
+}
+
+/** One row of {@code table} as its {@code <tr>}. */
+export function renderTableRow(table: UiTable, row: UiTableRow, r: SuiRenderer): string {
+    const { open, cells } = tableRowParts(table, row, r);
+    return `${open}${cells.join("")}</tr>`;
+}
+
+/** The placeholder row a table without rows shows. */
+export function renderEmptyTableRow(table: UiTable): string {
+    const colCount = (table.columns || []).length + ((table.rowActions || []).length ? 1 : 0)
+        + ((table.selectMode ?? "NONE") !== "NONE" ? 1 : 0);
+    return `<tr><td colspan="${colCount}" class="sui-table-empty">No rows.</td></tr>`;
 }
 
 /** `aria-sort` + a marker class for the currently sorted column. */

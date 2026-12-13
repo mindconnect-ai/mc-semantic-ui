@@ -159,6 +159,9 @@ fresh empty one, so nothing has to be moved by hand at release time.
 
 ### Fixed
 
+- **A patch to a table row redraws that row only.** It used to redraw the
+  whole table, which reset what the user had typed into a row being edited
+  (bar the focused field) whenever another row changed or rows were loaded.
 - **Server-sorted table headers work without JavaScript.** With a
   `sortTrigger`, the SSR header was a `<button type="button">` that did
   nothing until the SPA loaded; it is now a link (GET) or a one-button form.
