@@ -78,6 +78,9 @@ fresh empty one, so nothing has to be moved by hand at release time.
   `FormState` that keeps what the user typed.
 - **Stateful tables.** `on(table).sort(e -> …)` binds a table's sortable
   headers; the handler reads `e.sortColumn()` and `e.sortDirection()`.
+  `TableBinding` declares a table's columns once and renders it from a
+  `TableDataSource` asked for one page at a time, with pagination or a "Load
+  more" button, sorting bound and page and sort in a small `TableState`.
 - **`UiPage.requestHeaders`.** Headers the browser client sends with every
   request a trigger on the page fires to its own origin; an answer carrying
   one replaces its value, the next page replaces the set. While a page carries

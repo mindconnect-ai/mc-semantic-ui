@@ -146,6 +146,23 @@ public abstract class SuiStatefulPart<S> {
         return form.error(state.formError());
     }
 
+    // ── tables ─────────────────────────────────────────────────────────────
+
+    /**
+     * A table with the columns of {@code binding} and the rows {@code source}
+     * has for {@code state}'s page and sort; page and sort listeners are
+     * bound and update {@code state}. Ids go through {@link #id(String)}, so
+     * the table works in a component as in a view. Add actions and row
+     * actions to {@link BoundTable#table()}; place {@link BoundTable#node()}.
+     */
+    protected final <T> BoundTable table(String localId, TableBinding<T> binding, TableState state,
+                                         TableDataSource<T> source) {
+        requireRendering();
+        Objects.requireNonNull(state, "a bound table needs its TableState — create it in the state before rendering");
+        Objects.requireNonNull(source, "source");
+        return binding.render(this, localId, state, source);
+    }
+
     // ── render-time declarations ───────────────────────────────────────────
 
     /**
