@@ -143,7 +143,9 @@ the bus fires its triggers one after the other, so a second click goes out with
 what the first click's answer left. A server-rendered page that the SPA takes
 over hands its set over in `<script type="application/json"
 id="sui-request-headers">`, written by `SuiHtmlDocument` next to the model. The
-JavaFX client does not send them.
+JavaFX client does not send them. Its `activeStreams` ride along the same
+way, in `<script type="application/json" id="sui-active-streams">`, and the
+bus opens them when it takes the page over.
 
 ## See also
 

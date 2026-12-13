@@ -197,6 +197,14 @@ public class SuiFxEventBus {
                 reportError(e);
             }
         });
+        // A trigger event asks the client to fire a trigger, as a click would.
+        onStreamEvent("trigger", (data, handle) -> {
+            try {
+                dispatch(mapper.readValue(data, UiTrigger.class), null, null);
+            } catch (Exception e) {
+                reportError(e);
+            }
+        });
         // The overlay is both the host and the toast/busy surface, so if the
         // renderer is already attached to one, wire it up with no extra call.
         if (renderer.host() != null) setOverlay(renderer.host());

@@ -86,6 +86,14 @@ fresh empty one, so nothing has to be moved by hand at release time.
 - **A table cell can hold a node.** `UiRow.cells` (`row.cell(dataKey, node)`)
   shows a node — a field, buttons — in one cell of one row instead of its
   value, ahead of the column's `cellTemplate`; in the browser, SSR and JavaFX.
+- **A stream can ask the page to fetch.** A `trigger` event on an SSE stream
+  carries a `UiTrigger` that the browser client fires through `dispatch`, as a
+  click would — request headers, trigger queue and answer handling included —
+  and the JavaFX client fires too; it needs no target element. Send one with
+  `UiEventSink.trigger(uiTrigger)`.
+- **A server-rendered page opens its streams.** `SuiHtmlDocument` writes a
+  hybrid page's `activeStreams` into `#sui-active-streams`, and the bus opens
+  them when it takes the page over; before, only a page the bus fetched did.
 - **`UiPage.requestHeaders`.** Headers the browser client sends with every
   request a trigger on the page fires to its own origin; an answer carrying
   one replaces its value, the next page replaces the set. While a page carries

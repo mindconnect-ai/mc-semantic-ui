@@ -385,6 +385,7 @@ export class SuiEventBus {
         this.registerDefaultBehaviors();
         this.seedModelsFromDocument();
         this.seedRequestHeadersFromDocument();
+        this.seedActiveStreamsFromDocument();
         // A MERGE re-renders its target from the model; this is how it learns
         // what the user has entered since, so the re-render keeps it. Optional
         // call: a bus may be handed a renderer stand-in without the method.
@@ -408,6 +409,16 @@ export class SuiEventBus {
         this.onStreamEvent("patch", (data) => {
             try { this.renderer.applyPatch(JSON.parse(data)); }
             catch (err) { console.error("SuiEventBus: patch parse error", err, data); }
+        });
+        // A trigger event is the server asking the page to fire a trigger, as
+        // a click would: through dispatch, so the page's request headers, its
+        // trigger queue and the answer's handling all apply. Awaited, so the
+        // triggers of one stream go out one after the other.
+        this.onStreamEvent(TRIGGER_EVENT, async (data) => {
+            let trigger: UiTrigger;
+            try { trigger = JSON.parse(data); }
+            catch (err) { console.error("SuiEventBus: trigger parse error", err, data); return; }
+            await this.dispatch(trigger);
         });
     }
 
@@ -995,7 +1006,9 @@ export class SuiEventBus {
      * started, which no page lists, still lands in its target whenever that
      * target is on screen.
      */
-    private canReceive(handle: StreamHandle): boolean {
+    private canReceive(handle: StreamHandle, eventName: string): boolean {
+        // A trigger lands in no element: firing it is the bus's own business.
+        if (eventName === TRIGGER_EVENT) return true;
         return this.findStreamTarget(handle.channelId) != null;
     }
 
@@ -1010,7 +1023,7 @@ export class SuiEventBus {
         if (this.flushing.has(handle)) return;
         this.flushing.add(handle);
         try {
-            while (handle.bufferedEvents.length > 0 && this.canReceive(handle)) {
+            while (handle.bufferedEvents.length > 0 && this.canReceive(handle, handle.bufferedEvents[0].event)) {
                 const next = handle.bufferedEvents[0];
                 if (!await this.deliver(next.event, next.data, this.syntheticReplayContext(handle))) return;
                 handle.bufferedEvents.shift();
@@ -1230,6 +1243,26 @@ export class SuiEventBus {
         } catch (err) {
             console.warn("SuiEventBus: could not read the page's request headers", err);
         }
+    }
+
+    /**
+     * Opens the streams a server-rendered page names in
+     * `<script type="application/json" id="sui-active-streams">` — what
+     * {@link #applyPage} does for a page the bus fetched. On the next
+     * microtask, so a fetcher the application sets right after constructing
+     * the bus is the one the streams go out with.
+     */
+    private seedActiveStreamsFromDocument(): void {
+        const json = document.getElementById("sui-active-streams")?.textContent;
+        if (!json) return;
+        let entries: NonNullable<UiPage["activeStreams"]>;
+        try {
+            entries = JSON.parse(json);
+        } catch (err) {
+            console.warn("SuiEventBus: could not read the page's active streams", err);
+            return;
+        }
+        if (Array.isArray(entries) && entries.length > 0) queueMicrotask(() => this.reconnectMissingStreams(entries));
     }
 
     private ensureDialogHost(): HTMLElement {
@@ -2563,9 +2596,9 @@ export class SuiEventBus {
     private async dispatchStreamEvent(eventName: string, data: string,
                                       ctx: BehaviorContext,
                                       handle: StreamHandle): Promise<void> {
-        if (this.canReceive(handle)) await this.flushBuffered(handle);
+        if (handle.bufferedEvents.length > 0) await this.flushBuffered(handle);
         // Not deliverable, or older events still waiting: queue, keep order.
-        if (!this.canReceive(handle) || handle.bufferedEvents.length > 0) {
+        if (!this.canReceive(handle, eventName) || handle.bufferedEvents.length > 0) {
             handle.bufferedEvents.push({ event: eventName, data });
             return;
         }
@@ -2614,6 +2647,13 @@ function applyResponseItem(body: unknown, fallbackHref: string | undefined, bus:
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+/**
+ * The stream event whose data is a {@link UiTrigger} the bus fires through
+ * {@link SuiEventBus#dispatch}: "fetch what changed" from a server that
+ * only knows that something did. Needs no target element.
+ */
+export const TRIGGER_EVENT = "trigger";
 
 /** A copy of {@code headers} when it names any, else null. */
 function nonEmptyHeaders(headers: Record<string, string> | null | undefined): Record<string, string> | null {

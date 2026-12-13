@@ -14,6 +14,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -108,6 +109,19 @@ class UiPageModelSeedTest {
                 "<script type=\"application/json\" id=\"sui-request-headers\">{\"X-Token\":\"abc.def\"}</script>"));
         assertFalse(render(page, null).contains("sui-request-headers"));
         assertFalse(render(pageSaying("hello"), "/sui/bootstrap.js").contains("sui-request-headers"));
+    }
+
+    @Test
+    void aHybridPageParksItsActiveStreamsForTheClient() throws Exception {
+        var page = pageSaying("hello");
+        page.setActiveStreams(List.of(UiPage.ActiveStream.of("chan-7", "/chat/7/resume", null, "/chat/7")));
+
+        assertTrue(render(page, "/sui/bootstrap.js").contains(
+                "<script type=\"application/json\" id=\"sui-active-streams\">"
+                        + "[{\"channelId\":\"chan-7\",\"resumeUrl\":\"/chat/7/resume\",\"returnHref\":\"/chat/7\"}]"
+                        + "</script>"));
+        assertFalse(render(page, null).contains("sui-active-streams"));
+        assertFalse(render(pageSaying("hello"), "/sui/bootstrap.js").contains("sui-active-streams"));
     }
 
     /** The smallest RequestAttributes the converter's three lookups need. */

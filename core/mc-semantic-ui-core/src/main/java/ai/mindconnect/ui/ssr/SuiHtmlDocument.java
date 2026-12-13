@@ -22,6 +22,8 @@ public final class SuiHtmlDocument {
     public static final String MODEL_ELEMENT_ID = "sui-model";
     /** Element the hybrid document parks the page's request headers in. */
     public static final String REQUEST_HEADERS_ELEMENT_ID = "sui-request-headers";
+    /** Element the hybrid document parks the page's active streams in. */
+    public static final String ACTIVE_STREAMS_ELEMENT_ID = "sui-active-streams";
 
     private static final String THEME_LIGHT = "light";
     private static final String THEME_SBB   = "sbb";
@@ -71,7 +73,8 @@ public final class SuiHtmlDocument {
         String scriptTag = bootstrapUrl == null
                 ? SSR_AUTO_WIRING_SCRIPT
                 : "<script type=\"module\" src=\"" + escapeAttr(bootstrapUrl) + "\"></script>";
-        String model = bootstrapUrl == null ? "" : renderModel(page) + renderRequestHeaders(page);
+        String model = bootstrapUrl == null ? "" : renderModel(page) + renderRequestHeaders(page)
+                + renderActiveStreams(page);
 
         return "<!DOCTYPE html>\n<html class=\"sui-theme-" + theme + "\"><head><meta charset=\"UTF-8\">"
                 + themeStylesheets(theme)
@@ -132,6 +135,22 @@ public final class SuiHtmlDocument {
         try {
             return "<script type=\"application/json\" id=\"" + REQUEST_HEADERS_ELEMENT_ID + "\">"
                     + mapper.writeValueAsString(page.getRequestHeaders()).replace("</", "<\\/")
+                    + "</script>";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * Emits {@link UiPage#getActiveStreams()} for the SPA to open: a page the
+     * client fetched opens them when it is applied, and a server-rendered one
+     * is never applied, so they ride in the document, like the model.
+     */
+    private String renderActiveStreams(UiPage page) {
+        if (page.getActiveStreams() == null || page.getActiveStreams().isEmpty()) return "";
+        try {
+            return "<script type=\"application/json\" id=\"" + ACTIVE_STREAMS_ELEMENT_ID + "\">"
+                    + mapper.writeValueAsString(page.getActiveStreams()).replace("</", "<\\/")
                     + "</script>";
         } catch (Exception e) {
             return "";
