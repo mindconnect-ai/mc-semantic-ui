@@ -135,6 +135,7 @@ route and says so in a toast.
 | `on(node).click(h)` | Also `.dblClick`, `.change`, `.input`, `.hover`, `.leave`. Returns the node, so it chains into the builders. |
 | `onRow(action).click(h)` | Table row action; `e.rowId()` is the row. |
 | `on(table).page(h)` | Pagination; `e.intValue("page", 1)` is the target page. Call `table.paginate(...)` first. |
+| `on(table).sort(h)` | Sortable headers; `e.sortColumn()` and `e.sortDirection()` are what the header asks for. |
 | `on(upload).upload(h)` | `UiUpload` drop zone or `FILE` field; `e.attachments()` has the files. |
 | `on(drawer).close(h)` / `.stateChange(h)` | `UiDrawer`; `e.value("state")` is `OPEN`, `MINIMIZED` or `CLOSED`. `on(group).activeChange(h)` for a `UiDrawerGroup`, `e.value("drawer")` is the drawer in front. |
 | `on(node).payload("other-form").click(h)` | Send another node's form values instead of the enclosing form's. |
@@ -211,6 +212,52 @@ in the browser's own format; rules are `required`, `min`/`max`,
 `minLength`/`maxLength`, `pattern` and `check(predicate, message)`. Inside
 a component the ids are namespaced like any other, so the same form can sit
 on a page twice.
+
+## Tables
+
+A `TableBinding` declares a table once — columns with name, label, how to
+read the cell and whether it sorts, and the row id — and renders it from a
+data source that is asked only for the rows on screen. Page, sort and the row
+being edited live in a small `TableState`; the rows never go into the state.
+
+```java
+static final TableBinding<Product> PRODUCT_TABLE = TableBinding.of(p -> p.id().toString(),
+        TableColumn.of("sku", "SKU", Product::sku).sortable(),
+        TableColumn.editable(NAME).sortable(),                  // a FormField: edited in the row
+        TableColumn.editable(PRICE).sortable())
+    .pageSize(8).loadMore();                                    // leave loadMore() out for pages
+
+// State has `TableState table = new TableState()`
+BoundTable products = table("products", PRODUCT_TABLE, s.table, (offset, limit, sort) ->
+        new TableDataSource.Page<>(repo.find(sort, offset, limit), repo.count()))
+    .onRowSave((rowId, v) -> repo.update(rowId, v.get(NAME), v.get(PRICE)));
+products.table().rowAction(onRow(UiAction.danger("delete", "Delete")).click(e -> repo.delete(e.rowId())));
+page.child(products.node());
+```
+
+- **Sorting.** A sortable header sends its column and the next direction —
+  the sorted one flips —; the table goes back to page 1 and shows the marker.
+  The source gets a `TableSort` (`null` while unsorted).
+- **Data source.** `(offset, limit, sort) → items + total`, asked once per
+  render. With pages it is the page shown; the pagination footer appears
+  once there is more than one page.
+- **Load more.** With `loadMore()` a button below the table asks for one page
+  more; the source is asked for everything loaded so far, and the patch
+  appends only the new rows. Place `node()` — table and button. Loading on
+  scroll would need a scroll trigger in the core client, which it does not
+  have yet.
+- **Editing in the row.** An editable column names its `FormField`. *Edit*
+  turns that row's editable cells into the fields; *Save* checks and converts
+  like a `FormBinding` — errors under the field in the cell, input kept —
+  and hands the typed values and the row id to `onRowSave`; *Cancel*
+  restores the row. One row at a time: editing another row, sorting or
+  paging drops unsaved input. Entering and leaving edit mode is a `MERGE` of
+  that row only. A save handler keeps the row in edit mode by putting a
+  message into `s.table.rowForm()`.
+- **Limits.** Row ids are page-wide: two tables with the same items need
+  different row ids. Editing in a row needs the SPA — a `<form>` cannot span
+  a table row's cells, so without JavaScript use a binding without editable
+  columns; sorting, paging and *Load more* work without JavaScript.
 
 ## Without JavaScript
 
@@ -292,4 +339,4 @@ listeners are re-bound rather than serialised, and the same view is also a
 no-JS site.
 
 Not in this version: a persistent store (JDBC is next), server-initiated push
-over SSE, and a binder for column sorting.
+over SSE, and loading table rows on scroll.

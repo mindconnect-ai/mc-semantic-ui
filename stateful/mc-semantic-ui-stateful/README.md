@@ -85,6 +85,7 @@ SSR on Spring, `UiHttpServer.Builder#html` or a `UiAppShell` on the JDK.
 | `on(node).click(h)` / `.change(h)` / `.input(h)` / `.dblClick(h)` / `.hover(h)` / `.leave(h)` | Binds a listener, returns the node. Two events on one node: call `on()` twice. |
 | `onRow(action).click(h)` | For a table row action; the handler gets the row through `e.rowId()`. |
 | `on(table).page(h)` | For a paginated table; `e.intValue("page", 1)` is the target page. |
+| `on(table).sort(h)` | For a table with sortable columns; `e.sortColumn()` and `e.sortDirection()` are what the header asks for. |
 | `on(upload).upload(h)` | For a `UiUpload` or a `FILE` field; files arrive as `e.attachments()`. |
 | `on(drawer).close(h)` / `.stateChange(h)`, `on(drawerGroup).activeChange(h)` | Drawer events; `e.value("state")` is the new state, `e.value("drawer")` the drawer brought to the front. |
 | `on(node).payload("form-id").click(h)` | Sends another node's form values instead of the enclosing form's. |
@@ -94,6 +95,7 @@ SSR on Spring, `UiHttpServer.Builder#html` or a `UiAppShell` on the JDK.
 | `context()` | The instance's id, route and address, and `request()` — the call being answered, for a cookie or a host value. |
 | `child(name, state, component)` | In `render`: renders a `SuiComponent` here, returns its tree. |
 | `form(id, binding, formState)` | In `render`: a `UiForm` with the fields of a `FormBinding`, see [Forms](#forms). |
+| `table(id, binding, tableState, source)` | In `render`: a `UiTable` from a `TableBinding` and a data source, see [Tables](#tables). |
 | `id("save")` | The page-wide id for a local one; in a component `"editor.save"`. |
 
 `UiEvent` carries `nodeId()`, `event()`, `rowId()`, the harvested form as
@@ -189,6 +191,70 @@ public static class State { UUID productId; FormState form; }   // opened with f
 - Two bound forms on one page need different field names; the same form
   twice goes into a component each.
 
+## Tables
+
+A `TableBinding` declares a table once — the columns with name, label, how to
+read the cell, whether it sorts, and the row id — and renders it from a data
+source that is asked for **exactly the rows on screen**, with pagination or a
+"Load more" button, sorting bound, and rows edited in place:
+
+```java
+static final TableBinding<Product> PRODUCT_TABLE = TableBinding.of(p -> p.id().toString(),
+        TableColumn.of("sku", "SKU", Product::sku).sortable(),
+        TableColumn.editable(ProductEditor.NAME).sortable(),           // a FormField: edited in the row
+        TableColumn.editable(ProductEditor.PRICE).sortable(),
+        TableColumn.of("active", "Active", Product::active).format(a -> a ? "yes" : "no"))
+    .pageSize(8).loadMore();                                           // or pages: leave loadMore() out
+
+public static class State { String query = ""; TableState table = new TableState(); }
+
+@Override protected UiNode render(State s) {
+    BoundTable products = table("products", PRODUCT_TABLE, s.table, (offset, limit, sort) ->
+            new TableDataSource.Page<>(repo.find(s.query, sort, offset, limit), repo.count(s.query)))
+        .onRowSave((rowId, v) -> repo.rename(rowId, v.get(ProductEditor.NAME), v.get(ProductEditor.PRICE)));
+    products.table().setTitle("Products (" + products.total() + ")");
+    products.table().rowAction(onRow(UiAction.danger("delete", "Delete")).click(e -> repo.delete(e.rowId())));
+    return UiStack.of("page").child(products.node());
+}
+```
+
+- **`TableState`** is what lives in your state: page, sort, and the row being
+  edited with its `FormState` — `{"page":2,"sortColumn":"price","sortDirection":"DESC"}`.
+  Never the rows. After a search, `s.table.page(1).stopEditing()`.
+- **The source** gets `offset`, `limit` and a `TableSort` (`null` while
+  unsorted; `sort.column()` is a column's name, `sort.descending()`) and
+  returns the items and the total. It is asked once per render — an event
+  renders twice (once with the old state to bind the listeners, once after
+  the handler), so twice per event.
+- **Sorting** — a click on a sortable header sends the column and the next
+  direction (the header flips the sorted one), the state goes back to page 1,
+  and the table shows the marker. Hand-built tables use `on(table).sort(...)`.
+- **Pages or "Load more"** — with pages, `paginate` and `on(table).page` are
+  done for you (no footer while everything fits one page). With `loadMore()`
+  a button below the table asks for one page more each time; the source is
+  asked for everything loaded so far, and the patch only `APPEND`s the new
+  rows. Place `node()` — the table and the button — rather than `table()`.
+- **Your own additions** go onto `table()`: actions, row actions with
+  `onRow`, a selection mode, `maxHeight`. Several tables on a page need
+  different ids; in a component they are namespaced like everything else.
+  Row ids are page-wide too: two tables showing the same items need
+  different row ids.
+- **Editing in the row** — a column made with `TableColumn.editable(field)`
+  adds an *Edit* button to every row. It turns that row's editable cells
+  into the fields — same kinds, rules, conversion and messages as a
+  `FormBinding` — with *Save* and *Cancel*. Errors show under the field in
+  the cell and the input stays; a valid save calls `onRowSave(rowId, values)`
+  and the row leaves edit mode, unless the handler put a message into
+  `s.table.rowForm()` (`fieldError("name", "Taken.")`). *Cancel* restores
+  the row. One row at a time: *Edit* on another row drops what was typed in
+  the first, and so do sorting and paging. Entering and leaving edit mode is
+  a `MERGE` of that row only. Several rows at once would need one `FormState`
+  per row id and field ids that carry the row.
+- **Without JavaScript** sorting, paging and *Load more* work (links and
+  one-button forms). Editing in the row needs the SPA: a `<form>` cannot span
+  the cells of a table row, so a no-JS *Save* would post nothing. Use a
+  binding without editable columns there, as the demo does.
+
 ## Configuration
 
 `SuiViewSettings`, passed to `new SuiViewEndpoint(settings, store, mapper)`:
@@ -244,7 +310,8 @@ the `UiSession` for anonymous users) and cannot be reached by anyone else.
 - No server-initiated push; a change made elsewhere shows on the next event.
 - The JavaFX client does not apply patches to list items or table rows yet
   (they are not in its id index); the browser client does.
-- Sorting a table by column has no binder yet (`pagination` has).
+- A bound table loads more with a button, not on scroll: the core client
+  has no scroll trigger for a table yet.
 - A form with several buttons submits to its first action's URL on the no-JS
   path; that is the core's SSR form rendering, not this module's.
 
