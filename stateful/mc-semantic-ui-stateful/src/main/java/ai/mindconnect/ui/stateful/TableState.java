@@ -6,8 +6,9 @@ import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
  * What a bound table keeps between events: the page — with pages the one
- * shown, with "load more" how many pages are loaded — and the sort. Never
- * the rows: the {@link TableDataSource} is asked for them in every render.
+ * shown, with "load more" how many pages are loaded —, the sort, and the row
+ * being edited with its {@link FormState}. Never the rows: the
+ * {@link TableDataSource} is asked for them in every render.
  *
  * <p>Put one in the state of the view or component that shows the table,
  * {@code new TableState()} to start on the first page, unsorted. Plain JSON,
@@ -21,6 +22,8 @@ public final class TableState {
     private int page = 1;
     private String sortColumn;
     private UiTable.SortDirection sortDirection;
+    private String editingRowId;
+    private FormState rowForm;
 
     /** With pages the page shown, with "load more" the number of pages loaded; from 1. */
     public int page() {
@@ -44,5 +47,31 @@ public final class TableState {
         this.sortDirection = column == null ? null : direction;
         this.page = 1;
         return this;
+    }
+
+    /** The id of the row being edited; {@code null} when none is. */
+    public String editingRowId() {
+        return editingRowId;
+    }
+
+    /**
+     * Input and messages of the row being edited; {@code null} when none is.
+     * A save handler puts a message here — {@link FormState#fieldError} — to
+     * keep the row in edit mode.
+     */
+    public FormState rowForm() {
+        return rowForm;
+    }
+
+    /** Leaves edit mode; what was typed is dropped. */
+    public TableState stopEditing() {
+        this.editingRowId = null;
+        this.rowForm = null;
+        return this;
+    }
+
+    void startEditing(String rowId, FormState form) {
+        this.editingRowId = rowId;
+        this.rowForm = form;
     }
 }

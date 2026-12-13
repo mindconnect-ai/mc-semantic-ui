@@ -293,6 +293,15 @@ public final class FormField<T, V> {
 
     // ── what the binding asks ──────────────────────────────────────────────
 
+    String label() {
+        return label;
+    }
+
+    /** The value of this field on {@code object}. */
+    V valueOf(T object) {
+        return getter.apply(object);
+    }
+
     /** The input that shows this field's value on {@code object}. */
     Object inputOf(T object) {
         V value = object == null ? null : getter.apply(object);

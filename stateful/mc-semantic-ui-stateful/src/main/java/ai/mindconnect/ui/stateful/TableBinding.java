@@ -1,6 +1,7 @@
 package ai.mindconnect.ui.stateful;
 
 import ai.mindconnect.ui.model.UiAction;
+import ai.mindconnect.ui.model.UiColumn;
 import ai.mindconnect.ui.model.UiRow;
 import ai.mindconnect.ui.model.UiStack;
 import ai.mindconnect.ui.model.UiTable;
@@ -33,21 +34,38 @@ import java.util.function.Function;
  * <p>The source is asked for one page per render: with pages the page shown,
  * with {@link #loadMore()} everything loaded so far. Rows never go into the
  * state. Declare the binding once and share it as a constant.
+ *
+ * <p><b>Editing in a row.</b> Columns made with {@link TableColumn#editable}
+ * add an "Edit" button to every row. It turns that row's editable cells into
+ * the columns' {@link FormField}s, with "Save" and "Cancel" in place of the
+ * button; one row at a time, and starting another drops what was typed in the
+ * first. Save converts and checks the input like a {@link FormBinding}: errors
+ * stay in the cells with the input, valid values go to
+ * {@link BoundTable#onRowSave}, and the row leaves edit mode unless the
+ * handler put a message into {@link TableState#rowForm()}. Needs the SPA: a
+ * row's cells cannot be one {@code <form>} in HTML.
  */
 public final class TableBinding<T> {
 
+    /** The data key of the column that holds Edit, or Save and Cancel; not a possible column name. */
+    static final String EDIT_COLUMN = ".edit";
+
     private final Function<T, String> rowId;
     private final List<TableColumn<T, ?>> columns;
+    /** The editable columns' fields as one form; {@code null} when no column is editable. */
+    private final FormBinding<T> rowForm;
     private int pageSize = 20;
     private boolean loadMore;
 
-    private TableBinding(Function<T, String> rowId, List<TableColumn<T, ?>> columns) {
+    private TableBinding(Function<T, String> rowId, List<TableColumn<T, ?>> columns, FormBinding<T> rowForm) {
         this.rowId = rowId;
         this.columns = columns;
+        this.rowForm = rowForm;
     }
 
     /** @param rowId a row's id — stable, unique in the table, derived from the data */
     @SafeVarargs
+    @SuppressWarnings("unchecked")
     public static <T> TableBinding<T> of(Function<T, String> rowId, TableColumn<T, ?>... columns) {
         Objects.requireNonNull(rowId, "rowId");
         var names = new HashSet<String>();
@@ -56,7 +74,9 @@ public final class TableBinding<T> {
                 throw new IllegalArgumentException("two columns named \"" + column.name() + "\" in one table");
             }
         }
-        return new TableBinding<>(rowId, List.of(columns));
+        FormField<T, ?>[] fields = List.of(columns).stream().map(TableColumn::field).filter(Objects::nonNull)
+                .toArray(FormField[]::new);
+        return new TableBinding<>(rowId, List.of(columns), fields.length == 0 ? null : FormBinding.of(fields));
     }
 
     /** Rows per page, or per "load more"; 20 by default. */
@@ -95,12 +115,18 @@ public final class TableBinding<T> {
         }
 
         UiTable table = UiTable.of(tableId, null);
+        BoundTable bound = new BoundTable(table, table, rows.total());
         columns.forEach(column -> table.column(column.render(tableId)));
-        for (T item : rows.items()) table.row(row(item));
+        if (rowForm != null) table.column(editColumn(part, tableId, state, rows.items()));
+        for (T item : rows.items()) {
+            UiRow row = row(item);
+            if (rowForm != null && row.getId().equals(state.editingRowId())) editing(part, localId, tableId, state, row, bound);
+            table.row(row);
+        }
 
         if (columns.stream().anyMatch(TableColumn::isSortable)) {
             if (sort != null) table.sortedBy(sort.column(), sort.direction());
-            part.on(table).sort(e -> state.sortedBy(sortableColumn(e.sortColumn()), e.sortDirection()));
+            part.on(table).sort(e -> state.sortedBy(sortableColumn(e.sortColumn()), e.sortDirection()).stopEditing());
         }
 
         if (loadMore) {
@@ -110,13 +136,13 @@ public final class TableBinding<T> {
                 block.child(part.on(UiAction.secondary(tableId + "-more", "Load more"))
                         .click(e -> state.page(state.page() + 1)));
             }
-            return new BoundTable(table, block, rows.total());
+            return bound.placedAs(block);
         }
         if (rows.total() > pageSize) {
             table.paginate(page, pageSize, rows.total());
-            part.on(table).page(e -> state.page(e.intValue("page", 1)));
+            part.on(table).page(e -> state.page(e.intValue("page", 1)).stopEditing());
         }
-        return new BoundTable(table, table, rows.total());
+        return bound;
     }
 
     private UiRow row(T item) {
@@ -124,6 +150,41 @@ public final class TableBinding<T> {
         row.setId(rowId.apply(item));
         for (TableColumn<T, ?> column : columns) row.put(column.name(), column.textOf(item));
         return row;
+    }
+
+    /**
+     * The column with every row's Edit button: one template for all rows, its
+     * trigger keeping the core's {@code {id}}, so one listener serves them all.
+     */
+    private UiColumn editColumn(SuiStatefulPart<?> part, String tableId, TableState state, List<T> items) {
+        UiAction edit = part.onRow(UiAction.secondary(tableId + "-edit", "Edit")).click(e -> items.stream()
+                .filter(item -> rowId.apply(item).equals(e.rowId())).findFirst()
+                .ifPresent(item -> state.startEditing(e.rowId(), rowForm.stateOf(item))));
+        UiColumn column = new UiColumn();
+        column.setId(tableId + "-edit-column");
+        column.setDataKey(EDIT_COLUMN);
+        column.setLabel("");
+        column.setCellTemplate(edit);
+        return column;
+    }
+
+    /** The row being edited: the fields in the editable cells, Save and Cancel in place of Edit. */
+    private void editing(SuiStatefulPart<?> part, String localId, String tableId, TableState state, UiRow row,
+                         BoundTable bound) {
+        String scope = localId + SuiStatefulPart.ID_SEPARATOR;
+        for (TableColumn<T, ?> column : columns) {
+            if (column.field() == null) continue;
+            row.cell(column.name(), column.field().render(part.id(scope + column.field().name()), state.rowForm()));
+        }
+        UiAction save = part.on(UiAction.primary(tableId + "-save", "Save")).payload(tableId).click(e -> {
+            var values = rowForm.submit(e.within(scope), state.rowForm());
+            if (values.isEmpty()) return;
+            bound.rowSaveHandler().save(state.editingRowId(), values.get());
+            if (!state.rowForm().hasErrors()) state.stopEditing();
+        });
+        UiAction cancel = part.on(UiAction.secondary(tableId + "-cancel", "Cancel")).click(e -> state.stopEditing());
+        row.cell(EDIT_COLUMN, UiStack.of(tableId + "-editing").direction(UiStack.Direction.HORIZONTAL)
+                .child(save).child(cancel));
     }
 
     /** {@code sort} when it names a sortable column of this table, otherwise {@code null}. */

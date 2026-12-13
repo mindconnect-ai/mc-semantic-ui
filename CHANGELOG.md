@@ -81,6 +81,8 @@ fresh empty one, so nothing has to be moved by hand at release time.
   `TableBinding` declares a table's columns once and renders it from a
   `TableDataSource` asked for one page at a time, with pagination or a "Load
   more" button, sorting bound and page and sort in a small `TableState`.
+  A column made with `TableColumn.editable(formField)` makes rows editable in
+  place, with the field's kind, rules and per-field errors (needs the SPA).
 - **A table cell can hold a node.** `UiRow.cells` (`row.cell(dataKey, node)`)
   shows a node — a field, buttons — in one cell of one row instead of its
   value, ahead of the column's `cellTemplate`; in the browser, SSR and JavaFX.

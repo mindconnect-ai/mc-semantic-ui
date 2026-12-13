@@ -16,6 +16,7 @@ import java.util.regex.Pattern;
  * static final TableColumn<Product, String> NAME = TableColumn.of("name", "Name", Product::name).sortable();
  * static final TableColumn<Product, Boolean> ACTIVE = TableColumn.of("active", "Active", Product::active)
  *         .format(active -> active ? "yes" : "no");
+ * static final TableColumn<Product, BigDecimal> PRICE = TableColumn.editable(ProductEditor.PRICE).sortable();
  * }</pre>
  *
  * <p>A cell shows its value as text: empty for {@code null}, a
@@ -29,20 +30,31 @@ public final class TableColumn<T, V> {
     private final String name;
     private final String label;
     private final Function<T, V> getter;
+    private final FormField<T, V> field;
     private boolean sortable;
     private Function<V, String> format = TableColumn::defaultText;
 
-    private TableColumn(String name, String label, Function<T, V> getter) {
+    private TableColumn(String name, String label, Function<T, V> getter, FormField<T, V> field) {
         if (name == null || !NAME.matcher(name).matches()) {
             throw new IllegalArgumentException("a column name is made of letters, digits, '-' and '_', got \"" + name + "\"");
         }
         this.name = name;
         this.label = label;
         this.getter = Objects.requireNonNull(getter, "getter");
+        this.field = field;
     }
 
     public static <T, V> TableColumn<T, V> of(String name, String label, Function<T, V> getter) {
-        return new TableColumn<>(name, label, getter);
+        return new TableColumn<>(name, label, getter, null);
+    }
+
+    /**
+     * A column whose cells can be edited in place, with {@code field}: named,
+     * labelled and read like the field, and, while its row is being edited,
+     * showing the field — its kind, rules, conversion and messages.
+     */
+    public static <T, V> TableColumn<T, V> editable(FormField<T, V> field) {
+        return new TableColumn<>(field.name(), field.label(), field::valueOf, field);
     }
 
     /** The header becomes a sort control; the data source gets this column's name in its {@link TableSort}. */
@@ -64,6 +76,11 @@ public final class TableColumn<T, V> {
 
     public boolean isSortable() {
         return sortable;
+    }
+
+    /** The field this column is edited with; {@code null} for a column that only shows. */
+    FormField<T, V> field() {
+        return field;
     }
 
     // ── what the binding asks ──────────────────────────────────────────────
