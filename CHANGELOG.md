@@ -110,6 +110,10 @@ fresh empty one, so nothing has to be moved by hand at release time.
   stateful views: `on(dialog).close(e -> …)`; a dialog without a close
   listener cannot be closed by the user alone, so it never disagrees with the
   view's state (it used to vanish on the client and come back on reload).
+- **Stateful forms: a field's input and message by the field.**
+  `FormState.input(FIELD, value)` pre-fills one field spelled as the field
+  spells it, `fieldError(FIELD, message)` / `fieldError(FIELD)` beside the
+  string variants — on a form's state and a row's alike.
 - **Stateful push.** A view calls `subscribe("products")` in `render`, and
   `views.publish("products")` from anywhere makes every open page subscribed
   to it fetch a fresh render — one SSE stream per page, served to its owner

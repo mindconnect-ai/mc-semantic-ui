@@ -444,7 +444,11 @@ public final class FormField<T, V> {
 
     /** The input that shows this field's value on {@code object}. */
     Object inputOf(T object) {
-        V value = object == null ? null : getter.apply(object);
+        return inputFor(object == null ? null : getter.apply(object));
+    }
+
+    /** The input that shows {@code value}. */
+    Object inputFor(V value) {
         return value == null ? emptyInput() : conversion.write(value);
     }
 
