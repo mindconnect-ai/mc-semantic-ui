@@ -1,0 +1,32 @@
+@startuml stateful-push
+' Push for stateful views: notify, then fetch. Rendered to stateful-push.svg next to this file.
+title Push: notify, then fetch
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+
+participant "Application" as A
+participant "SuiViewEndpoint\n/ SuiViewEngine" as E
+participant "PushBus" as P
+participant "PushBroker" as K
+participant "Browser\n(event bus)" as B
+
+== the page opens its stream ==
+B -> E : GET /sui/s/{instance}/push\n(named in the page's activeStreams)
+activate E
+E -> E : check the owner; topics from the\nstored state's render or the signed token
+E -> K : connect(page id, topics, refresh trigger)
+deactivate E
+K --> B : SSE stream, heartbeat every 20 s
+
+== something changes ==
+A -> E : publish("customers")
+E -> P : publish(topic)
+P -> K : listener(topic)
+K -> K : pages whose render declared the topic;\none signal while a refresh is pending
+K --> B : event: trigger\nPOST /sui/s/{instance}/sui-page/refresh
+B -> E : POST .../sui-page/refresh\n(through dispatch: request headers, queue)
+activate E
+E -> E : the normal event path:\nrender, no handler, render, diff
+E --> B : UiPatch (empty when nothing shown changed)
+deactivate E
+@enduml

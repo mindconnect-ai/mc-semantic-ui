@@ -122,6 +122,7 @@ const sidebars = {
             'semantic-ui/shop-demo',
             'semantic-ui/file-explorer-demo',
             'semantic-ui/stateful-views',
+            'semantic-ui/stateful-architecture',
             'semantic-ui/stateful-tutorial',
           ],
         },
