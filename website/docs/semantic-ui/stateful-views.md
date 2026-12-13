@@ -371,14 +371,50 @@ new SuiViewEndpoint(SuiViewSettings.defaults()      // /sui/s, _v, 30 min idle, 
         new InMemoryViewStateStore(), mapper);
 ```
 
-`ViewStateStore` is the SPI for where instances live. The in-memory
-implementation is the default; pass one of your own (a database, Redis) and
-every node of a cluster can serve every event — no sticky sessions. The
+`ViewStateStore` is the SPI for where instances live. A shared store lets
+every node of a cluster serve every event — no sticky sessions. The
 store's version check catches a lost race; the event is applied once more
 against the fresh state before the client is told to reload. Idle instances
 are swept by the next call once the reap interval has passed; no thread is
 started. Instances are bound to the principal (or a random token in the
 session when anonymous) and invisible to anyone else.
+
+### Stores
+
+| Store | Survives a restart | Nodes | When |
+|---|---|---|---|
+| `InMemoryViewStateStore` (default) | no | one | development, tests, a single node where a restart may start pages over |
+| `FileViewStateStore(Path)` | yes | one | a single node: one JSON file per instance in a directory |
+| `PostgresViewStateStore(DataSource)` | yes | many | a cluster: one table shared by every node (module `mc-semantic-ui-stateful-postgres`) |
+
+```java
+var store = new PostgresViewStateStore(dataSource);   // the application's pool and driver
+store.createSchema();                                 // idempotent; or the DDL in your migrations
+var views = new SuiViewEndpoint(SuiViewSettings.defaults(), store, mapper);
+```
+
+The **file store** writes each instance to a temporary file and moves it into
+place atomically, skips a file that does not parse with one warning, and
+keeps owner, version and last touch in memory so the version check, the idle
+sweep and the per-owner limit open no files. It is for one node: one store
+per directory, no locking across processes.
+
+The **PostgreSQL store** is plain JDBC on a `DataSource`: one table
+(`sui_view_instance` unless named otherwise), created only by an explicit
+`createSchema()` or your own migration. `update` is a single `UPDATE … WHERE
+id = ? AND version = ?`, so of two nodes racing from one version one wins;
+the idle sweep and the per-owner limit are one indexed `DELETE` each. State
+and page are `text` — nothing queries inside them. The DDL is in the module's
+README.
+
+**Sizing.** Every open tab is one instance, holding the last page it got next
+to the state — a table view can be tens of kilobytes per tab. The idle
+timeout and `maxInstancesPerOwner` bound the total; the usual idle sweep
+cleans up with any store.
+
+**Owners after a restart.** An anonymous owner is a token in the host's
+session: for a page to survive a restart the session must survive it too, or
+the user signs in and the principal is the owner.
 
 ## Where it sits
 
@@ -390,5 +426,4 @@ listeners are re-bound rather than serialised, and the same view is also a
 no-JS site. The same screen written in Swing, in Vaadin Flow and as a view is
 in [Compared with Vaadin and Swing](./stateful-compared.md).
 
-Not in this version: a persistent store (JDBC is next) and loading table rows
-on scroll.
+Not in this version: loading table rows on scroll.

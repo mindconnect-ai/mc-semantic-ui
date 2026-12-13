@@ -78,15 +78,18 @@ not move with the directory.
 - `stateful/mc-semantic-ui-stateful` — server-side stateful views: `SuiView<S>`
   with Java listeners bound during `render(state)`, a JSON-level `TreeDiff`
   that turns two renders into a `UiPatch`, a `ViewStateStore` SPI (in-memory
-  shipped) and the one generic event endpoint, mounted on a `UiRouter` by
+  and file stores shipped) and the one generic event endpoint, mounted on a `UiRouter` by
   `SuiViewEndpoint` (views registered with a factory, no scanning). Free of
   Spring and the servlet API like the endpoint module. Speaks the core protocol
   unchanged — never add client code or node types here; a programming model,
-  not a node type, hence its own folder like `javafx/`
+  not a node type, hence its own folder like `javafx/`.
+  `stateful/mc-semantic-ui-stateful-postgres` adds a `ViewStateStore` in one
+  PostgreSQL table over plain JDBC, for a cluster; the driver is the
+  application's
 - `editor/mc-sui-editor` (+ `-app`, `-standalone-app`) — embeddable visual editor
 - `demo/mc-sui-shop-spring-demo` (Postgres CRUD), `mc-sui-widget-demo`,
   `mc-sui-file-explorer-demo`, `mc-sui-shop-client-demo`,
-  `mc-sui-stateful-demo` (the product admin as stateful views on the JDK server, in-memory data),
+  `mc-sui-stateful-demo` (the product admin as stateful views on the JDK server, in-memory data; view state in memory, files or PostgreSQL),
   `mc-sui-shop-node-demo` (no Java — `packaging: pom`, builds its npm side only)
 - `website/` — Docusaurus docs (live in this repo; no separate deploy)
 

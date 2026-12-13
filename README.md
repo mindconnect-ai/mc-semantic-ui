@@ -98,6 +98,7 @@ is a sweet spot, and where it explicitly isn't.
 | `ext/mc-semantic-ui-ext-kanban`       | Kanban extension (lanes of cards, dragged between them; SSR too)          |
 | `ext/mc-semantic-ui-ext-calendar`     | Calendar extension (month / week / day views of events; SSR too)          |
 | `stateful/mc-semantic-ui-stateful`    | Server-side stateful views: Java listeners on nodes, state kept between requests, only the diff on the wire ([README](stateful/mc-semantic-ui-stateful/README.md)) |
+| `stateful/mc-semantic-ui-stateful-postgres` | A `ViewStateStore` in one PostgreSQL table over plain JDBC, so a cluster of nodes shares the stateful views ([README](stateful/mc-semantic-ui-stateful-postgres/README.md)) |
 | `editor/mc-sui-editor`                | Embeddable visual editor (Tree + Property panel + Live preview)            |
 | `editor/mc-sui-editor-app`            | Standalone demo for the editor with sample content                         |
 | `editor/mc-sui-editor-standalone-app` | Backend-free editor SPA: projects/pages in localStorage, live preview, exports to static / Spring Boot / Node |

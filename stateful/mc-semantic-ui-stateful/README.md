@@ -365,11 +365,54 @@ page expired, the JavaFX client does not send the packet). Without a key the
 endpoint is not built. A forged packet is answered like an expired instance
 and logged once at WARN, without its content.
 
+## Stores
+
+Where the instances live when the server keeps the state is a
+`ViewStateStore`. Three ship:
+
+| Store | Survives a restart | Nodes | Use it for |
+|---|---|---|---|
+| `InMemoryViewStateStore` (default) | no | one | development, tests, a single node where a restart may start pages over |
+| `FileViewStateStore(Path)` | yes | one | a single node: one JSON file per instance in a directory |
+| `PostgresViewStateStore(DataSource)` | yes | many | a cluster: one table, every node serves every instance — module `mc-semantic-ui-stateful-postgres` |
+
+```java
+var store = new FileViewStateStore(Path.of("/var/lib/myapp/views"));
+var views = new SuiViewEndpoint(SuiViewSettings.defaults(), store, mapper);
+
+var store = new PostgresViewStateStore(dataSource);   // the application's pool
+store.createSchema();                                 // idempotent; or the DDL in your migrations
+var views = new SuiViewEndpoint(SuiViewSettings.defaults(), store, mapper);
+```
+
+**File store.** Writes go to a temporary file that is moved into place
+atomically, so a crash leaves the old or the new instance, never half of one;
+a file that does not parse is skipped with one warning. Owner, version and
+last touch of every instance are kept in an index in memory, read from the
+files at start, so `update` checks the version, and the idle sweep and the
+per-owner limit decide, without opening files. One store per directory, one
+JVM: it has no lock across processes.
+
+**PostgreSQL store.** Plain JDBC, no pool of its own, the driver comes with
+the application. `update` is one `UPDATE … WHERE id = ? AND version = ?`, the
+sweep and the per-owner limit are one `DELETE` each on an index. The table and
+its indexes exist only after `createSchema()` (or the DDL in the
+[module README](../mc-semantic-ui-stateful-postgres/README.md)).
+
+**Sizing.** Each open tab is one instance, and it carries the last page the
+tab got next to the state — a table view can mean tens of kilobytes per tab.
+The idle timeout (30 minutes) and `maxInstancesPerOwner` (50) bound it; the
+idle sweep runs on the next call after every `reapInterval`, with any store.
+
+**Owners.** An anonymous owner is a token in the host's session. For an open
+page to survive a restart, the session must survive it too — or the users
+sign in, which makes the principal the owner.
+
 ## Clustering
 
 `ViewStateStore` is the SPI: `load`, `insert`, `update` (compare-and-set on a
-version), `delete`, `expireIdle`, `trimOwner`. The in-memory implementation
-ships; a shared one (JDBC, Redis) makes every node able to serve every event,
+version), `delete`, `expireIdle`, `trimOwner`. A shared store (PostgreSQL,
+or one of your own) makes every node able to serve every event,
 and the version check catches the rare race — the event is applied once more
 against the fresh state, and only a second loss is reported to the client.
 Instances are bound to their owner (the principal, or a random token kept in
@@ -377,7 +420,6 @@ the `UiSession` for anonymous users) and cannot be reached by anyone else.
 
 ## What is not in this version
 
-- No persistent store yet — the JDBC store is next.
 - The JavaFX client does not apply patches to list items or table rows yet
   (they are not in its id index); the browser client does.
 - A bound table loads more with a button, not on scroll: the core client
