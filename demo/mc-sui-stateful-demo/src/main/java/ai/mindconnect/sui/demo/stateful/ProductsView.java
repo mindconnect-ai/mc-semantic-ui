@@ -94,7 +94,7 @@ public class ProductsView extends SuiView<ProductsView.State> {
                     "sku", p.sku(),
                     "name", p.name(),
                     "category", p.category(),
-                    "price", p.price(),
+                    "price", p.price().toPlainString(),
                     "active", p.active() ? "yes" : "no"));
         }
 

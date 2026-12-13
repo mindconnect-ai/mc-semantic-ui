@@ -1,5 +1,6 @@
 package ai.mindconnect.sui.demo.stateful;
 
+import java.math.BigDecimal;
 import java.util.UUID;
 
 /** A product; the demo's whole domain model. */
@@ -9,7 +10,7 @@ public record Product(UUID id, String sku, String name, String category, long pr
         return new Product(id, sku, name, category, priceCents, active);
     }
 
-    public String price() {
-        return String.format("%d.%02d", priceCents / 100, priceCents % 100);
+    public BigDecimal price() {
+        return BigDecimal.valueOf(priceCents, 2);
     }
 }

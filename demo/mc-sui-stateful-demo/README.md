@@ -24,6 +24,8 @@ Data lives in memory and is re-seeded on every start.
 - **`ProductEditor`** — the form in the edit dialog as a component: its
   state is the field `editor` of the view's state, its ids are namespaced
   (`editor.save`), and it tells the view through `onFinished` when to close.
+  Its fields, rules and per-field messages come from one `FormBinding`
+  declared at the top.
 - **`CounterView`** — the smallest possible view. Reload the page and the
   count survives; open the address in a second tab and it gets its own
   instance. Below it, **`ClickCounter`** is one component used twice, each
