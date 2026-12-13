@@ -92,10 +92,56 @@ SSR on Spring, `UiHttpServer.Builder#html` or a `UiAppShell` on the JDK.
 | `title(String)` | In `render`: the browser title. |
 | `toast(...)`, `navigate(url)`, `navigate(OtherView.class[, params])` | In a handler: feedback and leaving the view. |
 | `context()` | The instance's id, route and address, and `request()` — the call being answered, for a cookie or a host value. |
+| `child(name, state, component)` | In `render`: renders a `SuiComponent` here, returns its tree. |
+| `id("save")` | The page-wide id for a local one; in a component `"editor.save"`. |
 
 `UiEvent` carries `nodeId()`, `event()`, `rowId()`, the harvested form as
 `payload()` with `value(name)`, `intValue(name, fallback)`, `boolValue(name)`,
 `values(name)`, plus `attachments()` (`UiUploadedFile`s) and `principal()`.
+
+## Components
+
+A private method in the view is enough for a part of one page. When a part
+has state and listeners of its own and is used in several views, or several
+times on one page, make it a `SuiComponent<S>`: the same `render(state)`,
+`on`, `onRow`, `dialog`, `toast`, `navigate` and `context()` as a view.
+
+```java
+public class ProductEditor extends SuiComponent<ProductEditor.State> {
+    public static class State { Map<String, String> draft = new LinkedHashMap<>(); String error; }
+    private Runnable finished = () -> {};
+    public ProductEditor onFinished(Runnable listener) { this.finished = listener; return this; }
+
+    @Override protected UiNode render(State s) {
+        return UiForm.of(id("form"), null)
+            .field(UiField.text(id("name"), "Name", s.draft.get("name")).asEditable())
+            .action(on(UiAction.primary(id("save"), "Save")).click(e -> {
+                s.draft.put("name", e.value("name"));        // the local name
+                finished.run();
+            }));
+    }
+}
+
+// in the view: `ProductEditor.State editor` is a field of the view's State
+if (s.editor != null) page.child(child("editor", s.editor, new ProductEditor().onFinished(() -> s.editor = null)));
+// a list: one per item, named after the data
+s.lines.forEach((id, line) -> list.child(child("line-" + id, line, new LineEditor())));
+```
+
+- **State** is a field of the parent's state, so the page keeps one JSON
+  tree and nothing else changes. The parent creates it and drops it to
+  remove the component; a `null` state is an error.
+- **Ids.** `child` gives the component a namespace; `id("save")` inside it is
+  `editor.save`, one level deeper `editor.line-7.save`. Every id in a
+  component goes through `id(...)` — nodes, fields, dialogs, `payload(...)`;
+  binding an id that does not is refused. Child names are letters, digits,
+  `-` and `_`, unique within their parent.
+- **Form values.** A field's id is also its form name, so it is namespaced
+  too, and two instances never mix their values; the component's handlers
+  read them by the local name, `e.value("name")`.
+- **Upwards**, a component calls plain callbacks the parent set while
+  building it — it is made fresh in every render. A callback that changes the
+  parent's state shows in the same patch.
 
 ## Configuration
 

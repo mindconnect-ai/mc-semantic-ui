@@ -69,6 +69,9 @@ fresh empty one, so nothing has to be moved by hand at release time.
   With `SuiViewSettings.withStateLocation(CLIENT)` and a key, the same views
   keep their state in the browser instead, as a signed packet in a header;
   the server stores nothing (needs the SPA, at most 4 KB, nothing secret).
+- **Stateful components.** `SuiComponent<S>` is a part of a page with its own
+  state and listeners, placed with `child(name, state, component)` in a view
+  or another component — reusable, several times on one page, in lists.
 - **`UiPage.requestHeaders`.** Headers the browser client sends with every
   request a trigger on the page fires to its own origin; an answer carrying
   one replaces its value, the next page replaces the set. While a page carries

@@ -143,6 +143,43 @@ route and says so in a toast.
 (`value`, `intValue`, `boolValue`, `values`), the attachments and the
 principal.
 
+## Components
+
+A private method of the view is enough for a part of one page. A part with
+state and listeners of its own, used in several views or several times on
+one page, is a `SuiComponent<S>` — the same `render(state)`, `on`, `onRow`,
+`dialog`, `toast`, `navigate` and `context()` as a view:
+
+```java
+public class ClickCounter extends SuiComponent<ClickCounter.State> {
+    public static class State { int count; }
+    private final String label;
+    public ClickCounter(String label) { this.label = label; }
+
+    @Override protected UiNode render(State s) {
+        return UiStack.of(id("root"))
+            .child(UiText.of(id("count"), label + ": " + s.count))
+            .child(on(UiAction.secondary(id("inc"), "+1")).click(e -> s.count++));
+    }
+}
+
+// in the view, State has `ClickCounter.State apples = new ClickCounter.State(), pears = …`
+page.child(child("apples", s.apples, new ClickCounter("Apples")))
+    .child(child("pears", s.pears, new ClickCounter("Pears")));
+```
+
+**State is a field of the parent's state**, so the page stays one JSON tree;
+the parent creates it, and drops it to remove the component. **Ids** come
+from `id(...)`: `child("apples", …)` makes `id("inc")` the page-wide
+`apples.inc`, and nesting goes on (`editor.line-7.save`). A field's id is its
+form name, so two instances never mix their values, and the component's
+handlers read them by the local name — `e.value("name")`. **Upwards**, a
+component calls plain callbacks its parent set while building it
+(`new ProductEditor(products).onFinished(() -> s.editor = null)`); a change
+to the parent's state shows in the same patch. **Lists**: one component per
+item, named after the data — `child("line-" + line.id(), …)` — with the
+states in a map or list of the parent's state.
+
 ## Without JavaScript
 
 The SSR renderer turns the same trigger into a native `<form method="post">`.
