@@ -14,6 +14,8 @@ changes. The finished classes are at the [end](#9-the-whole-thing).
 It assumes you know Java and have skimmed [Stateful views](./stateful-views.md),
 the reference this page links to instead of repeating it. How it works
 underneath is described in [How stateful views work](./stateful-architecture.md).
+If you know Swing or Vaadin, [Compared with Vaadin and Swing](./stateful-compared.md)
+maps what you know onto this model.
 
 ```xml
 <dependency>
