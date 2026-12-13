@@ -1,7 +1,5 @@
 package ai.mindconnect.sui.demo.stateful;
 
-import org.springframework.stereotype.Service;
-
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -11,7 +9,6 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 
 /** In-memory products, seeded at start. A real app would put a repository here. */
-@Service
 public class ProductRepository {
 
     public static final List<String> CATEGORIES = List.of("Shoes", "Shirts", "Hats", "Bags");

@@ -1,7 +1,7 @@
 package ai.mindconnect.ui.stateful;
 
-import java.io.IOException;
-import java.io.InputStream;
+import ai.mindconnect.ui.endpoint.UiUploadedFile;
+
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -19,26 +19,15 @@ import java.util.Map;
  */
 public final class UiEvent {
 
-    /** A file that came with an upload event. */
-    public interface Attachment {
-        /** The multipart field name. */
-        String name();
-        /** The original file name as the browser sent it, may be null. */
-        String filename();
-        String contentType();
-        long size();
-        InputStream open() throws IOException;
-    }
-
     private final String nodeId;
     private final String event;
     private final String rowId;
     private final Map<String, Object> payload;
-    private final List<Attachment> attachments;
+    private final List<UiUploadedFile> attachments;
     private final String principal;
 
     public UiEvent(String nodeId, String event, String rowId,
-                   Map<String, Object> payload, List<Attachment> attachments, String principal) {
+                   Map<String, Object> payload, List<UiUploadedFile> attachments, String principal) {
         this.nodeId = nodeId;
         this.event = event;
         this.rowId = rowId;
@@ -116,7 +105,7 @@ public final class UiEvent {
     }
 
     /** Files of an {@code upload} event; empty otherwise. */
-    public List<Attachment> attachments() {
+    public List<UiUploadedFile> attachments() {
         return attachments;
     }
 

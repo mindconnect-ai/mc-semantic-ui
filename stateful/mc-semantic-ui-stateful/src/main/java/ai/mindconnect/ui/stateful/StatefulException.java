@@ -11,7 +11,7 @@ public class StatefulException extends RuntimeException {
         super(message, cause);
     }
 
-    /** No such instance for this owner — unknown, expired, or somebody else's. Web: 404 / a fresh instance. */
+    /** No such instance for this owner — unknown, expired, or somebody else's. Web: a fresh instance, else 404. */
     public static class UnknownInstance extends StatefulException {
         private final String route;
 
@@ -26,7 +26,7 @@ public class StatefulException extends RuntimeException {
         }
     }
 
-    /** The instance changed under us twice in a row; the client should reload. Web: 409. */
+    /** The instance changed under us twice in a row; the client should reload. Web: a warning toast. */
     public static class Stale extends StatefulException {
         public Stale(String instanceId) {
             super("view instance " + instanceId + " was modified concurrently");
@@ -47,7 +47,7 @@ public class StatefulException extends RuntimeException {
         }
     }
 
-    /** A handler threw. Web: 500 with an error toast; the state is unchanged. */
+    /** A handler threw. Web: an error toast; the state is unchanged. */
     public static class HandlerFailed extends StatefulException {
         public HandlerFailed(String nodeId, String event, Throwable cause) {
             super("handler for " + nodeId + "/" + event + " failed: " + cause.getMessage(), cause);

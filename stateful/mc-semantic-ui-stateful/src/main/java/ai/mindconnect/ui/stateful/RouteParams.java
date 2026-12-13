@@ -31,14 +31,6 @@ public final class RouteParams {
         return values == null || values.isEmpty() ? EMPTY : new RouteParams(values);
     }
 
-    /** From a servlet-style parameter map ({@code String[]} values). */
-    public static RouteParams ofArrays(Map<String, String[]> values) {
-        if (values == null || values.isEmpty()) return EMPTY;
-        var map = new LinkedHashMap<String, List<String>>();
-        values.forEach((k, v) -> map.put(k, v == null ? List.of() : List.of(v)));
-        return new RouteParams(map);
-    }
-
     /** First value of {@code name}, or {@code null}. */
     public String query(String name) {
         List<String> v = values.get(name);

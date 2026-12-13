@@ -1,30 +1,28 @@
 package ai.mindconnect.ui.stateful;
 
+import ai.mindconnect.ui.endpoint.UiRequest;
 import ai.mindconnect.ui.model.UiTrigger;
 
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
-
 /**
- * What a view instance knows about where it lives: its id, its route and how
- * to spell a trigger that reaches the generic event endpoint. Created by the
- * engine, attached to the view before every render.
+ * What a view instance knows about where it lives: its id, its route, the
+ * call being answered and how to spell a trigger that reaches the generic
+ * event endpoint. Created by the engine, attached to the view before every
+ * render.
  */
 public final class ViewContext {
 
     private final String instanceId;
     private final String route;
-    private final String eventBasePath;
-    private final String instanceParam;
+    private final SuiViewSettings settings;
     private final String principal;
+    private final UiRequest request;
 
-    public ViewContext(String instanceId, String route, String eventBasePath,
-                       String instanceParam, String principal) {
+    public ViewContext(String instanceId, String route, SuiViewSettings settings, String principal, UiRequest request) {
         this.instanceId = instanceId;
         this.route = route;
-        this.eventBasePath = eventBasePath;
-        this.instanceParam = instanceParam;
+        this.settings = settings;
         this.principal = principal;
+        this.request = request;
     }
 
     public String instanceId() {
@@ -40,9 +38,18 @@ public final class ViewContext {
         return principal;
     }
 
+    /**
+     * The call being answered, for what the host knows beyond the user's
+     * name — a cookie, the locale, a value it put in; {@code null} when the
+     * engine is driven without one.
+     */
+    public UiRequest request() {
+        return request;
+    }
+
     /** The address of this instance: the route plus the instance parameter. */
     public String instanceUrl() {
-        return route + "?" + instanceParam + "=" + instanceId;
+        return route + "?" + settings.instanceParam() + "=" + instanceId;
     }
 
     /**
@@ -51,7 +58,7 @@ public final class ViewContext {
      * per row.
      */
     public String eventUrl(String nodeId, String event, boolean rowScoped) {
-        String url = eventBasePath + "/" + instanceId + "/" + encode(nodeId) + "/" + encode(event);
+        String url = settings.eventRoute().url(instanceId, nodeId, event);
         return rowScoped ? url + "?row={id}" : url;
     }
 
@@ -63,9 +70,5 @@ public final class ViewContext {
     /** Same address, but as the core's {@code UPLOAD} behaviour. */
     public UiTrigger uploadTrigger(String nodeId, String event) {
         return UiTrigger.upload("POST", eventUrl(nodeId, event, false));
-    }
-
-    private static String encode(String s) {
-        return URLEncoder.encode(s, StandardCharsets.UTF_8);
     }
 }

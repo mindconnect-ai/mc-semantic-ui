@@ -104,11 +104,16 @@ class SuiViewEngineTest {
     private final SuiViewEngine engine = engine(store);
 
     private SuiViewEngine engine(ViewStateStore store) {
-        SuiViewRegistry registry = new SuiViewRegistry().register(CounterView.class).register(OtherView.class);
         // Threshold 1.0: the test pages are tiny, and a patch that is bigger
         // than 60 % of them would be the budget speaking, not the diff.
-        var settings = new SuiViewEngine.Settings("/sui/s", "_v", Duration.ofMinutes(30), 50, 1.0);
-        return new SuiViewEngine(mapper, registry, ViewFactory.reflective(), store, settings, clock);
+        return engine(store, SuiViewSettings.defaults().withFullPageThreshold(1.0));
+    }
+
+    private SuiViewEngine engine(ViewStateStore store, SuiViewSettings settings) {
+        var engine = new SuiViewEngine(mapper, store, settings, clock);
+        engine.register(CounterView::new);
+        engine.register(OtherView::new);
+        return engine;
     }
 
     private static String idOf(SuiViewEngine.PageResponse r) {
@@ -116,7 +121,7 @@ class SuiViewEngineTest {
     }
 
     private SuiViewEngine.Response click(String id, String node, String owner) {
-        return engine.event(id, node, "click", null, Map.of(), List.of(), owner, SuiViewEngine.ToastDelivery.INLINE);
+        return engine.event(id, node, "click", null, Map.of(), List.of(), owner, SuiViewEngine.ToastDelivery.INLINE, null);
     }
 
     private static List<UiPatch.Operation> ops(SuiViewEngine.Response r) {
@@ -127,7 +132,7 @@ class SuiViewEngineTest {
 
     @Test
     void openRendersAndAddressesTheInstance() {
-        SuiViewEngine.PageResponse r = engine.open("/counter", RouteParams.of(Map.of("start", List.of("5"))), "alice");
+        SuiViewEngine.PageResponse r = engine.open("/counter", RouteParams.of(Map.of("start", List.of("5"))), "alice", null);
         assertThat(r.page().getNavigate()).startsWith("/counter?_v=");
         assertThat(r.page().getTitle()).isEqualTo("Counter 5");
         assertThat(r.version()).isEqualTo(1);
@@ -139,7 +144,7 @@ class SuiViewEngineTest {
 
     @Test
     void anEventChangesStateAndAnswersWithTheDifference() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice"));
+        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
         SuiViewEngine.Response r = click(id, "inc", "alice");
         assertThat(r).isInstanceOf(SuiViewEngine.PatchResponse.class);
         assertThat(((SuiViewEngine.PatchResponse) r).version()).isEqualTo(2);
@@ -152,9 +157,9 @@ class SuiViewEngineTest {
 
     @Test
     void payloadValuesReachTheHandlerAndToastsRideAlong() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice"));
+        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
         SuiViewEngine.Response r = engine.event(id, "save-note", "click", null, Map.of("note", "hello"),
-                List.of(), "alice", SuiViewEngine.ToastDelivery.INLINE);
+                List.of(), "alice", SuiViewEngine.ToastDelivery.INLINE, null);
         UiPatch patch = ((SuiViewEngine.PatchResponse) r).patch();
         assertThat(patch.getToasts()).extracting(UiToast::getMessage).containsExactly("saved");
         assertThat(patch.getPatches()).singleElement().satisfies(op -> {
@@ -166,17 +171,17 @@ class SuiViewEngineTest {
 
     @Test
     void deferredToastsAreShownByTheNextShow() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice"));
+        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
         engine.event(id, "save-note", "click", null, Map.of("note", "x"), List.of(), "alice",
-                SuiViewEngine.ToastDelivery.DEFERRED);
-        SuiViewEngine.PageResponse shown = engine.show(id, "alice");
+                SuiViewEngine.ToastDelivery.DEFERRED, null);
+        SuiViewEngine.PageResponse shown = engine.show(id, "alice", null);
         assertThat(shown.page().getToasts()).extracting(UiToast::getMessage).containsExactly("saved");
-        assertThat(engine.show(id, "alice").page().getToasts()).isNullOrEmpty();
+        assertThat(engine.show(id, "alice", null).page().getToasts()).isNullOrEmpty();
     }
 
     @Test
     void dialogsOpenAndCloseFromState() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice"));
+        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
         List<UiPatch.Operation> open = ops(click(id, "toggle", "alice"));
         assertThat(open).singleElement().satisfies(op -> {
             assertThat(op.getOp()).isEqualTo(UiPatch.Op.APPEND);
@@ -192,22 +197,22 @@ class SuiViewEngineTest {
 
     @Test
     void unboundEventsAreRefused() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice"));
+        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
         assertThatThrownBy(() -> click(id, "nope", "alice")).isInstanceOf(StatefulException.UnboundEvent.class);
         assertThatThrownBy(() -> engine.event(id, "inc", "change", null, Map.of(), List.of(), "alice",
-                SuiViewEngine.ToastDelivery.INLINE)).isInstanceOf(StatefulException.UnboundEvent.class);
+                SuiViewEngine.ToastDelivery.INLINE, null)).isInstanceOf(StatefulException.UnboundEvent.class);
     }
 
     @Test
     void anotherOwnerSeesNothing() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice"));
+        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
         assertThatThrownBy(() -> click(id, "inc", "mallory")).isInstanceOf(StatefulException.UnknownInstance.class);
-        assertThatThrownBy(() -> engine.show(id, "mallory")).isInstanceOf(StatefulException.UnknownInstance.class);
+        assertThatThrownBy(() -> engine.show(id, "mallory", null)).isInstanceOf(StatefulException.UnknownInstance.class);
     }
 
     @Test
     void aFailingHandlerLeavesTheStateAlone() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice"));
+        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
         assertThatThrownBy(() -> click(id, "boom", "alice"))
                 .isInstanceOf(StatefulException.HandlerFailed.class)
                 .hasRootCauseMessage("kaboom");
@@ -218,7 +223,7 @@ class SuiViewEngineTest {
 
     @Test
     void navigatingToAnotherViewOpensItInTheSameResponse() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice"));
+        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
         SuiViewEngine.Response r = click(id, "away", "alice");
         assertThat(r).isInstanceOf(SuiViewEngine.PageResponse.class);
         var page = ((SuiViewEngine.PageResponse) r).page();
@@ -228,7 +233,7 @@ class SuiViewEngineTest {
 
     @Test
     void navigatingElsewhereIsARedirect() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice"));
+        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
         SuiViewEngine.Response r = click(id, "ext", "alice");
         assertThat(r).isInstanceOf(SuiViewEngine.RedirectResponse.class);
         assertThat(((SuiViewEngine.RedirectResponse) r).url()).isEqualTo("https://example.org/docs");
@@ -236,7 +241,7 @@ class SuiViewEngineTest {
 
     @Test
     void rowActionsCarryTheRowIdAndTableColumnsStayStable() {
-        SuiViewEngine.PageResponse opened = engine.open("/other", RouteParams.empty(), "alice");
+        SuiViewEngine.PageResponse opened = engine.open("/other", RouteParams.empty(), "alice", null);
         String id = idOf(opened);
         var json = mapper.valueToTree(opened.page());
         assertThat(json.at("/node/children/1/rowActions/0/onClick/url").asText())
@@ -244,7 +249,7 @@ class SuiViewEngineTest {
         assertThat(json.at("/node/children/1/columns/0/id").asText()).isEqualTo("people-col-name");
 
         SuiViewEngine.Response r = engine.event(id, "pick", "click", "p-nobody", Map.of(), List.of(), "alice",
-                SuiViewEngine.ToastDelivery.INLINE);
+                SuiViewEngine.ToastDelivery.INLINE, null);
         // The row id becomes the name; the greeting merges, the row is replaced (its id changed).
         assertThat(ops(r)).extracting(UiPatch.Operation::getOp)
                 .containsExactlyInAnyOrder(UiPatch.Op.MERGE, UiPatch.Op.REPLACE);
@@ -252,17 +257,17 @@ class SuiViewEngineTest {
 
     @Test
     void aNoOpEventIsAnEmptyPatch() {
-        String id = idOf(engine.open("/other", RouteParams.empty(), "alice"));
+        String id = idOf(engine.open("/other", RouteParams.empty(), "alice", null));
         // Picking the row that is already picked changes nothing — and the
         // factory-made column ids must not make the table look changed.
         SuiViewEngine.Response r = engine.event(id, "pick", "click", "nobody", Map.of(), List.of(), "alice",
-                SuiViewEngine.ToastDelivery.INLINE);
+                SuiViewEngine.ToastDelivery.INLINE, null);
         assertThat(ops(r)).isEmpty();
     }
 
     @Test
     void idleInstancesExpire() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice"));
+        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
         clock.advance(Duration.ofMinutes(31));
         assertThatThrownBy(() -> click(id, "inc", "alice")).isInstanceOf(StatefulException.UnknownInstance.class);
         assertThat(store.load(id)).isEmpty();
@@ -270,12 +275,39 @@ class SuiViewEngineTest {
 
     @Test
     void reapDropsWhatTheTimeoutSays() {
-        engine.open("/counter", RouteParams.empty(), "alice");
+        engine.open("/counter", RouteParams.empty(), "alice", null);
         clock.advance(Duration.ofMinutes(10));
-        engine.open("/counter", RouteParams.empty(), "alice");
+        engine.open("/counter", RouteParams.empty(), "alice", null);
         clock.advance(Duration.ofMinutes(25));
         assertThat(engine.reap()).isEqualTo(1);
         assertThat(store.size()).isEqualTo(1);
+    }
+
+    @Test
+    void idleInstancesAreSweptByTheNextCallOnceTheReapIntervalHasPassed() {
+        String idle = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
+        clock.advance(Duration.ofMinutes(31));
+        engine.open("/counter", RouteParams.empty(), "bob", null);
+        assertThat(store.load(idle)).isEmpty();
+        assertThat(store.size()).isEqualTo(1);
+    }
+
+    @Test
+    void noReapIntervalSweepsNothingByItself() {
+        SuiViewEngine lazy = engine(store, SuiViewSettings.defaults().withReapInterval(Duration.ZERO));
+        String idle = idOf(lazy.open("/counter", RouteParams.empty(), "alice", null));
+        clock.advance(Duration.ofMinutes(31));
+        lazy.open("/counter", RouteParams.empty(), "bob", null);
+        assertThat(store.load(idle)).isPresent();
+    }
+
+    @Test
+    void anInstanceWhoseRouteNowNamesAnotherViewIsGone() {
+        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
+        ViewInstance stored = store.load(id).orElseThrow();
+        stored.setViewClass("com.example.RemovedView");
+        store.update(stored, stored.getVersion());
+        assertThatThrownBy(() -> engine.show(id, "alice", null)).isInstanceOf(StatefulException.UnknownInstance.class);
     }
 
     @Test
@@ -301,28 +333,26 @@ class SuiViewEngineTest {
             @Override public int trimOwner(String owner, int keep) { return store.trimOwner(owner, keep); }
         };
         SuiViewEngine racy = engine(flaky);
-        String id = idOf(racy.open("/counter", RouteParams.empty(), "alice"));
+        String id = idOf(racy.open("/counter", RouteParams.empty(), "alice", null));
         SuiViewEngine.Response r = racy.event(id, "inc", "click", null, Map.of(), List.of(), "alice",
-                SuiViewEngine.ToastDelivery.INLINE);
+                SuiViewEngine.ToastDelivery.INLINE, null);
         assertThat(((SuiViewEngine.PatchResponse) r).version()).isEqualTo(3);
         assertThat(store.load(id).orElseThrow().getStateJson()).contains("\"count\":1");
     }
 
     @Test
     void ownerInstanceCountIsBounded() {
-        SuiViewRegistry registry = new SuiViewRegistry().register(CounterView.class);
-        var settings = new SuiViewEngine.Settings("/sui/s", "_v", Duration.ofMinutes(30), 2, 0.6);
-        SuiViewEngine bounded = new SuiViewEngine(mapper, registry, ViewFactory.reflective(), store, settings, clock);
+        SuiViewEngine bounded = engine(store, SuiViewSettings.defaults().withMaxInstancesPerOwner(2));
         for (int i = 0; i < 5; i++) {
             clock.advance(Duration.ofSeconds(1));
-            bounded.open("/counter", RouteParams.empty(), "alice");
+            bounded.open("/counter", RouteParams.empty(), "alice", null);
         }
         assertThat(store.size()).isEqualTo(2);
     }
 
     @Test
     void unknownRouteIsRefused() {
-        assertThatThrownBy(() -> engine.open("/nowhere", RouteParams.empty(), "alice"))
+        assertThatThrownBy(() -> engine.open("/nowhere", RouteParams.empty(), "alice", null))
                 .isInstanceOf(StatefulException.UnknownRoute.class);
     }
 

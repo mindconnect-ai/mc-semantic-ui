@@ -1,0 +1,236 @@
+package ai.mindconnect.ui.stateful;
+
+import ai.mindconnect.ui.endpoint.UiEndpoints;
+import ai.mindconnect.ui.endpoint.UiRequest;
+import ai.mindconnect.ui.endpoint.UiResponse;
+import ai.mindconnect.ui.endpoint.UiRoute;
+import ai.mindconnect.ui.endpoint.UiRouter;
+import ai.mindconnect.ui.model.UiPatch;
+import ai.mindconnect.ui.model.UiToast;
+import ai.mindconnect.ui.stateful.store.InMemoryViewStateStore;
+import ai.mindconnect.ui.stateful.store.ViewStateStore;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import java.net.URI;
+import java.security.SecureRandom;
+import java.util.Base64;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Supplier;
+
+/**
+ * The stateful views of an application as endpoints: a {@code GET} for each
+ * view's route and the one {@code POST} every listener's trigger points at.
+ * Mounted like any other endpoints, so the views run wherever a
+ * {@link UiRouter} does — on Spring as a {@code UiEndpoints} bean, on the
+ * JDK's server, or called directly:
+ *
+ * <pre>{@code
+ * var views = new SuiViewEndpoint()
+ *         .register(CounterView::new)
+ *         .register(() -> new ProductsView(products));
+ * var router = new UiRouter().add(views);
+ * }</pre>
+ *
+ * <p>Two clients speak to it. The SPA asks for JSON and gets {@code UiPage} /
+ * {@code UiPatch} bodies with the instance version in {@value #VERSION_HEADER}.
+ * A browser without JavaScript prefers HTML: the event is applied all the
+ * same and answered with a navigation back to the instance (Post/Redirect/Get),
+ * whose page the host renders; toasts from such an event wait in the store
+ * for that page.
+ *
+ * <p>An instance belongs to the signed-in user, or, for a caller nobody signed
+ * in, to a random token kept in the {@link ai.mindconnect.ui.endpoint.UiSession}.
+ */
+public final class SuiViewEndpoint implements UiEndpoints {
+
+    /** Response header carrying the instance version after this call. */
+    public static final String VERSION_HEADER = "Sui-State-Version";
+
+    private static final String OWNER_TOKEN = SuiViewEndpoint.class.getName() + ".owner";
+    private static final System.Logger LOG = System.getLogger(SuiViewEndpoint.class.getName());
+    private static final SecureRandom RANDOM = new SecureRandom();
+
+    private final SuiViewEngine engine;
+
+    /** The defaults, an in-memory store, and a mapper with the modules on the classpath. */
+    public SuiViewEndpoint() {
+        this(SuiViewSettings.defaults(), new InMemoryViewStateStore(), new ObjectMapper().findAndRegisterModules());
+    }
+
+    /**
+     * @param mapper writes the pages; it must know the node types of the
+     *               extensions the views use, as the host's mapper does
+     */
+    public SuiViewEndpoint(SuiViewSettings settings, ViewStateStore store, ObjectMapper mapper) {
+        this.engine = new SuiViewEngine(mapper, store, settings);
+    }
+
+    /**
+     * Adds a view: {@code factory} makes one for every call it answers, at the
+     * route its class declares with {@link SuiRoute}. Register every view
+     * before the router {@link UiRouter#add adds} this.
+     */
+    public SuiViewEndpoint register(Supplier<? extends SuiView<?>> factory) {
+        engine.register(factory);
+        return this;
+    }
+
+    /** The engine behind the endpoints — to {@link SuiViewEngine#discard} an instance on logout, say. */
+    public SuiViewEngine engine() {
+        return engine;
+    }
+
+    @Override
+    public void register(UiRouter router) {
+        router.handle(engine.settings().eventRoute(), this::event);
+        for (String route : engine.routes()) router.handle(UiRoute.get(route), this::show);
+    }
+
+    // ── GET <route> ────────────────────────────────────────────────────────
+
+    private UiResponse show(UiRequest request) {
+        String route = request.route().path();
+        String owner = ownerOf(request);
+        String instanceId = request.query(engine.settings().instanceParam());
+        boolean html = request.prefersHtml();
+
+        if (instanceId != null && !instanceId.isBlank()) {
+            try {
+                return page(engine.show(instanceId, owner, request));
+            } catch (StatefulException.UnknownInstance gone) {
+                // Expired, foreign or unknown: start over on this route.
+                LOG.log(System.Logger.Level.DEBUG, "instance {0} not available, opening {1} afresh", instanceId, route);
+            } catch (StatefulException.Stale stale) {
+                return html ? UiResponse.navigate(engine.instanceUrl(route, instanceId))
+                        : toast(UiToast.warn("The page changed while loading — please try again."));
+            }
+        }
+        SuiViewEngine.PageResponse opened = engine.open(route, RouteParams.of(params(request)), owner, request);
+        // A fresh instance has an address of its own. The no-JS browser must be
+        // sent there, or a reload would open yet another instance; the SPA
+        // simply pushes it into the address bar from the page's `navigate`.
+        return html ? UiResponse.navigate(opened.page().getNavigate()) : page(opened);
+    }
+
+    // ── POST <base>/{instance}/{node}/{event} ──────────────────────────────
+
+    private UiResponse event(UiRequest request) {
+        String instanceId = request.path("instance");
+        boolean html = request.prefersHtml();
+        String owner = ownerOf(request);
+        var delivery = html ? SuiViewEngine.ToastDelivery.DEFERRED : SuiViewEngine.ToastDelivery.INLINE;
+        try {
+            SuiViewEngine.Response response = engine.event(instanceId, request.path("node"), request.path("event"),
+                    request.query("row"), payload(request), request.uploads(), owner, delivery, request);
+            return switch (response) {
+                case SuiViewEngine.RedirectResponse redirect -> UiResponse.navigate(redirect.url());
+                case SuiViewEngine.PageResponse page -> html ? UiResponse.navigate(page.page().getNavigate()) : page(page);
+                case SuiViewEngine.PatchResponse patch -> html ? UiResponse.navigate(backTo(request, instanceId))
+                        : UiResponse.patch(patch.patch()).withHeader(VERSION_HEADER, Long.toString(patch.version()));
+            };
+        } catch (StatefulException.UnknownInstance gone) {
+            return expired(request, owner, html);
+        } catch (StatefulException.Stale stale) {
+            // The state is intact, so this is said in a toast the client shows, not an error it does not read.
+            return html ? UiResponse.navigate(backTo(request, instanceId))
+                    : toast(UiToast.warn("Somebody else changed this page at the same time — please reload."));
+        } catch (StatefulException.UnboundEvent unbound) {
+            LOG.log(System.Logger.Level.WARNING, "{0}: {1}", instanceId, unbound.getMessage());
+            return html ? UiResponse.navigate(backTo(request, instanceId))
+                    : UiResponse.invalid("That control is no longer on the page.");
+        } catch (StatefulException.HandlerFailed failed) {
+            LOG.log(System.Logger.Level.ERROR, "view handler failed on " + instanceId, failed.getCause());
+            if (html) return UiResponse.navigate(backTo(request, instanceId));
+            // The state is intact, and the client should show the message rather than a generic failure.
+            return toast(UiToast.error(failed.getCause() != null && failed.getCause().getMessage() != null
+                    ? failed.getCause().getMessage() : "The action failed."));
+        }
+    }
+
+    // ── answers ────────────────────────────────────────────────────────────
+
+    private static UiResponse page(SuiViewEngine.PageResponse response) {
+        return UiResponse.page(response.page()).withHeader(VERSION_HEADER, Long.toString(response.version()));
+    }
+
+    private static UiResponse toast(UiToast toast) {
+        return UiResponse.patch(UiPatch.of().toast(toast));
+    }
+
+    /**
+     * The instance is gone. The client cannot know that from a patch, so the
+     * route the page came from (the {@code Referer} says which) is opened
+     * again, with a word of explanation.
+     */
+    private UiResponse expired(UiRequest request, String owner, boolean html) {
+        String route = refererRoute(request);
+        if (route != null && engine.hasRoute(route)) {
+            if (html) return UiResponse.navigate(route);
+            SuiViewEngine.PageResponse opened = engine.open(route, RouteParams.empty(), owner, request);
+            opened.page().toast(UiToast.warn("Your page had expired and was reloaded."));
+            return page(opened);
+        }
+        return UiResponse.notFound("Your page has expired — please reload.");
+    }
+
+    private String backTo(UiRequest request, String instanceId) {
+        String address = engine.addressOf(instanceId);
+        if (address != null) return address;
+        String referer = request.header("Referer");
+        return referer != null ? referer : "/";
+    }
+
+    private static String refererRoute(UiRequest request) {
+        String referer = request.header("Referer");
+        if (referer == null) return null;
+        try {
+            String path = URI.create(referer).getPath();
+            return path == null || path.isEmpty() ? null : path;
+        } catch (IllegalArgumentException unreadable) {
+            return null;
+        }
+    }
+
+    // ── reading the call ───────────────────────────────────────────────────
+
+    private static String ownerOf(UiRequest request) {
+        String principal = request.user() != null ? request.user().getName() : null;
+        if (principal != null && !principal.isBlank()) return Owners.of(principal, null);
+        return Owners.of(null, request.session().get(OWNER_TOKEN, SuiViewEndpoint::newToken));
+    }
+
+    private static String newToken() {
+        byte[] bytes = new byte[16];
+        RANDOM.nextBytes(bytes);
+        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
+    }
+
+    /** The query the view was opened with, less the instance parameter. */
+    private Map<String, List<String>> params(UiRequest request) {
+        var params = new LinkedHashMap<>(request.queries());
+        params.remove(engine.settings().instanceParam());
+        return params;
+    }
+
+    /**
+     * The form values, whichever way they came: a JSON body from the SPA, a
+     * form post from a no-JS browser, or the fields of an upload. Placeholders
+     * the client substituted into the URL ({@code {page}}, {@code {state}}, …)
+     * arrive in the query and join them.
+     */
+    @SuppressWarnings("unchecked")
+    private static Map<String, Object> payload(UiRequest request) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        Map<String, Object> sent = request.body(Map.class);
+        if (sent != null) payload.putAll(sent);
+        request.queries().forEach((name, values) -> {
+            if (!values.isEmpty()) payload.putIfAbsent(name, values.size() == 1 ? values.get(0) : List.copyOf(values));
+        });
+        // The row travels as UiEvent.rowId(), the verb override is the transport's.
+        payload.remove("row");
+        payload.remove("_method");
+        return payload;
+    }
+}

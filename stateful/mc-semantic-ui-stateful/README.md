@@ -38,12 +38,26 @@ redirect back to the page.
 </dependency>
 ```
 
-Under Spring Boot the module autoconfigures itself: views are found by
-scanning the application's packages for `@SuiRoute`, an in-memory store is
-provided unless you define a `ViewStateStore` bean, and the routes plus the
-event endpoint are mapped. Turn on the core's SSR renderer
-(`mindconnect.sui.ssr.enabled=true`, handlebars on the classpath) so a
-browser gets HTML.
+The views mount on the endpoint framework (`mc-semantic-ui-endpoint`), so
+they run on every host it has an adapter for. Register each view with a
+factory — nothing is scanned — and add the result to a `UiRouter`:
+
+```java
+var views = new SuiViewEndpoint()                       // defaults, in-memory store
+        .register(CounterView::new)                      // path from @SuiRoute
+        .register(() -> new ProductsView(products));     // collaborators through the constructor
+
+// JDK server (mc-semantic-ui-endpoint-jdk)
+UiHttpServer.on(new UiRouter().add(views)).port(8080).start();
+
+// Spring Boot (mc-semantic-ui-endpoint-spring): a UiEndpoints bean is mounted by itself
+@Bean UiEndpoints views(ProductRepository products) {
+    return new SuiViewEndpoint().register(() -> new ProductsView(products));
+}
+```
+
+A browser gets HTML wherever the host renders a `UiPage` as HTML: the core's
+SSR on Spring, `UiHttpServer.Builder#html` or a `UiAppShell` on the JDK.
 
 ## The model in five sentences
 
@@ -76,26 +90,28 @@ browser gets HTML.
 | `dialog(UiDialog)` | In `render`: this dialog is open. |
 | `title(String)` | In `render`: the browser title. |
 | `toast(...)`, `navigate(url)`, `navigate(OtherView.class[, params])` | In a handler: feedback and leaving the view. |
-| `context()` | The instance's id, route and address. |
+| `context()` | The instance's id, route and address, and `request()` — the call being answered, for a cookie or a host value. |
 
 `UiEvent` carries `nodeId()`, `event()`, `rowId()`, the harvested form as
 `payload()` with `value(name)`, `intValue(name, fallback)`, `boolValue(name)`,
-`values(name)`, plus `attachments()` and `principal()`.
+`values(name)`, plus `attachments()` (`UiUploadedFile`s) and `principal()`.
 
 ## Configuration
 
-```yaml
-mindconnect:
-  sui:
-    stateful:
-      enabled: true              # false removes the endpoint and the routes
-      event-base-path: /sui/s    # where listeners post to
-      instance-param: _v         # query parameter carrying the instance id
-      idle-timeout: 30m          # an instance untouched this long is dropped
-      max-instances-per-owner: 50
-      full-page-threshold: 0.6   # patch/page size ratio above which the page is sent
-      reap-interval: 1m
+`SuiViewSettings`, passed to `new SuiViewEndpoint(settings, store, mapper)`:
+
+```java
+SuiViewSettings.defaults()               // the values below
+        .withEventBasePath("/sui/s")     // where listeners post to
+        .withInstanceParam("_v")         // query parameter carrying the instance id
+        .withIdleTimeout(Duration.ofMinutes(30))  // an instance untouched this long is dropped
+        .withMaxInstancesPerOwner(50)
+        .withFullPageThreshold(0.6)      // patch/page size ratio above which the page is sent
+        .withReapInterval(Duration.ofMinutes(1)); // idle instances are swept by the next call after this
 ```
+
+No thread is started: idle instances are swept on the next call once the
+reap interval has passed.
 
 ## Clustering
 
@@ -104,13 +120,15 @@ version), `delete`, `expireIdle`, `trimOwner`. The in-memory implementation
 ships; a shared one (JDBC, Redis) makes every node able to serve every event,
 and the version check catches the rare race — the event is applied once more
 against the fresh state, and only a second loss is reported to the client.
-Instances are bound to their owner (the principal, or the HTTP session for
-anonymous users) and cannot be reached by anyone else.
+Instances are bound to their owner (the principal, or a random token kept in
+the `UiSession` for anonymous users) and cannot be reached by anyone else.
 
 ## What is not in this version
 
 - No persistent store yet — the JDBC store is next.
 - No server-initiated push; a change made elsewhere shows on the next event.
+- The JavaFX client does not apply patches to list items or table rows yet
+  (they are not in its id index); the browser client does.
 - Sorting a table by column has no binder yet (`pagination` has).
 - A form with several buttons submits to its first action's URL on the no-JS
   path; that is the core's SSR form rendering, not this module's.

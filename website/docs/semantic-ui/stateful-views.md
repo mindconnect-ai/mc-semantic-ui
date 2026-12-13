@@ -41,7 +41,7 @@ public class ProductsView extends SuiView<ProductsView.State> {
         String editing;      // product id in the dialog, null = closed
     }
 
-    private final ProductRepository products;   // injected, never persisted
+    private final ProductRepository products;   // from the factory, never persisted
 
     public ProductsView(ProductRepository products) { this.products = products; }
 
@@ -77,6 +77,18 @@ public class ProductsView extends SuiView<ProductsView.State> {
         return UiStack.of("products-page").child(search).child(table);
     }
 }
+```
+
+Views are registered with a factory — nothing is scanned — on a
+`SuiViewEndpoint`, which mounts on the endpoint framework like any other
+endpoints, so the same views run on Spring and on the JDK's own server:
+
+```java
+var views = new SuiViewEndpoint()
+        .register(CounterView::new)
+        .register(() -> new ProductsView(products));
+var router = new UiRouter().add(views);               // JDK: UiHttpServer.on(router).start()
+// Spring Boot with mc-semantic-ui-endpoint-spring: declare `views` as a UiEndpoints bean.
 ```
 
 `GET /products` opens an instance and lands on `/products?_v=<id>`. From
@@ -136,31 +148,27 @@ principal.
 The SSR renderer turns the same trigger into a native `<form method="post">`.
 The endpoint applies the event and answers `303 See Other` back to the
 instance, whose `GET` renders the new state; toasts wait in the store for
-that page. Nothing to configure — turn on the core's SSR
-(`mindconnect.sui.ssr.enabled=true`) as for any page. The
+that page. Nothing to configure beyond what renders any page as HTML on
+your host. The
 [stateful demo](https://github.com/mindconnect-ai/mc-semantic-ui/tree/main/demo/mc-sui-stateful-demo)
 switches between the two with a cookie.
 
 ## Configuration and clustering
 
-```yaml
-mindconnect:
-  sui:
-    stateful:
-      event-base-path: /sui/s
-      instance-param: _v
-      idle-timeout: 30m
-      max-instances-per-owner: 50
-      full-page-threshold: 0.6
+```java
+new SuiViewEndpoint(SuiViewSettings.defaults()      // /sui/s, _v, 30 min idle, 50 per owner, 0.6, sweep every minute
+                .withIdleTimeout(Duration.ofMinutes(10)),
+        new InMemoryViewStateStore(), mapper);
 ```
 
 `ViewStateStore` is the SPI for where instances live. The in-memory
-implementation is the default; define a bean of your own (a database, Redis)
-and every node of a cluster can serve every event — no sticky sessions. The
+implementation is the default; pass one of your own (a database, Redis) and
+every node of a cluster can serve every event — no sticky sessions. The
 store's version check catches a lost race; the event is applied once more
-against the fresh state before a `409` is reported. Instances are bound to
-the principal (or the HTTP session when anonymous) and invisible to anyone
-else.
+against the fresh state before the client is told to reload. Idle instances
+are swept by the next call once the reap interval has passed; no thread is
+started. Instances are bound to the principal (or a random token in the
+session when anonymous) and invisible to anyone else.
 
 ## Where it sits
 

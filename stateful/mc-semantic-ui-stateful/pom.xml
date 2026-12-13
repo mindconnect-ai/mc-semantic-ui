@@ -34,9 +34,10 @@
     </description>
 
     <dependencies>
+        <!-- The views mount on the endpoint framework, so they run on every host it has an adapter for. -->
         <dependency>
             <groupId>ai.mindconnect</groupId>
-            <artifactId>mc-semantic-ui-core</artifactId>
+            <artifactId>mc-semantic-ui-endpoint</artifactId>
         </dependency>
         <dependency>
             <groupId>com.fasterxml.jackson.core</groupId>
@@ -46,33 +47,6 @@
             <groupId>org.projectlombok</groupId>
             <artifactId>lombok</artifactId>
             <scope>provided</scope>
-        </dependency>
-
-        <!--
-            The view API, the diff and the store SPI have no Spring import.
-            Spring MVC + Boot autoconfigure are optional, exactly as in core:
-            they light up the generic event endpoint and the route mappings
-            when a consumer has them on the classpath.
-        -->
-        <dependency>
-            <groupId>org.slf4j</groupId>
-            <artifactId>slf4j-api</artifactId>
-            <optional>true</optional>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-autoconfigure</artifactId>
-            <optional>true</optional>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework</groupId>
-            <artifactId>spring-webmvc</artifactId>
-            <optional>true</optional>
-        </dependency>
-        <dependency>
-            <groupId>jakarta.servlet</groupId>
-            <artifactId>jakarta.servlet-api</artifactId>
-            <optional>true</optional>
         </dependency>
 
         <dependency>
@@ -85,15 +59,10 @@
             <artifactId>assertj-core</artifactId>
             <scope>test</scope>
         </dependency>
-        <!-- A real MVC stack for the endpoint tests; test scope only. -->
+        <!-- The web tests run the endpoints over HTTP on the JDK's own server. -->
         <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
-            <scope>test</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-test</artifactId>
+            <groupId>ai.mindconnect</groupId>
+            <artifactId>mc-semantic-ui-endpoint-jdk</artifactId>
             <scope>test</scope>
         </dependency>
     </dependencies>

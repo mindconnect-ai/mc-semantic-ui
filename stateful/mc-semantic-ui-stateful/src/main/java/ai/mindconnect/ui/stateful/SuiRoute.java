@@ -21,10 +21,9 @@ import java.lang.annotation.Target;
  * Anything the view needs from the address arrives as query parameters
  * through {@link RouteParams}.
  *
- * <p>Under Spring Boot the view classes are found by scanning the
- * application's packages for this annotation; a view needs no
- * {@code @Component}. Without Spring, register the class on the
- * {@link SuiViewRegistry} by hand.
+ * <p>Views are registered by hand, with a factory:
+ * {@code new SuiViewEndpoint().register(OrdersView::new)}. Nothing scans for
+ * this annotation; it only says where the registered view lives.
  */
 @Documented
 @Target(ElementType.TYPE)

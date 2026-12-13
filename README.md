@@ -104,7 +104,7 @@ is a sweet spot, and where it explicitly isn't.
 | `demo/mc-sui-shop-spring-demo`               | End-to-end demo app: Postgres-backed product CRUD                          |
 | `demo/mc-sui-shop-client-demo`        | Backend-free shop: list + detail dialog + upload, driven by client triggers |
 | `demo/mc-sui-file-explorer-demo`      | File explorer over the real filesystem, with drag-and-drop `UiUpload`      |
-| `demo/mc-sui-stateful-demo`           | The product admin as stateful views — no controller per action, SSR and SPA |
+| `demo/mc-sui-stateful-demo`           | The product admin as stateful views on the JDK server — no controller per action, SSR and SPA |
 | `demo/mc-sui-shop-node-demo`               | Pure Node.js / Express demo — product list served as plain JSON, no Java   |
 | `demo/mc-sui-widget-demo`             | Static, backend-free showcase of every widget (plain JS `UiNode` literals) |
 
@@ -301,6 +301,9 @@ public class CounterView extends SuiView<CounterView.State> {
 }
 ```
 
+Registered by hand and mounted on the endpoint framework, so it runs on
+Spring and on the JDK's own server alike:
+`new UiRouter().add(new SuiViewEndpoint().register(CounterView::new))`.
 No controller per action, no new client code — the click is an ordinary
 trigger to one generic endpoint and the answer an ordinary `UiPatch`, so it
 also works without JavaScript. See

@@ -16,7 +16,6 @@ import ai.mindconnect.ui.stateful.RouteParams;
 import ai.mindconnect.ui.stateful.SuiRoute;
 import ai.mindconnect.ui.stateful.SuiView;
 import ai.mindconnect.ui.stateful.UiEvent;
-import jakarta.servlet.http.HttpServletRequest;
 
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,11 +46,9 @@ public class ProductsView extends SuiView<ProductsView.State> {
     }
 
     private final ProductRepository products;
-    private final HttpServletRequest request;
 
-    public ProductsView(ProductRepository products, HttpServletRequest request) {
+    public ProductsView(ProductRepository products) {
         this.products = products;
-        this.request = request;
     }
 
     @Override
@@ -198,7 +195,7 @@ public class ProductsView extends SuiView<ProductsView.State> {
      * {@code INVOKE} of a client handler the bootstrap script registers.
      */
     private UiNode modeBar() {
-        boolean spa = SuiModeFilter.isSpaMode(request);
+        boolean spa = StatefulDemo.isSpa(context().request());
         UiStack bar = UiStack.of("mode-bar").direction(UiStack.Direction.HORIZONTAL).withCssClass("sui-toggle-row");
         bar.child(UiText.of("mode-label", "Mode: " + (spa ? "SPA (patches over fetch)" : "SSR (no JavaScript)")));
         if (spa) {

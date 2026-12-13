@@ -1,5 +1,7 @@
 package ai.mindconnect.ui.stateful;
 
+import ai.mindconnect.ui.endpoint.UiRequest;
+import ai.mindconnect.ui.endpoint.UiUploadedFile;
 import ai.mindconnect.ui.model.UiPage;
 import ai.mindconnect.ui.model.UiPatch;
 import ai.mindconnect.ui.model.UiToast;
@@ -17,19 +19,24 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import java.net.URI;
 import java.security.SecureRandom;
 import java.time.Clock;
-import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Base64;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Supplier;
 
 /**
  * Drives view instances: opens them, shows them again, applies events. Has
- * no idea about HTTP — the Spring controller translates requests into these
- * calls and the results into responses; a plain-Java host could do the same.
+ * no idea about HTTP — {@link SuiViewEndpoint} translates calls into these
+ * and the results into responses.
  *
  * <p>One event, start to finish: load the instance → check the owner →
  * instantiate the view class → deserialise the state → render once so the
@@ -40,17 +47,11 @@ import java.util.concurrent.locks.ReentrantLock;
  * <p>Events on one instance are serialised within this JVM by a lock; across
  * JVMs the store's version check catches the race, and the event is applied
  * once more against the fresh state before giving up.
+ *
+ * <p>Idle instances are swept on the next call after every
+ * {@link SuiViewSettings#reapInterval()}; the engine owns no thread.
  */
 public final class SuiViewEngine {
-
-    /** Tunables; see the Spring properties for their meaning and defaults. */
-    public record Settings(String eventBasePath, String instanceParam, Duration idleTimeout,
-                           int maxInstancesPerOwner, double fullPageThreshold) {
-
-        public static Settings defaults() {
-            return new Settings("/sui/s", "_v", Duration.ofMinutes(30), 50, 0.6);
-        }
-    }
 
     /** What the client gets back. */
     public sealed interface Response permits PageResponse, PatchResponse, RedirectResponse {
@@ -80,22 +81,24 @@ public final class SuiViewEngine {
 
     private final ObjectMapper pageMapper;
     private final ObjectMapper stateMapper;
-    private final SuiViewRegistry registry;
-    private final ViewFactory factory;
+    private final Map<String, View> views = new LinkedHashMap<>();
     private final ViewStateStore store;
-    private final Settings settings;
+    private final SuiViewSettings settings;
     private final TreeDiff diff;
     private final Clock clock;
+    private final AtomicReference<Instant> nextReap;
     private final SecureRandom random = new SecureRandom();
     private final ReentrantLock[] locks = new ReentrantLock[LOCKS];
 
-    public SuiViewEngine(ObjectMapper mapper, SuiViewRegistry registry, ViewFactory factory,
-                         ViewStateStore store, Settings settings) {
-        this(mapper, registry, factory, store, settings, Clock.systemUTC());
+    /** A registered view: its class, as the stored instance names it, and how to make one. */
+    private record View(Class<?> type, Supplier<? extends SuiView<?>> factory) {
     }
 
-    public SuiViewEngine(ObjectMapper mapper, SuiViewRegistry registry, ViewFactory factory,
-                         ViewStateStore store, Settings settings, Clock clock) {
+    public SuiViewEngine(ObjectMapper mapper, ViewStateStore store, SuiViewSettings settings) {
+        this(mapper, store, settings, Clock.systemUTC());
+    }
+
+    public SuiViewEngine(ObjectMapper mapper, ViewStateStore store, SuiViewSettings settings, Clock clock) {
         this.pageMapper = mapper;
         // State classes are the application's plain POJOs: package-private
         // fields are the natural way to write them, and a state class that
@@ -103,21 +106,53 @@ public final class SuiViewEngine {
         this.stateMapper = mapper.copy()
                 .setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.ANY)
                 .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-        this.registry = registry;
-        this.factory = factory;
         this.store = store;
         this.settings = settings;
         this.diff = new TreeDiff(mapper, settings.fullPageThreshold());
         this.clock = clock;
+        this.nextReap = new AtomicReference<>(clock.instant().plus(settings.reapInterval()));
         for (int i = 0; i < LOCKS; i++) locks[i] = new ReentrantLock();
     }
 
-    public Settings settings() {
+    public SuiViewSettings settings() {
         return settings;
     }
 
-    public SuiViewRegistry registry() {
-        return registry;
+    // ── views ──────────────────────────────────────────────────────────────
+
+    /**
+     * Adds the view {@code factory} makes, at the route its class declares
+     * with {@link SuiRoute}. The factory is called once here, to learn the
+     * class, and then once per call the view answers.
+     *
+     * @return the route
+     */
+    public synchronized String register(Supplier<? extends SuiView<?>> factory) {
+        Class<?> type = factory.get().getClass();
+        String route = SuiView.routeOf(type);
+        if (!route.startsWith("/")) {
+            throw new IllegalArgumentException("@SuiRoute on " + type.getName() + " must start with '/'");
+        }
+        View existing = views.get(route);
+        if (existing != null && existing.type() != type) {
+            throw new IllegalStateException("route " + route + " is claimed by both "
+                    + existing.type().getName() + " and " + type.getName());
+        }
+        views.put(route, new View(type, factory));
+        return route;
+    }
+
+    /** The routes of the registered views, in the order they were registered. */
+    public synchronized Set<String> routes() {
+        return Collections.unmodifiableSet(new LinkedHashSet<>(views.keySet()));
+    }
+
+    public synchronized boolean hasRoute(String route) {
+        return views.containsKey(route);
+    }
+
+    private synchronized View view(String route) {
+        return views.get(route);
     }
 
     // ── open / show ────────────────────────────────────────────────────────
@@ -126,17 +161,20 @@ public final class SuiViewEngine {
      * Creates an instance of the view at {@code route} for {@code owner} and
      * renders it. The page's {@code navigate} is the instance's own address,
      * so the SPA lands on it and the SSR path can redirect there.
+     *
+     * @param request the call being answered, for {@link ViewContext#request()}; may be null
      */
-    public PageResponse open(String route, RouteParams params, String owner) {
+    public PageResponse open(String route, RouteParams params, String owner, UiRequest request) {
         Objects.requireNonNull(owner, "owner");
-        Class<? extends SuiView<?>> viewClass = registry.byRoute(route)
-                .orElseThrow(() -> new StatefulException.UnknownRoute(route));
+        reapIfDue();
+        View registered = view(route);
+        if (registered == null) throw new StatefulException.UnknownRoute(route);
         String id = newInstanceId();
         Instant now = clock.instant();
 
         @SuppressWarnings("unchecked")
-        SuiView<Object> view = (SuiView<Object>) factory.create(viewClass);
-        ViewContext ctx = context(id, route, owner);
+        SuiView<Object> view = (SuiView<Object>) registered.factory().get();
+        ViewContext ctx = context(id, route, owner, request);
         view.attach(ctx);
         Object state = view.initialState(params == null ? RouteParams.empty() : params);
         SuiView.Rendered rendered = view.doRender(state);
@@ -145,7 +183,7 @@ public final class SuiViewEngine {
         var instance = new ViewInstance();
         instance.setId(id);
         instance.setRoute(route);
-        instance.setViewClass(viewClass.getName());
+        instance.setViewClass(registered.type().getName());
         instance.setOwner(owner);
         instance.setVersion(1);
         instance.setStateJson(writeState(state));
@@ -167,12 +205,13 @@ public final class SuiViewEngine {
      * redirect after a no-JS event. Re-renders rather than replaying the
      * cached page, because the data behind the view may have moved on.
      */
-    public PageResponse show(String instanceId, String owner) {
+    public PageResponse show(String instanceId, String owner, UiRequest request) {
+        reapIfDue();
         ReentrantLock lock = lockFor(instanceId);
         lock.lock();
         try {
             ViewInstance instance = loadOwned(instanceId, owner);
-            Loaded loaded = instantiate(instance);
+            Loaded loaded = instantiate(instance, request);
             SuiView.Rendered rendered = loaded.view.doRender(loaded.state);
             JsonNode pageJson = pageJson(rendered, loaded.ctx);
 
@@ -203,21 +242,23 @@ public final class SuiViewEngine {
      * @param attachments files of an upload event
      * @param owner       who is asking; must match the instance's owner
      * @param toasts      whether toasts ride in the response or wait for the redirect
+     * @param request     the call being answered, for {@link ViewContext#request()}; may be null
      */
     public Response event(String instanceId, String nodeId, String event, String rowId,
-                          Map<String, Object> payload, List<UiEvent.Attachment> attachments,
-                          String owner, ToastDelivery toasts) {
+                          Map<String, Object> payload, List<UiUploadedFile> attachments,
+                          String owner, ToastDelivery toasts, UiRequest request) {
+        reapIfDue();
         ReentrantLock lock = lockFor(instanceId);
         lock.lock();
         try {
             try {
-                return applyEvent(instanceId, nodeId, event, rowId, payload, attachments, owner, toasts);
+                return applyEvent(instanceId, nodeId, event, rowId, payload, attachments, owner, toasts, request);
             } catch (VersionConflictException first) {
                 // Another node applied something in between: once more against
                 // what is stored now. Handlers are HTTP handlers, so they are
                 // expected to cope with being run on a state they did not see.
                 try {
-                    return applyEvent(instanceId, nodeId, event, rowId, payload, attachments, owner, toasts);
+                    return applyEvent(instanceId, nodeId, event, rowId, payload, attachments, owner, toasts, request);
                 } catch (VersionConflictException second) {
                     throw new StatefulException.Stale(instanceId);
                 }
@@ -228,10 +269,10 @@ public final class SuiViewEngine {
     }
 
     private Response applyEvent(String instanceId, String nodeId, String event, String rowId,
-                                Map<String, Object> payload, List<UiEvent.Attachment> attachments,
-                                String owner, ToastDelivery toastDelivery) {
+                                Map<String, Object> payload, List<UiUploadedFile> attachments,
+                                String owner, ToastDelivery toastDelivery, UiRequest request) {
         ViewInstance instance = loadOwned(instanceId, owner);
-        Loaded loaded = instantiate(instance);
+        Loaded loaded = instantiate(instance, request);
         SuiView<Object> view = loaded.view;
 
         // Render #1 binds the listeners; the tree itself is thrown away.
@@ -266,7 +307,7 @@ public final class SuiViewEngine {
         store.update(instance, expected);
 
         if (intents.navigateTo() != null) {
-            return navigation(intents.navigateTo(), owner, intents.toasts(), toastDelivery);
+            return navigation(intents.navigateTo(), owner, intents.toasts(), toastDelivery, request);
         }
 
         TreeDiff.Result result = diff.diff(oldPage, newPage);
@@ -285,12 +326,13 @@ public final class SuiViewEngine {
      * the SPA receives the target page in the same response; anything else is
      * a redirect the web layer performs.
      */
-    private Response navigation(String url, String owner, List<UiToast> toasts, ToastDelivery delivery) {
+    private Response navigation(String url, String owner, List<UiToast> toasts, ToastDelivery delivery,
+                                UiRequest request) {
         URI uri = URI.create(url);
         String path = uri.getPath();
-        if (uri.getHost() == null && path != null && registry.byRoute(path).isPresent()) {
+        if (uri.getHost() == null && path != null && hasRoute(path)) {
             RouteParams params = QueryStrings.parse(uri.getRawQuery());
-            PageResponse opened = open(path, params, owner);
+            PageResponse opened = open(path, params, owner, request);
             if (delivery == ToastDelivery.INLINE) {
                 toasts.forEach(opened.page()::toast);
             } else if (!toasts.isEmpty()) {
@@ -310,6 +352,15 @@ public final class SuiViewEngine {
     /** Drops instances idle for longer than the configured timeout; returns how many. */
     public int reap() {
         return store.expireIdle(clock.instant().minus(settings.idleTimeout()));
+    }
+
+    /** {@link #reap()}, when the reap interval has passed since the last one; one caller does it. */
+    private void reapIfDue() {
+        if (settings.reapInterval().isZero() || settings.reapInterval().isNegative()) return;
+        Instant now = clock.instant();
+        Instant due = nextReap.get();
+        if (now.isBefore(due) || !nextReap.compareAndSet(due, now.plus(settings.reapInterval()))) return;
+        reap();
     }
 
     /** Forgets an instance — e.g. on logout. */
@@ -354,20 +405,23 @@ public final class SuiViewEngine {
         return instance;
     }
 
-    private Loaded instantiate(ViewInstance instance) {
-        Class<? extends SuiView<?>> viewClass = registry.byName(instance.getViewClass())
-                .orElseThrow(() -> new StatefulException.UnknownInstance(instance.getId(), instance.getRoute()));
+    /** The view the instance was made by, with its state; an instance whose route now names another view is gone. */
+    private Loaded instantiate(ViewInstance instance, UiRequest request) {
+        View registered = view(instance.getRoute());
+        if (registered == null || !registered.type().getName().equals(instance.getViewClass())) {
+            throw new StatefulException.UnknownInstance(instance.getId(), instance.getRoute());
+        }
         @SuppressWarnings("unchecked")
-        SuiView<Object> view = (SuiView<Object>) factory.create(viewClass);
-        ViewContext ctx = context(instance.getId(), instance.getRoute(), instance.getOwner());
+        SuiView<Object> view = (SuiView<Object>) registered.factory().get();
+        ViewContext ctx = context(instance.getId(), instance.getRoute(), instance.getOwner(), request);
         view.attach(ctx);
-        Object state = readState(instance.getStateJson(), viewClass);
+        Object state = readState(instance.getStateJson(), registered.type());
         return new Loaded(view, state, ctx);
     }
 
-    private ViewContext context(String id, String route, String owner) {
+    private ViewContext context(String id, String route, String owner, UiRequest request) {
         String principal = owner != null && owner.startsWith(Owners.SESSION_PREFIX) ? null : owner;
-        return new ViewContext(id, route, settings.eventBasePath(), settings.instanceParam(), principal);
+        return new ViewContext(id, route, settings, principal, request);
     }
 
     /** The page as JSON, with per-call ids made stable — the one shape everything else derives from. */

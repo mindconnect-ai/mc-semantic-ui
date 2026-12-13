@@ -2,10 +2,14 @@
 
 The shop's product admin, written as **stateful views**: one class per
 screen, Java listeners on the nodes, no controller per action. The server
-keeps the state and sends only what changed.
+keeps the state and sends only what changed. No web framework: the views are
+registered on a `SuiViewEndpoint` and served by the JDK's own HTTP server
+(`mc-semantic-ui-endpoint-jdk`), all in `StatefulDemo`.
 
 ```bash
-mvn -f demo/mc-sui-stateful-demo/pom.xml spring-boot:run   # http://localhost:9094
+mvn -pl demo/mc-sui-stateful-demo -am install -DskipTests   # once
+mvn -pl demo/mc-sui-stateful-demo exec:java                   # http://localhost:9094
+mvn -pl demo/mc-sui-stateful-demo exec:java -Dexec.args=9194  # another port
 ```
 
 Data lives in memory and is re-seeded on every start.
@@ -20,9 +24,9 @@ Data lives in memory and is re-seeded on every start.
   count survives; open the address in a second tab and it gets its own
   instance.
 - **SSR ↔ SPA** — the page starts as plain server-rendered HTML with native
-  forms; *Switch to SPA* sets a cookie that adds the core's bootstrap script,
-  and from then on the same listeners run over `fetch` with `UiPatch`
-  responses. Same views, same server code.
+  forms; *Switch to SPA* sets a cookie, and the router's `UiAppShell` then
+  adds the core's bootstrap script to every page, so the same listeners run
+  over `fetch` with `UiPatch` responses. Same views, same server code.
 
 Open the browser's network tab in SPA mode: a click on *+1* is a `POST` to
 `/sui/s/<instance>/inc/click` and a response of one `MERGE` naming the text

@@ -47,8 +47,8 @@ import java.util.Objects;
  * <p><b>State.</b> {@code S} is a plain JSON-able class the view owns —
  * public fields or getters/setters, a no-arg constructor. Collaborators
  * (services, repositories) come through the view's constructor and are never
- * part of the state; under Spring Boot the view is instantiated per request
- * with constructor injection.
+ * part of the state: the factory the view is registered with makes one per
+ * call, {@code register(() -> new OrdersView(orders))}.
  *
  * <p><b>Dialogs.</b> An open dialog is state, not an event: decide in
  * {@code render} whether to call {@link #dialog(UiDialog)}, and the diff opens

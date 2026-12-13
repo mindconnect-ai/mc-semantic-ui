@@ -1,85 +1,153 @@
 package ai.mindconnect.ui.stateful;
 
-import ai.mindconnect.ui.stateful.spring.SuiViewController;
+import ai.mindconnect.ui.endpoint.UiRouter;
+import ai.mindconnect.ui.endpoint.jdk.UiHttpServer;
+import ai.mindconnect.ui.model.UiNode;
+import ai.mindconnect.ui.model.UiStack;
+import ai.mindconnect.ui.model.UiText;
+import ai.mindconnect.ui.model.UiUpload;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
-import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.boot.autoconfigure.SpringBootApplication;
-import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.boot.test.context.SpringBootTest;
-import org.springframework.http.HttpHeaders;
-import org.springframework.http.MediaType;
-import org.springframework.mock.web.MockHttpSession;
-import org.springframework.test.web.servlet.MockMvc;
-import org.springframework.test.web.servlet.MvcResult;
+
+import java.io.InputStream;
+import java.net.CookieManager;
+import java.net.URI;
+import java.net.URLEncoder;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
-import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
-import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 /**
- * The endpoint end to end through Spring MVC: the views of
- * {@link SuiViewEngineTest} are picked up by the classpath scan because the
- * test application sits in the same package.
+ * The endpoints end to end over HTTP, on the JDK's server: the views of
+ * {@link SuiViewEngineTest} registered on a {@link SuiViewEndpoint}, the
+ * router mounted as any application would. A client keeps its session in its
+ * cookie jar; a second client is somebody else.
  */
-@SpringBootTest(classes = SuiViewWebTest.App.class)
-@AutoConfigureMockMvc
 class SuiViewWebTest {
 
-    @SpringBootApplication
-    static class App {
+    /** Collects what an upload brought: field, file name and content of each file. */
+    @SuiRoute("/upload")
+    public static class UploadView extends SuiView<UploadView.State> {
+        public static class State {
+            List<String> received = new ArrayList<>();
+        }
+
+        @Override
+        protected State initialState(RouteParams params) {
+            return new State();
+        }
+
+        @Override
+        protected UiNode render(State s) {
+            return UiStack.of("upload-root")
+                    .child(UiText.of("received", String.join(",", s.received)))
+                    .child(on(UiUpload.of("drop", "Files")).upload(e -> {
+                        for (var file : e.attachments()) {
+                            try (InputStream in = file.content().open()) {
+                                s.received.add(file.field() + "/" + file.name() + "="
+                                        + new String(in.readAllBytes(), StandardCharsets.UTF_8) + " note=" + e.value("note"));
+                            }
+                        }
+                    }));
+        }
     }
 
-    @Autowired
-    MockMvc mvc;
-    @Autowired
-    ObjectMapper mapper;
+    private final ObjectMapper mapper = new ObjectMapper();
+    private final HttpClient client = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
+    private UiHttpServer server;
 
-    private final MockHttpSession session = new MockHttpSession();
-
-    private JsonNode json(MvcResult r) throws Exception {
-        return mapper.readTree(r.getResponse().getContentAsString());
+    @BeforeEach
+    void start() throws Exception {
+        var views = new SuiViewEndpoint()
+                .register(SuiViewEngineTest.CounterView::new)
+                .register(SuiViewEngineTest.OtherView::new)
+                .register(UploadView::new);
+        server = UiHttpServer.on(new UiRouter().add(views)).start();
     }
 
-    private String open() throws Exception {
-        MvcResult r = mvc.perform(get("/counter").accept(MediaType.APPLICATION_JSON).session(session))
-                .andExpect(status().isOk())
-                .andExpect(header().string(SuiViewController.VERSION_HEADER, "1"))
-                .andReturn();
+    @AfterEach
+    void stop() {
+        server.close();
+    }
+
+    // ── plumbing ───────────────────────────────────────────────────────────
+
+    private HttpRequest.Builder to(String path) {
+        return HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + server.port() + path));
+    }
+
+    private HttpResponse<String> send(HttpRequest.Builder request) throws Exception {
+        return send(client, request);
+    }
+
+    private static HttpResponse<String> send(HttpClient client, HttpRequest.Builder request) throws Exception {
+        return client.send(request.build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private HttpResponse<String> getJson(String path) throws Exception {
+        return send(to(path).header("Accept", "application/json"));
+    }
+
+    private static HttpRequest.Builder json(HttpRequest.Builder request) {
+        return request.header("Content-Type", "application/json").header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{}"));
+    }
+
+    private JsonNode json(HttpResponse<String> response) throws Exception {
+        return mapper.readTree(response.body());
+    }
+
+    private static String header(HttpResponse<?> response, String name) {
+        return response.headers().firstValue(name).orElse(null);
+    }
+
+    private String open(String route) throws Exception {
+        HttpResponse<String> r = getJson(route);
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(header(r, SuiViewEndpoint.VERSION_HEADER)).isEqualTo("1");
         String navigate = json(r).get("navigate").asText();
-        assertThat(navigate).startsWith("/counter?_v=");
+        assertThat(navigate).startsWith(route + "?_v=");
         return navigate.substring(navigate.indexOf("_v=") + 3);
     }
 
+    // ── tests ──────────────────────────────────────────────────────────────
+
     @Test
     void theSpaGetsAPageWhoseAddressNamesTheInstance() throws Exception {
-        String id = open();
-        MvcResult again = mvc.perform(get("/counter").param("_v", id).accept(MediaType.APPLICATION_JSON).session(session))
-                .andExpect(status().isOk())
-                .andReturn();
+        String id = open("/counter");
+        HttpResponse<String> again = getJson("/counter?_v=" + id);
+        assertThat(again.statusCode()).isEqualTo(200);
         assertThat(json(again).get("navigate").asText()).isEqualTo("/counter?_v=" + id);
         assertThat(json(again).at("/node/children/0/text").asText()).isEqualTo("Clicked 0 times");
     }
 
     @Test
+    void theQueryAPageIsOpenedWithReachesItsInitialState() throws Exception {
+        HttpResponse<String> r = getJson("/counter?start=7");
+        assertThat(json(r).at("/node/children/0/text").asText()).isEqualTo("Clicked 7 times");
+    }
+
+    @Test
     void aBrowserWithoutScriptIsRedirectedToTheInstance() throws Exception {
-        mvc.perform(get("/counter").accept(MediaType.TEXT_HTML).session(session))
-                .andExpect(status().isSeeOther())
-                .andExpect(header().string(HttpHeaders.LOCATION, org.hamcrest.Matchers.startsWith("/counter?_v=")));
+        HttpResponse<String> r = send(to("/counter").header("Accept", "text/html"));
+        assertThat(r.statusCode()).isEqualTo(303);
+        assertThat(header(r, "Location")).startsWith("/counter?_v=");
     }
 
     @Test
     void aJsonEventAnswersWithAPatch() throws Exception {
-        String id = open();
-        MvcResult r = mvc.perform(post("/sui/s/" + id + "/inc/click")
-                        .contentType(MediaType.APPLICATION_JSON).content("{}")
-                        .accept(MediaType.APPLICATION_JSON).session(session))
-                .andExpect(status().isOk())
-                .andExpect(header().string(SuiViewController.VERSION_HEADER, "2"))
-                .andReturn();
+        String id = open("/counter");
+        HttpResponse<String> r = send(json(to("/sui/s/" + id + "/inc/click")));
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(header(r, SuiViewEndpoint.VERSION_HEADER)).isEqualTo("2");
         JsonNode patch = json(r);
         assertThat(patch.get("patches")).hasSize(1);
         assertThat(patch.at("/patches/0/op").asText()).isEqualTo("MERGE");
@@ -87,77 +155,95 @@ class SuiViewWebTest {
     }
 
     @Test
+    void jsonValuesReachTheHandler() throws Exception {
+        String id = open("/counter");
+        HttpResponse<String> r = send(to("/sui/s/" + id + "/save-note/click")
+                .header("Content-Type", "application/json").header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"note\":\"from json\"}")));
+        assertThat(json(r).at("/toasts/0/message").asText()).isEqualTo("saved");
+        HttpResponse<String> page = getJson("/counter?_v=" + id);
+        assertThat(json(page).at("/node/children/6/fields/0/value").asText()).isEqualTo("from json");
+    }
+
+    @Test
     void aFormPostIsAppliedAndRedirectedBack_toastsWaitForThePage() throws Exception {
-        String id = open();
-        mvc.perform(post("/sui/s/" + id + "/save-note/click")
-                        .contentType(MediaType.APPLICATION_FORM_URLENCODED).param("note", "hi there")
-                        .accept(MediaType.TEXT_HTML).session(session))
-                .andExpect(status().isSeeOther())
-                .andExpect(header().string(HttpHeaders.LOCATION, "/counter?_v=" + id));
-        MvcResult page = mvc.perform(get("/counter").param("_v", id).accept(MediaType.APPLICATION_JSON).session(session))
-                .andExpect(status().isOk()).andReturn();
+        String id = open("/counter");
+        HttpResponse<String> r = send(to("/sui/s/" + id + "/save-note/click")
+                .header("Content-Type", "application/x-www-form-urlencoded").header("Accept", "text/html")
+                .POST(HttpRequest.BodyPublishers.ofString("note=" + URLEncoder.encode("hi there", StandardCharsets.UTF_8))));
+        assertThat(r.statusCode()).isEqualTo(303);
+        assertThat(header(r, "Location")).isEqualTo("/counter?_v=" + id);
+        HttpResponse<String> page = getJson("/counter?_v=" + id);
         assertThat(json(page).at("/toasts/0/message").asText()).isEqualTo("saved");
         assertThat(json(page).at("/node/children/6/fields/0/value").asText()).isEqualTo("hi there");
     }
 
     @Test
     void placeholdersInTheQueryReachTheHandlerAsPayload() throws Exception {
-        MvcResult opened = mvc.perform(get("/other").accept(MediaType.APPLICATION_JSON).session(session))
-                .andExpect(status().isOk()).andReturn();
-        String navigate = json(opened).get("navigate").asText();
-        String id = navigate.substring(navigate.indexOf("_v=") + 3);
-        MvcResult r = mvc.perform(post("/sui/s/" + id + "/pick/click").param("row", "p-carol")
-                        .contentType(MediaType.APPLICATION_JSON).content("{}")
-                        .accept(MediaType.APPLICATION_JSON).session(session))
-                .andExpect(status().isOk()).andReturn();
+        String id = open("/other");
+        HttpResponse<String> r = send(json(to("/sui/s/" + id + "/pick/click?row=p-carol")));
+        assertThat(r.statusCode()).isEqualTo(200);
         // A tiny page: the row swap outweighs the budget, so a page comes back — showing the new name.
         JsonNode body = json(r);
-        String text = body.has("patches")
-                ? body.toString()
-                : body.at("/node/children/0/text").asText();
+        String text = body.has("patches") ? body.toString() : body.at("/node/children/0/text").asText();
         assertThat(text).contains("p-carol");
     }
 
     @Test
+    void uploadsArriveAsAttachmentsWithTheFormFields() throws Exception {
+        String id = open("/upload");
+        String body = "--XX\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nhello\r\n"
+                + "--XX\r\nContent-Disposition: form-data; name=\"files\"; filename=\"a.csv\"\r\n"
+                + "Content-Type: text/csv\r\n\r\nx,y\r\n--XX--\r\n";
+        HttpResponse<String> r = send(to("/sui/s/" + id + "/drop/upload")
+                .header("Content-Type", "multipart/form-data; boundary=XX").header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(body)));
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(r.body()).contains("files/a.csv=x,y note=hello");
+    }
+
+    @Test
     void anotherSessionCannotTouchTheInstance() throws Exception {
-        String id = open();
-        mvc.perform(post("/sui/s/" + id + "/inc/click")
-                        .contentType(MediaType.APPLICATION_JSON).content("{}")
-                        .accept(MediaType.APPLICATION_JSON).session(new MockHttpSession()))
-                .andExpect(status().isGone());
+        String id = open("/counter");
+        HttpClient stranger = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
+        HttpResponse<String> r = send(stranger, json(to("/sui/s/" + id + "/inc/click")));
+        assertThat(r.statusCode()).isEqualTo(404);
+        assertThat(r.body()).contains("expired");
+        // And the owner's instance is untouched.
+        assertThat(json(getJson("/counter?_v=" + id)).at("/node/children/0/text").asText()).isEqualTo("Clicked 0 times");
+    }
+
+    @Test
+    void anotherSessionOpeningTheAddressGetsAnInstanceOfItsOwn() throws Exception {
+        String id = open("/counter");
+        HttpClient stranger = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
+        HttpResponse<String> r = send(stranger, to("/counter?_v=" + id).header("Accept", "application/json"));
+        assertThat(json(r).get("navigate").asText()).startsWith("/counter?_v=").isNotEqualTo("/counter?_v=" + id);
     }
 
     @Test
     void anExpiredInstanceIsReopenedFromTheReferer() throws Exception {
-        MvcResult r = mvc.perform(post("/sui/s/does-not-exist/inc/click")
-                        .header(HttpHeaders.REFERER, "http://localhost/counter?_v=does-not-exist")
-                        .contentType(MediaType.APPLICATION_JSON).content("{}")
-                        .accept(MediaType.APPLICATION_JSON).session(session))
-                .andExpect(status().isOk()).andReturn();
+        HttpResponse<String> r = send(json(to("/sui/s/does-not-exist/inc/click")
+                .header("Referer", "http://localhost/counter?_v=does-not-exist")));
+        assertThat(r.statusCode()).isEqualTo(200);
         assertThat(json(r).get("navigate").asText()).startsWith("/counter?_v=");
         assertThat(json(r).at("/toasts/0/message").asText()).contains("expired");
     }
 
     @Test
     void anUnboundEventIsABadRequest() throws Exception {
-        String id = open();
-        mvc.perform(post("/sui/s/" + id + "/nothing/click")
-                        .contentType(MediaType.APPLICATION_JSON).content("{}")
-                        .accept(MediaType.APPLICATION_JSON).session(session))
-                .andExpect(status().isBadRequest());
+        String id = open("/counter");
+        assertThat(send(json(to("/sui/s/" + id + "/nothing/click"))).statusCode()).isEqualTo(400);
     }
 
     @Test
     void aFailingHandlerReportsAnErrorToastAndKeepsTheState() throws Exception {
-        String id = open();
-        MvcResult r = mvc.perform(post("/sui/s/" + id + "/boom/click")
-                        .contentType(MediaType.APPLICATION_JSON).content("{}")
-                        .accept(MediaType.APPLICATION_JSON).session(session))
-                .andExpect(status().isOk()).andReturn();
+        String id = open("/counter");
+        HttpResponse<String> r = send(json(to("/sui/s/" + id + "/boom/click")));
+        assertThat(r.statusCode()).isEqualTo(200);
         assertThat(json(r).at("/toasts/0/level").asText()).isEqualTo("ERROR");
         assertThat(json(r).at("/toasts/0/message").asText()).isEqualTo("kaboom");
-        MvcResult page = mvc.perform(get("/counter").param("_v", id).accept(MediaType.APPLICATION_JSON).session(session))
-                .andExpect(status().isOk()).andReturn();
+        HttpResponse<String> page = getJson("/counter?_v=" + id);
         assertThat(json(page).at("/node/children/0/text").asText()).isEqualTo("Clicked 0 times");
     }
 }

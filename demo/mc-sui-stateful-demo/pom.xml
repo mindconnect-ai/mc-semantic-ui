@@ -15,8 +15,9 @@
     <packaging>jar</packaging>
     <description>
         Demo of the server-side stateful mode: a product admin written as
-        views with Java listeners, no controller per action. Runs SSR-first
-        and switches to the SPA on demand; data is in memory.
+        views with Java listeners, no controller per action, served by the
+        JDK's own HTTP server. Runs SSR-first and switches to the SPA on
+        demand; data is in memory.
     </description>
 
     <dependencies>
@@ -24,33 +25,27 @@
             <groupId>ai.mindconnect</groupId>
             <artifactId>mc-semantic-ui-stateful</artifactId>
         </dependency>
-        <!-- Lifts the optional handlebars so the core's SSR renderer is on. -->
+        <dependency>
+            <groupId>ai.mindconnect</groupId>
+            <artifactId>mc-semantic-ui-endpoint-jdk</artifactId>
+        </dependency>
+        <!-- Handlebars is optional in core; the server-rendered HTML needs it. -->
         <dependency>
             <groupId>com.github.jknack</groupId>
             <artifactId>handlebars</artifactId>
             <version>${handlebars.version}</version>
         </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-web</artifactId>
-        </dependency>
-        <dependency>
-            <groupId>org.projectlombok</groupId>
-            <artifactId>lombok</artifactId>
-            <scope>provided</scope>
-        </dependency>
-        <dependency>
-            <groupId>org.springframework.boot</groupId>
-            <artifactId>spring-boot-starter-test</artifactId>
-            <scope>test</scope>
-        </dependency>
     </dependencies>
 
     <build>
         <plugins>
+            <!-- mvn -pl demo/mc-sui-stateful-demo exec:java -->
             <plugin>
-                <groupId>org.springframework.boot</groupId>
-                <artifactId>spring-boot-maven-plugin</artifactId>
+                <groupId>org.codehaus.mojo</groupId>
+                <artifactId>exec-maven-plugin</artifactId>
+                <configuration>
+                    <mainClass>ai.mindconnect.sui.demo.stateful.StatefulDemo</mainClass>
+                </configuration>
             </plugin>
         </plugins>
     </build>

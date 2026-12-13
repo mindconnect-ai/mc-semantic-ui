@@ -44,7 +44,7 @@ class BinderTest {
 
     private static SuiView.Rendered render(Function<TestView, UiNode> render) {
         var view = new TestView(render);
-        view.attach(new ViewContext("inst", "/v", "/sui/s", "_v", null));
+        view.attach(new ViewContext("inst", "/v", SuiViewSettings.defaults(), null, null));
         return view.doRender(new Object());
     }
 
