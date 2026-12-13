@@ -464,11 +464,10 @@ next page the client applies (a navigation, a reload).
 **What a refresh shows.** With the state on the server, the patch is diffed
 against the page the client has: only what changed — a field, an open
 dialog, a row being edited keep what the user typed unless the push changed
-them (a change to any row redraws its table, where a typed but unfocused
-field in a row being edited is reset). With the state in the client, the
-packet holds only a hash of the page, so a push that changed something is
-answered with the whole page: correct, but the screen is drawn anew and
-unsent input is lost.
+them (a change to one row of a table redraws that row alone). With the state
+in the client, the packet holds only a hash of the page, so a push that
+changed something is answered with the whole page: correct, but the screen is
+drawn anew and unsent input is lost.
 
 **Limits.** The shipped `InMemoryPushBus` reaches pages connected to this
 node; a cluster passes a `PushBus` over something all nodes share. No push

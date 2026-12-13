@@ -424,10 +424,9 @@ yet sent is lost. Keep the state on the server for pages that are pushed to
 while people type.
 
 **Input not yet sent.** A patch touches only what changed: a field, dialog or
-row the push did not change keeps what the user typed. Two exceptions, both
-the core client's: a change to *any* row of a table draws the whole table
-again, and a field in a row being edited keeps its typed value only while it
-has the focus; a node that is replaced keeps only the focused field's value.
+row the push did not change keeps what the user typed — a change to one row
+of a table redraws that row alone. One exception, the core client's: a node
+that is replaced keeps only the focused field's value.
 
 **Clusters.** `PushBus` is the SPI between `publish` and the open streams:
 `publish(topic)` and `subscribe(listener)`. The shipped `InMemoryPushBus`
