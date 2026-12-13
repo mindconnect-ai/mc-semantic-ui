@@ -61,6 +61,8 @@ public final class FormBinding<T> {
 
     private final List<FormField<T, ?>> fields;
     private final List<CrossFieldRule> crossFieldRules = new ArrayList<>();
+    /** A row's part of a form: a rule that reads a field the row does not have is skipped. */
+    private boolean partOfAForm;
     /** How to build a record from the values; {@code null} unless declared with {@link #ofRecord}. */
     private final RecordWriter<T> recordWriter;
     private boolean validateOnChange;
@@ -172,7 +174,12 @@ public final class FormBinding<T> {
         if (state.hasErrors()) return Optional.empty();
         FormValues valid = new FormValues(values);
         for (CrossFieldRule rule : crossFieldRules) {
-            if (rule.test().test(valid)) continue;
+            try {
+                if (rule.test().test(valid)) continue;
+            } catch (FormValues.NotInTheseValues otherField) {
+                if (partOfAForm) continue;
+                throw otherField;
+            }
             if (rule.fieldName() == null) {
                 if (state.formError() == null) state.formError(rule.message());
             } else if (state.fieldError(rule.fieldName()) == null) {
@@ -284,6 +291,29 @@ public final class FormBinding<T> {
     }
 
     // ── what the part asks ─────────────────────────────────────────────────
+
+    /**
+     * The part of this form made of {@code part}'s fields — a table row's
+     * editable columns —, with this form's validator and its rules: those
+     * across the whole form, and those with their message on one of
+     * {@code part}; a rule that reads a field outside {@code part} is skipped.
+     */
+    FormBinding<T> part(List<FormField<T, ?>> part) {
+        for (FormField<T, ?> field : part) {
+            if (!fields.contains(field)) {
+                throw new IllegalArgumentException("\"" + field.name() + "\" is not a field of the form the table is edited with");
+            }
+        }
+        FormBinding<T> row = new FormBinding<>(List.copyOf(part), null);
+        row.partOfAForm = true;
+        row.validator = validator;
+        for (CrossFieldRule rule : crossFieldRules) {
+            if (rule.fieldName() == null || part.stream().anyMatch(f -> f.name().equals(rule.fieldName()))) {
+                row.crossFieldRules.add(rule);
+            }
+        }
+        return row;
+    }
 
     boolean validatesOnChange() {
         return validateOnChange;

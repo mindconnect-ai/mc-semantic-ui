@@ -114,6 +114,11 @@ fresh empty one, so nothing has to be moved by hand at release time.
   `FormState.input(FIELD, value)` pre-fills one field spelled as the field
   spells it, `fieldError(FIELD, message)` / `fieldError(FIELD)` beside the
   string variants — on a form's state and a row's alike.
+- **Stateful forms: rules apply to an edited row.**
+  `TableBinding.editWith(form)` edits rows with a form's cross-field rules and
+  validator (Bean Validation included); a rule reading a field that is not an
+  editable column is skipped, and a message on the whole row shows on its
+  first editable cell. Before, `FormBinding.check(...)` never ran in a row.
 - **Stateful push.** A view calls `subscribe("products")` in `render`, and
   `views.publish("products")` from anywhere makes every open page subscribed
   to it fetch a fresh render — one SSE stream per page, served to its owner
