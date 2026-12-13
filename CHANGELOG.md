@@ -135,6 +135,9 @@ fresh empty one, so nothing has to be moved by hand at release time.
 
 ### Fixed
 
+- **Server-sorted table headers work without JavaScript.** With a
+  `sortTrigger`, the SSR header was a `<button type="button">` that did
+  nothing until the SPA loaded; it is now a link (GET) or a one-button form.
 - **A resumed stream sends one `lastSeq`.** The browser and JavaFX clients
   appended `lastSeq=0` to a resume URL that already carried one
   (`?lastSeq=5&lastSeq=0`). The URL now carries exactly one: the last event

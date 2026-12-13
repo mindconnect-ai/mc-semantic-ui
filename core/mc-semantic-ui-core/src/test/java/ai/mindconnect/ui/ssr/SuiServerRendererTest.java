@@ -927,6 +927,21 @@ class SuiServerRendererTest {
         assertTrue(html.contains("data-sui-sort-dir=\"DESC\""), html);
         assertTrue(html.contains("sort=name"), html);
         assertTrue(html.contains("dir=desc"), html);
+        // Without JavaScript the GET header is a link to the same address.
+        assertTrue(html.contains("<a href=\"/products?sort=name&amp;dir=desc\" class=\"sui-sort-btn\""), html);
+    }
+
+    @Test
+    void aPostSortTriggerRendersAOneButtonFormForPagesWithoutJavaScript() {
+        var table = UiTable.of("t", "Products")
+                .column(UiColumn.of("price", "Price").asSortable())
+                .sortTrigger(UiTrigger.api("POST", "/sort?c={column}&d={direction}", null));
+
+        String html = renderer.render(table);
+
+        assertTrue(html.contains("<form method=\"post\" action=\"/sort?c=price&amp;d=asc\" class=\"sui-sort-form\">"
+                + "<button type=\"submit\" class=\"sui-sort-btn\" data-sui-sort=\"price\" data-sui-sort-dir=\"ASC\""
+                + " data-trigger='"), html);
     }
 
     @Test
