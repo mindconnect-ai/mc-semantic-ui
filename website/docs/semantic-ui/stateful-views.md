@@ -204,14 +204,125 @@ The `FormState` in your state is plain JSON: the input as sent and the
 messages, so `abc` in a number field comes back as typed with *Enter a
 number.* beneath it. `submit` returns the typed values when every field and
 every cross-field rule (`PRODUCT_FORM.check(...)`) passes, and clears the
-messages; otherwise it leaves them in the state. The binding never writes
-into your object — build a record from `v.get(...)` or call a bean's setters.
+messages; otherwise it leaves them in the state. `submit` never writes
+into your object — build a record from `v.get(...)` or call a bean's setters,
+or let the binding write ([Two-way binding](#two-way-binding)).
 Kinds are text, textarea, password, richtext, hidden, integer, decimal,
 currency, percent, bool, date, time, dateTime, select and multiselect, read
 in the browser's own format; rules are `required`, `min`/`max`,
 `minLength`/`maxLength`, `pattern` and `check(predicate, message)`. Inside
 a component the ids are namespaced like any other, so the same form can sit
 on a page twice.
+
+## Two-way binding
+
+`submit` hands back values and leaves the object alone. To have the binding
+write them, as Vaadin's `Binder` does, give every field a setter after its
+getter — each kind has that overload — and write into a bean:
+
+```java
+static final FormField<Supplier, String> NAME =
+        FormField.text("name", "Name", Supplier::getName, Supplier::setName).required();
+static final FormField<Supplier, Integer> LEAD_DAYS =
+        FormField.integer("leadDays", "Lead time", Supplier::getLeadDays, Supplier::setLeadDays).min(1);
+static final FormBinding<Supplier> SUPPLIER_FORM = FormBinding.of(NAME, LEAD_DAYS);
+
+// click: writes only if every check passed; on any message the bean is untouched
+if (SUPPLIER_FORM.writeBeanIfValid(e, s.form, supplier)) suppliers.save(supplier);
+```
+
+`writeBean(values, bean)` writes without asking; `hasChanges(formState, bean)`
+says whether the input means other values than the bean holds. A field
+without a setter is read-only for the bean.
+
+**Records.** Declare the binding with the record's class; fields are matched
+to components by name and checked when the binding is declared — a name
+that matches no component, a `BigDecimal` for a `long`, a field that can be
+empty for a primitive (mark it `required()`) fail at once:
+
+```java
+static final FormBinding<Product> PRODUCT_FORM = FormBinding.ofRecord(Product.class, SKU, NAME, PRICE);
+
+PRODUCT_FORM.writeRecordIfValid(e, s.form, existing).ifPresent(products::save);  // a copy with changes
+```
+
+Components without a field are copied from `existing`; without one (`null`)
+they are `null`, `0` or `false`.
+
+**The bean in the state.** A view may keep the bean it edits in its own
+state, next to the form state, and show it:
+
+```java
+public static class State {
+    public Supplier supplier = new Supplier();   // a plain bean: Jackson keeps it by getters and setters
+    public FormState form = new FormState();
+}
+
+form("supplier", SUPPLIER_FORM, s.form, s.supplier)
+        .action(on(UiAction.primary("save", "Save")).click(e -> SUPPLIER_FORM.writeBeanIfValid(e, s.form, s.supplier)));
+```
+
+The fields show the bean — a change a handler makes to it shows too —,
+except while the form state has messages: then they show the input as
+typed, so nothing is lost. Invalid input lives only in the `FormState`,
+never in the bean.
+
+**Validate on change.** `FormBinding.of(...).validateOnChange()` gives every
+field a change listener whose payload is that field alone: leaving a field
+sends one small request, the field's message appears or goes, and in a form
+shown with a bean a valid value is written into it. Only that field (and what
+renders from the bean) is patched; what the user typed in other fields and
+has not sent stays as it is. Rules across fields wait for the submit. Needs
+the SPA; off by default.
+
+**In a row.** `onRowSave` hands over the row's values;
+`writeBeanIfValid(values, table.rowForm(), bean)` writes them into the row's
+bean (only the editable columns), `writeRecordIfValid(values, …, existing)`
+builds the changed record.
+
+## Bean Validation
+
+The add-on `mc-semantic-ui-stateful-validation` checks forms and editable
+rows with the Bean Validation constraints of the bound class, like Vaadin's
+`BeanValidationBinder`. It brings `jakarta.validation-api` only; add a
+provider.
+
+```xml
+<dependency>
+  <groupId>ai.mindconnect</groupId>
+  <artifactId>mc-semantic-ui-stateful-validation</artifactId>
+</dependency>
+<dependency>
+  <groupId>org.hibernate.validator</groupId>
+  <artifactId>hibernate-validator</artifactId>
+</dependency>
+```
+
+```java
+static final FormBinding<Supplier> SUPPLIER_FORM = BeanValidation.of(validator)
+        .bind(Supplier.class, FormBinding.of(NAME, EMAIL, LEAD_DAYS).validateOnChange());
+```
+
+- **Per field**: the constraints of the property named like the field, on
+  the converted value (`Validator.validateValue`), also on a plain `submit`.
+  An empty text field is checked as `null`, so `@Size`/`@Email` let it pass.
+- **Whole object**: class-level and cross-property constraints on the
+  written bean or built record, a violation on the field its path names,
+  otherwise above the form; a bean is set back.
+- **Derived**: `@NotNull`/`@NotEmpty`/`@NotBlank`/`@Size(min ≥ 1)` mark a
+  field required, `@Min`/`@Max`/`@DecimalMin`/`@DecimalMax` set `min`/`max`.
+- **Order**: conversion → the field's rules → property constraints → the
+  binding's cross-field rules → object constraints; a field the form already
+  calls "Required." gets no second message.
+- **Limits**: messages in the validator's locale (the event carries no
+  request locale); `@Size(max)` gives no `maxlength` (the core field has
+  none); Hibernate Validator's default interpolator needs an EL
+  implementation, or configure `ParameterMessageInterpolator`.
+
+The hook underneath is `FormValidator<T>` in the stateful module — per
+field, whole object, rendered field —, attached with `validateWith(...)` on
+a `FormBinding` or `TableBinding`; any other validation library can plug in
+there.
 
 ## Tables
 

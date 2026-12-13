@@ -83,10 +83,15 @@ not move with the directory.
   Spring and the servlet API like the endpoint module. Speaks the core protocol
   unchanged — never add client code or node types here; a programming model,
   not a node type, hence its own folder like `javafx/`
+- `stateful/mc-semantic-ui-stateful-validation` — Bean Validation
+  (`jakarta.validation`) for the stateful forms and table rows, as a
+  `FormValidator`; the only place jakarta may appear, the stateful module
+  stays free of it
 - `editor/mc-sui-editor` (+ `-app`, `-standalone-app`) — embeddable visual editor
 - `demo/mc-sui-shop-spring-demo` (Postgres CRUD), `mc-sui-widget-demo`,
   `mc-sui-file-explorer-demo`, `mc-sui-shop-client-demo`,
-  `mc-sui-stateful-demo` (the product admin as stateful views on the JDK server, in-memory data),
+  `mc-sui-stateful-demo` (the product admin as stateful views on the JDK server, in-memory data,
+  plus a supplier bean edited two-way with Bean Validation),
   `mc-sui-shop-node-demo` (no Java — `packaging: pom`, builds its npm side only)
 - `website/` — Docusaurus docs (live in this repo; no separate deploy)
 
