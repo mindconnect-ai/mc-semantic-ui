@@ -73,7 +73,8 @@ SSR on Spring, `UiHttpServer.Builder#html` or a `UiAppShell` on the JDK.
    ids should be unique on the page and stable across renders — derived from
    your data, never from a counter.
 4. **An open dialog is state.** Decide in `render` whether to call
-   `dialog(...)`; the diff opens or closes it on the client.
+   `dialog(...)`; the diff opens or closes it on the client. The user closing
+   it (×, backdrop, Escape) is an event: `on(dialog).close(e -> …)`.
 5. **One instance per tab.** The instance id travels in the URL (`?_v=…`),
    so a reload keeps the state and two tabs never share one — or, with the
    state in the client, the tab holds the instance itself.
@@ -87,6 +88,7 @@ SSR on Spring, `UiHttpServer.Builder#html` or a `UiAppShell` on the JDK.
 | `on(table).page(h)` | For a paginated table; `e.intValue("page", 1)` is the target page. |
 | `on(table).sort(h)` | For a table with sortable columns; `e.sortColumn()` and `e.sortDirection()` are what the header asks for. |
 | `on(upload).upload(h)` | For a `UiUpload` or a `FILE` field; files arrive as `e.attachments()`. |
+| `on(dialog).close(h)` | The user closed a `UiDialog`; without a close listener the dialog stays open. |
 | `on(drawer).close(h)` / `.stateChange(h)`, `on(drawerGroup).activeChange(h)` | Drawer events; `e.value("state")` is the new state, `e.value("drawer")` the drawer brought to the front. |
 | `on(node).payload("form-id").click(h)` | Sends another node's form values instead of the enclosing form's. |
 | `dialog(UiDialog)` | In `render`: this dialog is open. |
@@ -176,7 +178,10 @@ public static class State { UUID productId; FormState form; }   // opened with f
   cross-field rules (`binding.check(...)`). Valid: messages cleared, the
   values returned. Otherwise: messages in the state, an empty result. For
   what only you can tell afterwards, put a message yourself:
-  `s.form.fieldError("sku", "Already taken.")` or `s.form.formError(...)`.
+  `s.form.fieldError(SKU, "Already taken.")` or `s.form.formError(...)`;
+  `s.form.input(FIELD, value)` pre-fills one field. The string variants by
+  name stay for adapters. A parent reads a child component's form with
+  `e.child("address")`.
 - **`submit` never writes the object.** `v.get(FIELD)` hands out typed values;
   build a record from them or call a bean's setters — or let the binding
   write, see *Two-way binding*.
@@ -357,7 +362,9 @@ public static class State { String query = ""; TableState table = new TableState
   `FormBinding` — with *Save* and *Cancel*. Errors show under the field in
   the cell and the input stays; a valid save calls `onRowSave(rowId, values)`
   and the row leaves edit mode, unless the handler put a message into
-  `s.table.rowForm()` (`fieldError("name", "Taken.")`). *Cancel* restores
+  `s.table.rowForm()` (`fieldError(NAME, "Taken.")`). `editWith(FORM)`
+  applies the form's cross-field rules and validator to a row; a rule
+  reading a field the row does not edit is skipped there. *Cancel* restores
   the row. One row at a time: *Edit* on another row drops what was typed in
   the first, and so do sorting and paging. Entering and leaving edit mode is
   a `MERGE` of that row only. Several rows at once would need one `FormState`

@@ -231,6 +231,12 @@ framework strips the child's prefix before the listener runs. With a
 `FormBinding` you do not even do that: `form("form", FORM, s.form)` names
 the fields through `id(...)`, and `FORM.submit(e, s.form)` reads them back.
 
+**A parent reading a child's form.** When the parent's own button saves —
+one *Save* for a page made of several child forms —, `e.child(name)` is the
+event as that child sees it: `ADDRESS_FORM.submit(e.child("billing"),
+s.billing.form)`. Deeper children chain: `e.child("shipping").child("address")`.
+The button's `payload(...)` must cover the children's fields.
+
 A listener bound to an id that did not go through `id(...)` stops the
 render with an error that names it: *"inc" is not an id of BadId "a" —
 spell it id("inc")*. A plain field id is not caught that way; see
@@ -329,10 +335,12 @@ if (s.confirmingDelete) dialog(confirmDialog(s));
 ```
 
 ```java
-UiDialog dialog = UiDialog.of("Delete customer", null, body);
-dialog.setId(id("confirm"));
-return dialog;
+return on(UiDialog.withId(id("confirm"), "Delete customer", body)).close(e -> s.confirmingDelete = false);
 ```
+
+Its ×, the backdrop and Escape are an event like *Keep*: `close(...)`
+clears the flag. A dialog without a close listener stays open when the user
+tries to close it.
 
 Should a child show a toast itself, or ask the parent? If the message is
 about what the child did, the child can show it. If it is about what the
@@ -445,9 +453,8 @@ public class CustomersPage extends SuiView<CustomersPage.State> {
                     toast(UiToast.success("Saved " + customer.name() + "."));
                 })
                 .onCancelled(() -> s.editor = null));
-        UiDialog dialog = UiDialog.of(s.editor.customerId == null ? "New customer" : "Edit customer", null, editor);
-        dialog.setId("editor-dialog");
-        return dialog;
+        return on(UiDialog.withId("editor-dialog", s.editor.customerId == null ? "New customer" : "Edit customer", editor))
+                .close(e -> s.editor = null);
     }
 }
 ```
@@ -612,9 +619,7 @@ public class CustomerCard extends SuiComponent<CustomerCard.State> {
                     delete.run();
                 }))
                 .child(on(UiAction.secondary(id("confirm-no"), "Keep")).click(e -> s.confirmingDelete = false));
-        UiDialog dialog = UiDialog.of("Delete customer", null, body);
-        dialog.setId(id("confirm"));
-        return dialog;
+        return on(UiDialog.withId(id("confirm"), "Delete customer", body)).close(e -> s.confirmingDelete = false);
     }
 }
 ```

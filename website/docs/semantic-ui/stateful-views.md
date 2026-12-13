@@ -107,10 +107,16 @@ can load the state, render, and apply the event.
 **Handlers change state and return nothing.** Toasts, navigation and dialogs
 are not return values: `toast(...)` and `navigate(...)` are intents recorded
 for this one response, and a dialog is declared in `render` because "open" is
-a fact about the state.
+a fact about the state. Closing one is an event: the ×, the backdrop and
+Escape fire `on(dialog).close(e -> s.editing = null)`; a dialog without a
+close listener stays open (`UiDialog.withId(id, title, node)` builds one
+with its id).
 
 **The diff runs on the JSON.** After the handler, the new tree is compared
-with the one the client last received, property by property: a changed
+with the one the client has: the one it last received, with what the user
+typed into the fields the handler read — so a form the handler cleared is
+cleared on the screen, and input nobody read is left alone. Property by
+property: a changed
 attribute is a `MERGE` naming just that attribute, a child appended to a
 stack or a row appended to a table is an `APPEND`, a removed child a `REMOVE`,
 anything structural a `REPLACE` of the parent. Because it looks at the JSON
@@ -137,12 +143,14 @@ route and says so in a toast.
 | `on(table).page(h)` | Pagination; `e.intValue("page", 1)` is the target page. Call `table.paginate(...)` first. |
 | `on(table).sort(h)` | Sortable headers; `e.sortColumn()` and `e.sortDirection()` are what the header asks for. |
 | `on(upload).upload(h)` | `UiUpload` drop zone or `FILE` field; `e.attachments()` has the files. |
+| `on(dialog).close(h)` | The user closed the `UiDialog` — ×, backdrop, Escape. Without it the dialog cannot be closed by the user. |
 | `on(drawer).close(h)` / `.stateChange(h)` | `UiDrawer`; `e.value("state")` is `OPEN`, `MINIMIZED` or `CLOSED`. `on(group).activeChange(h)` for a `UiDrawerGroup`, `e.value("drawer")` is the drawer in front. |
 | `on(node).payload("other-form").click(h)` | Send another node's form values instead of the enclosing form's. |
 
 `UiEvent` gives you the node, the event, the row, the harvested form
 (`value`, `intValue`, `boolValue`, `values`), the attachments and the
-principal.
+principal; `e.child("address")` is the event as the child component named
+`address` sees it, so a parent can submit a child's form.
 
 ## Components
 
@@ -205,7 +213,10 @@ The `FormState` in your state is plain JSON: the input as sent and the
 messages, so `abc` in a number field comes back as typed with *Enter a
 number.* beneath it. `submit` returns the typed values when every field and
 every cross-field rule (`PRODUCT_FORM.check(...)`) passes, and clears the
-messages; otherwise it leaves them in the state. `submit` never writes
+messages; otherwise it leaves them in the state. A message only the
+application can know goes in by field — `s.form.fieldError(EMAIL, "Taken.")`
+—, and `s.form.input(COUNTRY, "DE")` pre-fills one field in the field's own
+spelling (string variants by name exist for adapters). `submit` never writes
 into your object — build a record from `v.get(...)` or call a bean's setters,
 or let the binding write ([Two-way binding](#two-way-binding)).
 Kinds are text, textarea, password, richtext, hidden, integer, decimal,
@@ -365,7 +376,11 @@ page.child(products.node());
   restores the row. One row at a time: editing another row, sorting or
   paging drops unsaved input. Entering and leaving edit mode is a `MERGE` of
   that row only. A save handler keeps the row in edit mode by putting a
-  message into `s.table.rowForm()`.
+  message into `s.table.rowForm()`. `editWith(FORM)` edits rows with the
+  rules and validator of the form the fields are declared in — cross-field
+  rules and Bean Validation included; a rule reading a field that is not an
+  editable column is skipped in the row, and a message for the whole form
+  shows on the row's first editable cell.
 - **Limits.** Row ids are page-wide: two tables with the same items need
   different row ids. Editing in a row needs the SPA — a `<form>` cannot span
   a table row's cells, so without JavaScript use a binding without editable

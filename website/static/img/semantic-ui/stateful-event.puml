@@ -12,6 +12,7 @@ participant "ViewStateHolder" as H
 participant "SuiView\n(render / listener)" as V
 participant "TreeDiff" as D
 
+B -> B : wait for the answer to the previous trigger\n(sequentialTriggers)
 B -> E : POST /sui/s/{instance}/{node}/{event}\nform values (+ Sui-View-State header)
 activate E
 E -> G : event(reference, node, event, row, payload, owner)
@@ -61,6 +62,7 @@ else state in the client
   H -> H : seal a new packet\n(state, version, page hash; size cap)
 end
 deactivate H
+G -> G : old page + the values the listener read\n(what the screen shows)
 G -> D : diff(old page, new page)
 activate D
 D --> G : patch, or "send the page"
@@ -73,7 +75,7 @@ note over G, D
 end note
 G --> E : PatchResponse | PageResponse
 deactivate G
-E --> B : 200 UiPatch | UiPage\n+ Sui-State-Version | Sui-View-State
+E --> B : 200 UiPatch | UiPage\n(+ Sui-View-State)
 deactivate E
 B -> B : apply MERGE / APPEND / REMOVE / REPLACE,\nshow toasts, keep the returned header
 @enduml

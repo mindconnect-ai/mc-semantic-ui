@@ -23,7 +23,7 @@ sent**, which the next diff runs against. Everything else is made per call.
 
 | Part | Job | Keeps | For how long |
 |---|---|---|---|
-| Browser client (core `SuiEventBus` + renderer) | Fires triggers, applies `UiPage`/`UiPatch` answers, opens push streams | The DOM; the page's `requestHeaders` (the client-state packet) | The page's lifetime |
+| Browser client (core `SuiEventBus` + renderer) | Fires triggers one after the other (`UiPage.sequentialTriggers`), applies `UiPage`/`UiPatch` answers, opens push streams | The DOM; the page's `requestHeaders` (the client-state packet) | The page's lifetime |
 | `SuiViewEndpoint` | Mounts the views on the endpoint framework: a `GET` per route, one `POST` for all events, one `GET` per push stream. Turns engine results into HTTP answers (JSON, or a redirect for no-JS) | Nothing | — |
 | `SuiViewEngine` | Opens, shows and applies events to instances: load, render, handler, render, diff, keep | The registered views, 64 striped locks, the `TreeDiff`, the push broker | The application's lifetime |
 | View and component classes | `initialState`, `render`, listeners | Nothing between requests (a new object per call) | One request |
@@ -51,9 +51,11 @@ sent**, which the next diff runs against. Everything else is made per call.
    into the store, or sealed into a packet.
 4. The answer is a `UiPage` whose `navigate` is the instance's address
    (`/customers?_v=<id>` on the server; the route and its query in the
-   client), plus `Sui-State-Version` or `Sui-View-State`. In the client,
-   `UiPage.requestHeaders` tells the SPA to send the packet back with every
-   trigger. If the render subscribed to topics, `activeStreams` names the
+   client), plus `Sui-View-State` in the client (on the server,
+   `Sui-State-Version` names the version for logs; nothing reads it). Every
+   page is marked `sequentialTriggers`, so the SPA fires its triggers one
+   after the other. In the client, `UiPage.requestHeaders` tells the SPA to
+   send the packet back with every trigger. If the render subscribed to topics, `activeStreams` names the
    page's push stream. A no-JS browser is redirected to the address first,
    so that a reload does not open yet another instance.
 
@@ -95,9 +97,11 @@ where the old page for the comparison comes from.
    `POST /sui/s/{instance}/{node}/{event}`, with `?row={id}` for a row
    action, `?page=` or `?sortColumn=&sortDirection=` for tables. The event
    bus sends the enclosing form's values (or the `payload(...)` node's)
-   as the body. With the state in the client, it adds the packet header and
-   queues triggers one after another, because each answer brings the packet
-   the next request must send.
+   as the body. It queues triggers one after another, clicks and push
+   refreshes alike (`sequentialTriggers`): each answer is a patch against
+   the page the answer before it left, so they must be applied in order.
+   With the state in the client, it also adds the packet header, which each
+   answer replaces for the next request.
 2. **Load.** The engine takes a lock for the reference (striped, per JVM),
    and the holder loads the instance. On the server: from the store, checking
    the owner and the idle timeout. In the client: from the packet, checking
@@ -113,6 +117,10 @@ where the old page for the comparison comes from.
    it is the page JSON stored with the instance. In the client, render #1
    *is* that page, as long as the data did not change: its hash is compared
    with the one in the packet, and if it differs there is no old page.
+   After the handler (step 5), the values it read from the event go into
+   their fields on this page: that is what the screen shows. So a form the
+   handler cleared is patched empty, and a field showing what was typed is
+   left alone; input no handler read stays as the user left it.
 5. **Handler.** The listener runs with a `UiEvent` (node, event, row, form
    values, uploads, principal). It changes the state and may record intents:
    toasts and a navigation. An exception leaves the stored state untouched
@@ -133,6 +141,13 @@ where the old page for the comparison comes from.
    page. Toasts ride on the patch or page.
 9. **Apply.** The event bus applies the operations by id, shows the toasts,
    and takes over the returned packet header for the next trigger.
+
+A dialog's ×, its backdrop and Escape fire the dialog's `onClose` trigger,
+an event like any other (`dialog/close`); the bus does not remove the
+overlay by itself, the answer's `REMOVE` does. A view binds it with
+`on(dialog).close(...)`; a dialog declared without one gets a listener that
+changes nothing, so the user's close is answered with the dialog still
+there.
 
 **Why twice?** Because listeners are not state. Keeping handlers between
 requests would mean serialising lambdas, or pinning the view object to one
@@ -259,9 +274,6 @@ Without JavaScript there is:
 - no push: no stream, no trigger event;
 - no editing in a table row: a `<form>` cannot span a row's cells;
 - no form with several buttons: the post goes to the first action's URL;
-- no closing a dialog by its ×: it is a link to the dialog's `closeHref`
-  (or a button that does nothing), and the view is not told. Give dialogs
-  their own *Cancel*.
 
 ## What runs where
 

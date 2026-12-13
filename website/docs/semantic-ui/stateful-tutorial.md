@@ -7,9 +7,10 @@ sidebar_position: 13
 
 This tutorial builds one small admin page for **customers** with the
 stateful add-on, step by step: a list, a form with validation, a dialog, a
-reusable form component, a sortable table with editing in the row, tabs, and
-live updates from other tabs. Each step adds one idea and shows the code that
-changes. The finished classes are at the [end](#9-the-whole-thing).
+reusable form component, a sortable table with editing in the row, tabs,
+live updates from other tabs, a form that writes into its object, and Bean
+Validation. Each step adds one idea and shows the code that
+changes. The finished classes are at the [end](#11-the-whole-thing).
 
 It assumes you know Java and have skimmed [Stateful views](./stateful-views.md),
 the reference this page links to instead of repeating it. How it works
@@ -26,13 +27,20 @@ maps what you know onto this model.
 ```
 
 The data is a record and a repository. The repository here keeps the
-customers in memory (it is printed in full [at the end](#9-the-whole-thing));
+customers in memory (it is printed in full [at the end](#11-the-whole-thing));
 yours queries a database.
 
 ```java
-public record Customer(UUID id, String name, String email, String tier, BigDecimal creditLimit) {
+public record Customer(UUID id,
+                       @NotBlank @Size(min = 2, max = 60) String name,
+                       @NotBlank @Email String email,
+                       @NotBlank String tier,
+                       @Min(0) @Max(100000) BigDecimal creditLimit) {
 }
 ```
+
+The annotations are for [step 10](#10-bean-validation); the steps before it
+do not need them.
 
 ## 1. A view and its state
 
@@ -173,9 +181,10 @@ UiForm form = form("new-customer", FORM, s.form)
 `submit` reads the fields from the event, converts them and checks the rules.
 When everything passes it returns the typed values, and `v.get(CREDIT_LIMIT)`
 is a `BigDecimal`. Otherwise it returns empty and leaves the messages in
-`s.form`. The binding never writes into your object: build a record from the
-values, as above, or call a bean's setters. A form over a JavaBean looks the
-same, with getter references:
+`s.form`. `submit` never writes into your object: build a record from the
+values, as above, or call a bean's setters — or let the binding write them
+([step 9](#9-two-way-binding)). A form over a JavaBean looks the same, with
+getter references:
 
 ```java
 static final FormField<CustomerBean, String> NAME = FormField.text("name", "Name", CustomerBean::getName).required();
@@ -221,10 +230,11 @@ public static final FormField<Customer, BigDecimal> CREDIT_LIMIT =
 
 Rules that look at several fields go on the binding. They run once every
 field is valid. With a field, the message goes under that field; without
-one, it goes above the form:
+one, it goes above the form. (`ofRecord` names the record the fields belong
+to, so the binding can also build one — [step 9](#9-two-way-binding).)
 
 ```java
-public static final FormBinding<Customer> FORM = FormBinding.of(NAME, EMAIL, TIER, CREDIT_LIMIT)
+public static final FormBinding<Customer> FORM = FormBinding.ofRecord(Customer.class, NAME, EMAIL, TIER, CREDIT_LIMIT)
         .check(CREDIT_LIMIT, v -> !"premium".equals(v.get(TIER)) || v.get(CREDIT_LIMIT) != null,
                 "Premium customers need a credit limit.")
         .check(v -> !"standard".equals(v.get(TIER)) || v.get(CREDIT_LIMIT) == null
@@ -257,7 +267,7 @@ yourself and leave the dialog open:
 
 ```java
 if (customers.emailTaken(v.get(EMAIL), s.customerId)) {
-    s.form.fieldError(EMAIL.name(), "Another customer has this e-mail address.");
+    s.form.fieldError(EMAIL, "Another customer has this e-mail address.");
     return;
 }
 ```
@@ -286,7 +296,7 @@ protected UiNode render(State s) {
     customers.all().forEach(c -> list.child(UiText.of("customer-" + c.id(), c.name() + " · " + c.email())));
     return UiStack.of("customers-page")
             .child(on(UiAction.primary("new", "New customer"))
-                    .click(e -> s.newCustomer = FORM.stateOf(null).input(TIER.name(), "standard")))
+                    .click(e -> s.newCustomer = FORM.stateOf(null).input(TIER, "standard")))
             .child(list);
 }
 
@@ -296,9 +306,8 @@ private UiDialog newCustomerDialog(State s) {
                     .click(e -> FORM.submit(e, s.newCustomer).ifPresent(v -> create(s, v))))
             .action(on(UiAction.secondary("cancel", "Cancel"))
                     .click(e -> s.newCustomer = null));
-    UiDialog dialog = UiDialog.of("New customer", null, form);
-    dialog.setId("new-customer-dialog");
-    return dialog;
+    return on(UiDialog.withId("new-customer-dialog", "New customer", form))
+            .close(e -> s.newCustomer = null);
 }
 ```
 
@@ -307,20 +316,19 @@ private UiDialog newCustomerDialog(State s) {
 with the form state. A valid *Create* saves and clears the field, and the
 answer removes the dialog and appends the new customer to the list. An
 invalid one keeps the dialog open, with the messages from step 3 in it.
-`FormState.input(name, value)` pre-selects a value (here the tier) in a
-fresh form.
+`FormState.input(TIER, "standard")` pre-selects a value in a fresh form,
+spelled as the field spells it.
+
+The ×, a click on the backdrop and Escape are an event like *Cancel*:
+`on(dialog).close(...)` clears the state, and the answer removes the dialog.
+Without JavaScript the × posts the same event. A dialog declared without a
+close listener cannot be closed by the user alone: the × asks, the view
+renders it again, and it stays — so the screen never disagrees with the
+state.
 
 There is no `dialog.open()` because nothing has to be remembered besides the
 state. A reload of the page shows the dialog again with the same input, and
 another node of a cluster renders the same dialog from the same state.
-
-:::caution The × in the dialog header does not reach the view
-The header's × (and a click on the backdrop) closes the overlay in the
-browser only. The view is not told, and its state still says the dialog is
-open. A later render therefore finds nothing to change, and *New customer*
-does not open the dialog again. A reload shows it again. Give every dialog
-its own *Cancel* that clears the state.
-:::
 
 ## 5. Turning the form into a component
 
@@ -337,7 +345,7 @@ public class CustomerForm extends SuiComponent<CustomerForm.State> {
 
         public static State forNewCustomer() {
             State s = new State();
-            s.form = FORM.stateOf(null).input(TIER.name(), "standard");
+            s.form = FORM.stateOf(null).input(TIER, "standard");
             return s;
         }
 
@@ -382,7 +390,7 @@ public class CustomerForm extends SuiComponent<CustomerForm.State> {
 
     private void save(State s, FormValues v) {
         if (customers.emailTaken(v.get(EMAIL), s.customerId)) {
-            s.form.fieldError(EMAIL.name(), "Another customer has this e-mail address.");
+            s.form.fieldError(EMAIL, "Another customer has this e-mail address.");
             return;
         }
         UUID id = s.isNew() ? UUID.randomUUID() : s.customerId;
@@ -401,9 +409,8 @@ private UiDialog editorDialog(State s) {
     UiNode form = child("editor", s.editor, new CustomerForm(customers)
             .onSaved(() -> s.editor = null)
             .onCancelled(() -> s.editor = null));
-    UiDialog dialog = UiDialog.of(s.editor.isNew() ? "New customer" : "Edit customer", null, form);
-    dialog.setId("customer-dialog");
-    return dialog;
+    return on(UiDialog.withId("customer-dialog", s.editor.isNew() ? "New customer" : "Edit customer", form))
+            .close(e -> s.editor = null);
 }
 ```
 
@@ -433,14 +440,16 @@ naming it. That is what lets the same component sit on a page twice.
 The list becomes a table. A `TableBinding` declares it once: the row id, the
 columns, and the page size. `TableColumn.editable(field)` makes a column
 from a `FormField`, so the column can be edited in the row with the same
-kind, rules and messages:
+kind, rules and messages. `editWith(FORM)` brings the form's rules across
+fields along:
 
 ```java
 static final TableBinding<Customer> CUSTOMER_TABLE = TableBinding.of(c -> c.id().toString(),
                 TableColumn.editable(NAME).sortable(),
                 TableColumn.editable(EMAIL),
-                TableColumn.of("tier", "Tier", Customer::tier).sortable(),
+                TableColumn.editable(TIER).sortable(),
                 TableColumn.editable(CREDIT_LIMIT).sortable())
+        .editWith(FORM)
         .pageSize(5);
 ```
 
@@ -500,13 +509,15 @@ What you get without writing it:
 private void saveRow(State s, String rowId, FormValues v) {
     UUID id = UUID.fromString(rowId);
     if (customers.emailTaken(v.get(EMAIL), id)) {
-        s.table.rowForm().fieldError(EMAIL.name(), "Another customer has this e-mail address.");
+        s.table.rowForm().fieldError(EMAIL, "Another customer has this e-mail address.");
         return;
     }
-    customers.byId(id).ifPresentOrElse(c -> {
-        customers.save(new Customer(id, v.get(NAME), v.get(EMAIL), c.tier(), v.get(CREDIT_LIMIT)));
-        toast(UiToast.success("Customer saved."));
-    }, () -> toast(UiToast.warn("This customer was deleted meanwhile.")));
+    if (customers.byId(id).isEmpty()) {
+        toast(UiToast.warn("This customer was deleted meanwhile."));
+        return;
+    }
+    customers.save(new Customer(id, v.get(NAME), v.get(EMAIL), v.get(TIER), v.get(CREDIT_LIMIT)));
+    toast(UiToast.success("Customer saved."));
 }
 ```
 
@@ -521,12 +532,13 @@ step 1). It loads one page, so it stays cheap, and the table always shows
 what the database says.
 :::
 
-Two things to know. The binding's **cross-field rules do not run in a row**:
-the row is checked against the editable columns' own field rules only. Put
-rules that need other fields into `onRowSave`. Also, editing in the row
-**needs the SPA**, because a `<form>` cannot span a table row's cells.
-Without JavaScript, sorting, paging and *Load more* work, but editing does
-not.
+Two things to know. **The form's rules apply in a row** through
+`editWith(FORM)`: *Standard, limit 20000* is refused in the row as in the
+dialog. A row has only its editable columns, so a rule that reads a field
+the table does not edit is skipped there, and a message for the whole form
+shows on the row's first editable cell. Also, editing in the row **needs
+the SPA**, because a `<form>` cannot span a table row's cells. Without
+JavaScript, sorting, paging and *Load more* work, but editing does not.
 
 ## 7. Tab state
 
@@ -541,11 +553,11 @@ keep it in the state, record it with a listener on each tab, and render
 `initialSection` from it:
 
 ```java
-UiSection tabs = UiSection.of("customer-tabs", null).initialSection(s.tab);
-tabs.getSections().add(on(UiSectionEntry.of("tab-list", "Customers", customerTable(s)))
-        .click(e -> s.tab = "tab-list"));
-tabs.getSections().add(on(UiSectionEntry.of("tab-summary", "Summary", summary()))
-        .click(e -> s.tab = "tab-summary"));
+UiSection tabs = UiSection.of("customer-tabs", null).initialSection(s.tab)
+        .section(on(UiSectionEntry.of("tab-list", "Customers", customerTable(s)))
+                .click(e -> s.tab = "tab-list"))
+        .section(on(UiSectionEntry.of("tab-summary", "Summary", summary()))
+                .click(e -> s.tab = "tab-summary"));
 return UiStack.of("customers-page").child(tabs);
 ```
 
@@ -565,8 +577,8 @@ protected State initialState(RouteParams params) {
 }
 ```
 
-(`UiSection.section(id, title, content)` adds an entry but returns the
-section, so an entry with a listener goes in through `getSections().add(...)`.)
+`section(entry)` takes a ready-made entry — here one with a listener — in the
+same chain as `section(id, title, content)`.
 
 ### b. Browser tabs
 
@@ -638,12 +650,157 @@ passwords, tokens or data the user must not see.
 
 More in [Where the state lives](./stateful-views.md#where-the-state-lives).
 
-## 9. The whole thing
+## 9. Two-way binding
+
+So far the form reads the object and `submit` hands back values. The binding
+can also write them into the object. Give each field a setter next to its
+getter, here on a JavaBean:
+
+```java
+public class CustomerBean {
+
+    private String name;
+    private String email;
+    private BigDecimal creditLimit;
+
+    public String getName() { return name; }
+    public void setName(String name) { this.name = name; }
+    public String getEmail() { return email; }
+    public void setEmail(String email) { this.email = email; }
+    public BigDecimal getCreditLimit() { return creditLimit; }
+    public void setCreditLimit(BigDecimal creditLimit) { this.creditLimit = creditLimit; }
+}
+```
+
+```java
+static final FormField<CustomerBean, String> NAME =
+        FormField.text("name", "Name", CustomerBean::getName, CustomerBean::setName).required();
+static final FormField<CustomerBean, String> EMAIL =
+        FormField.text("email", "E-mail", CustomerBean::getEmail, CustomerBean::setEmail).required();
+static final FormField<CustomerBean, BigDecimal> CREDIT_LIMIT = FormField.decimal("creditLimit", "Credit limit",
+        CustomerBean::getCreditLimit, CustomerBean::setCreditLimit).min(BigDecimal.ZERO);
+static final FormBinding<CustomerBean> FORM = FormBinding.of(NAME, EMAIL, CREDIT_LIMIT).validateOnChange();
+```
+
+The bean can live in the state, next to its `FormState`. Pass it to `form`,
+and the fields show the bean — except after a failed check, when they show
+what was typed and the messages:
+
+```java
+public static class State {
+    CustomerBean customer = new CustomerBean();
+    FormState form = new FormState();
+}
+```
+
+```java
+return UiStack.of("customer-page")
+        .child(UiText.of("summary", s.customer.getName() + " · " + s.customer.getEmail()))
+        .child(form("customer", FORM, s.form, s.customer)
+                .action(on(UiAction.primary("save", "Save")).click(e -> {
+                    if (FORM.writeBeanIfValid(e, s.form, s.customer)) {
+                        toast(UiToast.success("Customer saved."));
+                    }
+                })));
+```
+
+- **`writeBeanIfValid`** checks every field and every rule first and writes
+  only when all pass. On a failure the bean is untouched and `s.form` has
+  the messages. `writeBean(values, bean)` writes values you already have.
+- **`validateOnChange()`** checks a field as the user leaves it (in the SPA).
+  The browser sends that one field; a valid value goes straight into the
+  bean, so the summary above follows, and the answer patches that field and
+  the summary only. Rules across fields wait for *Save*.
+- A field without a setter is read-only: it is shown, never written.
+
+A record has no setters. `FormBinding.ofRecord(Customer.class, …)` — the
+binding `CustomerFields.FORM` has been one since step 3 — builds a new record
+from the values, taking the components without a field from the existing
+one:
+
+```java
+return form("customer", FORM, s.form)
+        .action(on(UiAction.primary("save", "Save")).click(e ->
+                FORM.writeRecordIfValid(e, s.form, customer).ifPresent(changed -> {
+                    customers.save(changed);
+                    toast(UiToast.success("Customer saved."));
+                })));
+```
+
+`ofRecord` checks the fields against the record's components when the
+binding is declared: a field of the wrong type, or one that can be left
+empty for an `int`, fails at startup, not on the first save.
+
+## 10. Bean Validation
+
+If the rules already sit on the class as Jakarta Bean Validation
+annotations, the form can use them. They live in a module of their own, so
+the stateful module stays free of the API:
+
+```xml
+<dependency>
+    <groupId>ai.mindconnect</groupId>
+    <artifactId>mc-semantic-ui-stateful-validation</artifactId>
+</dependency>
+<!-- plus a provider, e.g. org.hibernate.validator:hibernate-validator -->
+```
+
+Annotate the customer:
+
+```java
+public record Customer(UUID id,
+                       @NotBlank @Size(min = 2, max = 60) String name,
+                       @NotBlank @Email String email,
+                       @NotBlank String tier,
+                       @Min(0) @Max(100000) BigDecimal creditLimit) {
+}
+```
+
+and bind the form to the class. The fields carry no rules of their own:
+
+```java
+static final Validator VALIDATOR = Validation.byDefaultProvider().configure()
+        .messageInterpolator(new ParameterMessageInterpolator()).buildValidatorFactory().getValidator();
+```
+
+```java
+public static final FormField<Customer, String> NAME = FormField.text("name", "Name", Customer::name);
+public static final FormField<Customer, String> EMAIL = FormField.text("email", "E-mail", Customer::email);
+public static final FormField<Customer, String> TIER = FormField.select("tier", "Tier", Customer::tier, TIERS);
+public static final FormField<Customer, BigDecimal> CREDIT_LIMIT =
+        FormField.decimal("creditLimit", "Credit limit", Customer::creditLimit);
+
+public static final FormBinding<Customer> FORM = BeanValidation.of(VALIDATOR)
+        .bind(Customer.class, FormBinding.of(NAME, EMAIL, TIER, CREDIT_LIMIT));
+```
+
+The dialog of step 4 works unchanged with this `FORM`. What comes from the
+annotations:
+
+| | |
+|---|---|
+| Messages | each field is checked by its property's constraints when it is submitted or left; *A*, `nope` and `200000` give *size must be between 2 and 60*, *must be a well-formed email address* and *must be less than or equal to 100000* |
+| `required` | from `@NotNull`, `@NotBlank`, `@NotEmpty`, `@AssertTrue`, `@Size(min ≥ 1)` — the browser marks the field |
+| `min` / `max` | from `@Min`, `@Max`, `@DecimalMin`, `@DecimalMax` on number fields |
+| Class-level constraints | run on `writeBeanIfValid` / `writeRecordIfValid`, after the fields; a message naming a property goes under that field, others above the form |
+
+`BeanValidation.of(validator)` takes groups, too. `ParameterMessageInterpolator`
+spares you an Expression Language implementation; it cannot evaluate the
+expression in the default messages of `@DecimalMin` and `@DecimalMax`, so
+prefer `@Min`/`@Max` or give a message. A table is bound the same way:
+`BeanValidation.of(VALIDATOR).bind(Customer.class, CUSTOMER_TABLE)`, or
+through `editWith(FORM)` with a bound form.
+
+## 11. The whole thing
 
 `Customer.java`
 
 ```java
-public record Customer(UUID id, String name, String email, String tier, BigDecimal creditLimit) {
+public record Customer(UUID id,
+                       @NotBlank @Size(min = 2, max = 60) String name,
+                       @NotBlank @Email String email,
+                       @NotBlank String tier,
+                       @Min(0) @Max(100000) BigDecimal creditLimit) {
 }
 ```
 
@@ -675,7 +832,7 @@ public final class CustomerFields {
                     .min(BigDecimal.ZERO)
                     .max(new BigDecimal("100000"), "At most 100,000.");
 
-    public static final FormBinding<Customer> FORM = FormBinding.of(NAME, EMAIL, TIER, CREDIT_LIMIT)
+    public static final FormBinding<Customer> FORM = FormBinding.ofRecord(Customer.class, NAME, EMAIL, TIER, CREDIT_LIMIT)
             .check(CREDIT_LIMIT, v -> !"premium".equals(v.get(TIER)) || v.get(CREDIT_LIMIT) != null,
                     "Premium customers need a credit limit.")
             .check(v -> !"standard".equals(v.get(TIER)) || v.get(CREDIT_LIMIT) == null
@@ -701,8 +858,9 @@ public class CustomersView extends SuiView<CustomersView.State> {
     static final TableBinding<Customer> CUSTOMER_TABLE = TableBinding.of(c -> c.id().toString(),
                     TableColumn.editable(NAME).sortable(),
                     TableColumn.editable(EMAIL),
-                    TableColumn.of("tier", "Tier", Customer::tier).sortable(),
+                    TableColumn.editable(TIER).sortable(),
                     TableColumn.editable(CREDIT_LIMIT).sortable())
+            .editWith(FORM)
             .pageSize(5);
 
     public static class State {
@@ -730,11 +888,11 @@ public class CustomersView extends SuiView<CustomersView.State> {
         subscribe(TOPIC);
         if (s.editor != null) dialog(editorDialog(s));
 
-        UiSection tabs = UiSection.of("customer-tabs", null).initialSection(s.tab);
-        tabs.getSections().add(on(UiSectionEntry.of("tab-list", "Customers", customerTable(s)))
-                .click(e -> s.tab = "tab-list"));
-        tabs.getSections().add(on(UiSectionEntry.of("tab-summary", "Summary", summary()))
-                .click(e -> s.tab = "tab-summary"));
+        UiSection tabs = UiSection.of("customer-tabs", null).initialSection(s.tab)
+                .section(on(UiSectionEntry.of("tab-list", "Customers", customerTable(s)))
+                        .click(e -> s.tab = "tab-list"))
+                .section(on(UiSectionEntry.of("tab-summary", "Summary", summary()))
+                        .click(e -> s.tab = "tab-summary"));
         return UiStack.of("customers-page").child(tabs);
     }
 
@@ -759,13 +917,15 @@ public class CustomersView extends SuiView<CustomersView.State> {
     private void saveRow(State s, String rowId, FormValues v) {
         UUID id = UUID.fromString(rowId);
         if (customers.emailTaken(v.get(EMAIL), id)) {
-            s.table.rowForm().fieldError(EMAIL.name(), "Another customer has this e-mail address.");
+            s.table.rowForm().fieldError(EMAIL, "Another customer has this e-mail address.");
             return;
         }
-        customers.byId(id).ifPresentOrElse(c -> {
-            customers.save(new Customer(id, v.get(NAME), v.get(EMAIL), c.tier(), v.get(CREDIT_LIMIT)));
-            toast(UiToast.success("Customer saved."));
-        }, () -> toast(UiToast.warn("This customer was deleted meanwhile.")));
+        if (customers.byId(id).isEmpty()) {
+            toast(UiToast.warn("This customer was deleted meanwhile."));
+            return;
+        }
+        customers.save(new Customer(id, v.get(NAME), v.get(EMAIL), v.get(TIER), v.get(CREDIT_LIMIT)));
+        toast(UiToast.success("Customer saved."));
     }
 
     private UiNode summary() {
@@ -779,9 +939,8 @@ public class CustomersView extends SuiView<CustomersView.State> {
         UiNode form = child("editor", s.editor, new CustomerForm(customers)
                 .onSaved(() -> s.editor = null)
                 .onCancelled(() -> s.editor = null));
-        UiDialog dialog = UiDialog.of(s.editor.isNew() ? "New customer" : "Edit customer", null, form);
-        dialog.setId("customer-dialog");
-        return dialog;
+        return on(UiDialog.withId("customer-dialog", s.editor.isNew() ? "New customer" : "Edit customer", form))
+                .close(e -> s.editor = null);
     }
 }
 ```
@@ -895,8 +1054,8 @@ public class CustomerRepository {
 Imports are left out above. Everything comes from `ai.mindconnect.ui.model`,
 `ai.mindconnect.ui.stateful`, `ai.mindconnect.ui.endpoint` (`UiRouter`,
 `UiEndpoints`), `ai.mindconnect.ui.endpoint.jdk` (`UiHttpServer`) and
-`ai.mindconnect.ui.ssr`, plus `java.math`, `java.util` and static imports of
-`CustomerFields`.
+`ai.mindconnect.ui.ssr`, plus `java.math`, `java.util`,
+`jakarta.validation.constraints` and static imports of `CustomerFields`.
 
 ### What you did not write
 
@@ -907,8 +1066,8 @@ Imports are left out above. Everything comes from `ai.mindconnect.ui.model`,
 - No hidden fields, session attributes or request-parameter parsing.
   Form input, messages, sort, page, the row being edited, the open dialog
   and the selected tab are all fields of `State`.
-- No validation plumbing. The same `FormField`s check the dialog and the
-  row, and keep what the user typed.
+- No validation plumbing. The same `FormField`s and rules check the dialog
+  and the row, and keep what the user typed.
 - No refresh logic. Another tab's change arrives by `subscribe`/`publish`.
 
 ### Limits to know
@@ -933,3 +1092,9 @@ From the [reference](./stateful-views.md):
   toast.
 - **The JavaFX client** does not apply patches to list items or table rows
   yet.
+- **Bean Validation without Expression Language**: the default messages of
+  `@DecimalMin`/`@DecimalMax` contain an expression and come out raw with
+  `ParameterMessageInterpolator`; use `@Min`/`@Max` or a message of your
+  own. `@Size(max)` is checked on the server only (a field has no
+  `maxLength` in the browser), and class-level constraints run on the
+  write paths (`writeBeanIfValid`, `writeRecordIfValid`), not on `submit`.
