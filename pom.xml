@@ -45,6 +45,7 @@
         <!-- Server-side stateful views: a programming model, not a node type,
              so it has its own folder like javafx/. -->
         <module>stateful/mc-semantic-ui-stateful</module>
+        <module>stateful/mc-semantic-ui-stateful-postgres</module>
         <module>editor/mc-sui-editor</module>
         <!-- standalone-app assembles the editor SPA under target/dist; the
              Spring showcase (mc-sui-editor-app) reuses that dist, so it must
