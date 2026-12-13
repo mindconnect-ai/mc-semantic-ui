@@ -91,6 +91,7 @@ SSR on Spring, `UiHttpServer.Builder#html` or a `UiAppShell` on the JDK.
 | `on(node).payload("form-id").click(h)` | Sends another node's form values instead of the enclosing form's. |
 | `dialog(UiDialog)` | In `render`: this dialog is open. |
 | `title(String)` | In `render`: the browser title. |
+| `subscribe(topic)` | In `render`: this page refreshes when `publish(topic)` is called, see [Push](#push). |
 | `toast(...)`, `navigate(url)`, `navigate(OtherView.class[, params])` | In a handler: feedback and leaving the view. |
 | `context()` | The instance's id, route and address, and `request()` — the call being answered, for a cookie or a host value. |
 | `child(name, state, component)` | In `render`: renders a `SuiComponent` here, returns its tree. |
@@ -255,6 +256,76 @@ public static class State { String query = ""; TableState table = new TableState
   the cells of a table row, so a no-JS *Save* would post nothing. Use a
   binding without editable columns there, as the demo does.
 
+## Push
+
+A change made elsewhere — another user saves a product, a job finishes —
+reaches the open pages that show it, without a click. The view says what it
+is interested in; the rest of the application says what changed:
+
+```java
+protected UiNode render(State s) {
+    subscribe("products");                 // in render, like dialog(...): declared again every render
+    subscribe("order-" + s.orderId);       // a topic is a plain string, matched exactly
+    …
+}
+
+// anywhere in the application, on any thread; returns at once
+views.publish("products");                 // views: the SuiViewEndpoint
+```
+
+**Notify, then fetch.** A publish renders nothing. It tells each subscribed
+page "refresh" over the page's push stream (an SSE `trigger` event), and the
+page fires its built-in refresh event (`POST <base>/{instance}/sui-page/refresh`)
+like a click: through the client's trigger queue, with the packet when the
+client keeps the state. The engine renders, runs no handler, renders again,
+diffs and answers with the patch — empty when nothing the page shows changed.
+One mechanism for both state locations, no race with a click, and the
+version check stays meaningful; the price is one round trip per push.
+`render` shows the new truth because it reads the data; there is no `onPush`
+handler — a handler per topic would clash when a component that subscribes
+is placed twice, and the render already sees the change.
+
+**The stream.** A page whose render subscribes to anything names one push
+stream in `UiPage.activeStreams` (channel `sui-push-<page id>`); the SPA opens
+it, a server-rendered page hands it over in `#sui-active-streams`. One
+connection per open page with subscriptions; a heartbeat every 20 s keeps it
+and finds a page that has gone. When a later render declares other topics,
+the open stream follows on the server; a page that subscribes for the first
+time is answered with the whole page, since only a page opens a stream.
+Publishes a page has been told about but not yet refreshed for are one more
+refresh, not one per publish. A stream that breaks (sleep, network) is opened
+again by the next page the client applies — a navigation or a reload; the
+core client does not retry one on its own.
+
+**Trust.** The stream is served to the page's owner only, and only for the
+topics the page's render declared. On the server the address names the
+instance, and the topics come from rendering its stored state on connect. In
+the client the address carries a token signed with the packet's key —
+`p1.<body>.<signature>`: page id, owner tag, issue time, topics; nothing is
+stored.
+
+**What a refresh diffs against.** On the server: the page stored with the
+instance — the page the client has —, so the answer is a real patch with the
+changed rows. In the client: the packet holds only a hash of the client's
+page, and the data has moved on, so the answer is the whole page. That is
+correct but replaces the screen: an open dialog is drawn anew and input not
+yet sent is lost. Keep the state on the server for pages that are pushed to
+while people type.
+
+**Input not yet sent.** A patch touches only what changed: a field, dialog or
+row the push did not change keeps what the user typed. Two exceptions, both
+the core client's: a change to *any* row of a table draws the whole table
+again, and a field in a row being edited keeps its typed value only while it
+has the focus; a node that is replaced keeps only the focused field's value.
+
+**Clusters.** `PushBus` is the SPI between `publish` and the open streams:
+`publish(topic)` and `subscribe(listener)`. The shipped `InMemoryPushBus`
+reaches the pages connected to this node only; a cluster passes a bus over
+something all nodes share (`new SuiViewEndpoint(settings, store, bus, mapper)`).
+
+No push without JavaScript, and no polling fallback. The JavaFX client fires
+the trigger too, but does not send a client-kept packet.
+
 ## Configuration
 
 `SuiViewSettings`, passed to `new SuiViewEndpoint(settings, store, mapper)`:
@@ -271,8 +342,9 @@ SuiViewSettings.defaults()               // the values below
         .withMaxClientStateBytes(4096);  // the cap on the packet when the client keeps the state
 ```
 
-No thread is started: idle instances are swept on the next call once the
-reap interval has passed.
+No thread is started for housekeeping: idle instances are swept on the next
+call once the reap interval has passed. Push keeps one daemon thread for its
+heartbeats, started with the first stream, and sends on virtual threads.
 
 ## State in the client
 
@@ -289,7 +361,7 @@ differs from the packet's (the data moved on), the answer is the whole page.
 Limits: the packet is capped at `maxClientStateBytes` (4096 encoded, inside
 Tomcat's 8 KB header limit) and a bigger state fails naming the view; it is
 signed, not encrypted — put nothing secret in the state; a reload starts from
-`initialState`; no push; it needs the browser SPA (a no-JS form post finds its
+`initialState`; a push answers with the whole page (see [Push](#push)); it needs the browser SPA (a no-JS form post finds its
 page expired, the JavaFX client does not send the packet). Without a key the
 endpoint is not built. A forged packet is answered like an expired instance
 and logged once at WARN, without its content.
@@ -307,7 +379,6 @@ the `UiSession` for anonymous users) and cannot be reached by anyone else.
 ## What is not in this version
 
 - No persistent store yet — the JDBC store is next.
-- No server-initiated push; a change made elsewhere shows on the next event.
 - The JavaFX client does not apply patches to list items or table rows yet
   (they are not in its id index); the browser client does.
 - A bound table loads more with a button, not on scroll: the core client

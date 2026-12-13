@@ -307,10 +307,61 @@ seen, must survive a reload, or no-JS browsers matter. The limits:
   expired, the same answer the server mode gives.
 - **Reload.** The address names the view, not an instance: a reload starts
   from `initialState`, with the route's query parameters.
-- **Push.** There is no server-side instance to push to.
+- **Push.** A push that changed something is answered with the whole page, see [Push](#push).
 - **JavaScript.** It needs the browser SPA. A form post without JavaScript
   has no packet to send and lands on a fresh page; the JavaFX client does not
   send the packet either. Without a key the endpoint refuses to be built.
+
+## Push
+
+A change made elsewhere reaches the open pages that show it, without a click.
+The view declares its interest in `render`; the application announces the
+change:
+
+```java
+@Override protected UiNode render(State s) {
+    subscribe("products");                  // like dialog(...): declared again every render
+    …
+}
+
+products.onChange(() -> views.publish("products"));   // any thread; returns at once
+```
+
+A topic is a plain string — `"order-" + id` for one order — matched exactly.
+Components call `subscribe` the same way.
+
+**Notify, then fetch.** `publish` renders nothing on its own. It tells every
+subscribed page to refresh, over one SSE stream per page (a `trigger`
+event); the page fires its refresh event like a click, and the normal path
+renders, diffs and answers with the patch — an empty one when nothing on the
+page changed. This works the same in both state locations (with the state in
+the client the server has nothing to render from until the page sends its
+packet), goes through the client's trigger queue so it cannot race a click,
+and keeps the version check meaningful. It costs one round trip per push.
+Publishes in a burst before the page refreshed are one refresh.
+
+**The stream** is named in the page's `activeStreams`, so the SPA opens it,
+and follows on the server when a later render declares other topics; a page
+that subscribes for the first time is answered with the whole page. It is
+served to the page's owner only and only for the topics its render declared:
+on the server by rendering the stored state when the stream is opened, in the
+client through a token in its address signed with the packet's key. A
+heartbeat every 20 seconds keeps it open and frees the connection of a page
+that has gone. A stream lost to sleep or the network is opened again by the
+next page the client applies (a navigation, a reload).
+
+**What a refresh shows.** With the state on the server, the patch is diffed
+against the page the client has: only what changed — a field, an open
+dialog, a row being edited keep what the user typed unless the push changed
+them (a change to any row redraws its table, where a typed but unfocused
+field in a row being edited is reset). With the state in the client, the
+packet holds only a hash of the page, so a push that changed something is
+answered with the whole page: correct, but the screen is drawn anew and
+unsent input is lost.
+
+**Limits.** The shipped `InMemoryPushBus` reaches pages connected to this
+node; a cluster passes a `PushBus` over something all nodes share. No push
+without JavaScript, and no polling fallback.
 
 ## Configuration and clustering
 
@@ -338,5 +389,5 @@ a JSON document rather than a Java object graph on a sticky node, the
 listeners are re-bound rather than serialised, and the same view is also a
 no-JS site.
 
-Not in this version: a persistent store (JDBC is next), server-initiated push
-over SSE, and loading table rows on scroll.
+Not in this version: a persistent store (JDBC is next) and loading table rows
+on scroll.
