@@ -271,7 +271,7 @@ operations: one `APPEND` of the new row, one `REMOVE` of the dialog.
 | Tables | `JTable` + `TableModel`, all rows in memory; `TableRowSorter` | `Grid`: lazy loading, sorting, editor, selection, drag and drop, column features | `TableBinding`: one page per render, sorting, pages or *Load more*, editing in the row |
 | Reusable parts | Subclass a component | Subclass `Composite` or a layout | `SuiComponent<State>`, placed with `child(...)` |
 | Ids | Object references | Generated, `setId` optional | Required on every node with a listener; stable, from your data |
-| Where state lives | The desktop process | The server session; a restart loses it, a cluster needs sticky sessions or session replication | A `ViewStateStore` (in memory today) or a signed packet in the client; any node can serve any event |
+| Where state lives | The desktop process | The server session; a restart loses it, a cluster needs sticky sessions or session replication | A `ViewStateStore` (in memory, in files or in PostgreSQL) or a signed packet in the client; any node can serve any event |
 | Push | Not needed (same process) | `@Push` + `ui.access(...)`, a websocket per UI | `subscribe(topic)` in `render`, `publish(topic)` anywhere; the page fetches its patch over SSE |
 | Without JavaScript | Not applicable | No | Yes, by form post and redirect (with the state on the server) |
 | Threading | Single EDT; `SwingUtilities.invokeLater` from other threads | Session lock; `ui.access(...)` from other threads | None to manage: one request at a time per instance, views made per request |
@@ -354,9 +354,6 @@ What has no counterpart yet:
   grid, loading on scroll (`TableBinding` loads more with a button).
 - **Theming tools and design system.** Lumo/Material and Vaadin's
   commercial components have no counterpart.
-- **A persistent state store.** The shipped store is in memory; JDBC is
-  next. Vaadin keeps everything in the session and has the same restart
-  problem without session replication.
 
 ## Where each is the better choice
 
@@ -387,8 +384,7 @@ What has no counterpart yet:
   server is enough), no websocket, no frontend build;
 - you mix it with stateless semantic-ui pages in the same application.
 
-And its limits, from the [reference](./stateful-views.md): the shipped store
-is in memory (no persistent store yet); a bound table loads more with a
+And its limits, from the [reference](./stateful-views.md): a bound table loads more with a
 button, not on scroll; editing in a table row needs the SPA; state in the
 client is capped at 4096 bytes and is readable by the user; push needs
 JavaScript and reaches only one node with the in-memory bus.
