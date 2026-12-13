@@ -11,9 +11,19 @@ mvn -pl demo/mc-sui-stateful-demo -am install -DskipTests   # once
 mvn -pl demo/mc-sui-stateful-demo exec:java                   # http://localhost:9094
 mvn -pl demo/mc-sui-stateful-demo exec:java -Dexec.args=9194  # another port
 mvn -pl demo/mc-sui-stateful-demo exec:java -Dexec.args="9194 client"  # state in the client
+mvn -pl demo/mc-sui-stateful-demo exec:java -Dexec.args="9194 server file /tmp/sui-views"   # state in files
+mvn -pl demo/mc-sui-stateful-demo exec:java \
+    -Dexec.args="9194 server postgres jdbc:postgresql://localhost:5432/postgres <user> <password>"
 ```
 
-Data lives in memory and is re-seeded on every start.
+Product data lives in memory and is re-seeded on every start. The view state
+is in memory too, unless a third argument names a store: `file <dir>` or
+`postgres <jdbcUrl> <user> <password>` (the demo creates the table). With
+either, stop the server, start it again and reload a counter page: the count
+is still there. As this server keeps its sessions in memory, the demo then
+names each browser by a long-lived cookie and treats it as the signed-in
+user — a stand-in for a login, so the instances still have their owner after
+the restart.
 
 ## What to look at
 

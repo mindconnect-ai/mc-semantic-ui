@@ -17,7 +17,8 @@
         Demo of the server-side stateful mode: a product admin written as
         views with Java listeners, no controller per action, served by the
         JDK's own HTTP server. Runs SSR-first and switches to the SPA on
-        demand; data is in memory.
+        demand; product data is in memory, view state in memory, a directory
+        or PostgreSQL.
     </description>
 
     <dependencies>
@@ -28,6 +29,15 @@
         <dependency>
             <groupId>ai.mindconnect</groupId>
             <artifactId>mc-semantic-ui-endpoint-jdk</artifactId>
+        </dependency>
+        <!-- For "postgres" as the store: the store and a driver. -->
+        <dependency>
+            <groupId>ai.mindconnect</groupId>
+            <artifactId>mc-semantic-ui-stateful-postgres</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.postgresql</groupId>
+            <artifactId>postgresql</artifactId>
         </dependency>
         <!-- Handlebars is optional in core; the server-rendered HTML needs it. -->
         <dependency>
