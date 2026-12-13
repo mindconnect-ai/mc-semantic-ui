@@ -119,6 +119,8 @@ fresh empty one, so nothing has to be moved by hand at release time.
   validator (Bean Validation included); a rule reading a field that is not an
   editable column is skipped, and a message on the whole row shows on its
   first editable cell. Before, `FormBinding.check(...)` never ran in a row.
+- **`UiSection.section(entry)`** adds a ready-made `UiSectionEntry` — with an
+  icon or a click listener (`on(entry).click(...)`) — in the same chain.
 - **Stateful push.** A view calls `subscribe("products")` in `render`, and
   `views.publish("products")` from anywhere makes every open page subscribed
   to it fetch a fresh render — one SSE stream per page, served to its owner
