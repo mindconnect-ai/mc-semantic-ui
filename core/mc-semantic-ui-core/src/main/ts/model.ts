@@ -1082,6 +1082,13 @@ export interface UiPage {
      * navigations, F5, and second tabs joining the same session.
      */
     activeStreams?: UiPageActiveStream[];
+    /**
+     * Headers the bus sends with every request a trigger on this page fires,
+     * to this page's own origin. An answer carrying a header of the same name
+     * replaces its value; the next page replaces the whole set. While a page
+     * carries any, the bus fires its triggers one after the other.
+     */
+    requestHeaders?: Record<string, string>;
 }
 
 /**

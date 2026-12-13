@@ -66,6 +66,10 @@ fresh empty one, so nothing has to be moved by hand at release time.
   never share one. Nothing in the wire protocol changed, and a view works
   without JavaScript through the SSR form post. See
   `stateful/mc-semantic-ui-stateful/README.md` and `demo/mc-sui-stateful-demo`.
+- **`UiPage.requestHeaders`.** Headers the browser client sends with every
+  request a trigger on the page fires to its own origin; an answer carrying
+  one replaces its value, the next page replaces the set. While a page carries
+  any, its triggers go out one after the other. Not in the JavaFX client.
 - **Endpoints: `UiResponse.done()` and `UiResponse.json(value)`.** The
   first answers a call that has nothing to show (`204` on the web), the second
   writes a list, a record or a single `UiNode` as bare JSON, without a page or

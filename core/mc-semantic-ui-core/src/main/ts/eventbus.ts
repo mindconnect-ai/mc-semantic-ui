@@ -346,6 +346,29 @@ export class SuiEventBus {
     private csrfOptions: CsrfOptions | false = {};
     private fetcher: typeof fetch = withCsrf(this.rawFetcher, this.csrfOptions);
     private loadingPolicy: LoadingPolicy = "auto";
+    /** The current page's {@link UiPage#requestHeaders}, as the latest answers left them; null when it has none. */
+    private requestHeaders: Record<string, string> | null = null;
+    /** Where triggers wait for the one before them while the page carries request headers. */
+    private triggerQueue: Promise<void> = Promise.resolve();
+    /**
+     * The fetcher behaviours get: {@link #fetcher} plus the page's request
+     * headers on requests to this origin, whose answers may replace them.
+     */
+    private readonly triggerFetch: typeof fetch = async (input, init) => {
+        const carried = this.requestHeaders;
+        if (!carried || !isSameOrigin(input)) return this.fetcher(input, init);
+        const headers = new Headers(init?.headers);
+        for (const [name, value] of Object.entries(carried)) headers.set(name, value);
+        const res = await this.fetcher(input, { ...init, headers });
+        // Only into the set the request went out with: a new page may have replaced it meanwhile.
+        if (this.requestHeaders === carried) {
+            for (const name of Object.keys(carried)) {
+                const answered = res.headers?.get?.(name);
+                if (answered != null) carried[name] = answered;
+            }
+        }
+        return res;
+    };
     /** How this bus names itself; see {@link #id}. */
     private myId: string;
     private historyEnabled = true;
@@ -361,6 +384,7 @@ export class SuiEventBus {
         this.ensureDialogHost();
         this.registerDefaultBehaviors();
         this.seedModelsFromDocument();
+        this.seedRequestHeadersFromDocument();
         // A MERGE re-renders its target from the model; this is how it learns
         // what the user has entered since, so the re-render keeps it. Optional
         // call: a bus may be handed a renderer stand-in without the method.
@@ -788,6 +812,8 @@ export class SuiEventBus {
      */
     applyPage(page: UiPage | null | undefined, fallbackHref?: string): void {
         if (page && page.node) this.renderer.mount(page.node);
+        // A new page brings its own request headers, or none.
+        this.requestHeaders = nonEmptyHeaders(page?.requestHeaders);
         // A full page render is a fresh screen: drop the previous page's open
         // dialogs and paint this page's own (page.dialogs) into the host. Each
         // dialog is a UiDialog node (a fixed-position .sui-dialog-host overlay
@@ -1191,6 +1217,21 @@ export class SuiEventBus {
         }
     }
 
+    /**
+     * Picks up the request headers a server-rendered page carries in
+     * `<script type="application/json" id="sui-request-headers">` — the
+     * values a page fetched by the bus brings in its {@code requestHeaders}.
+     */
+    private seedRequestHeadersFromDocument(): void {
+        const json = document.getElementById("sui-request-headers")?.textContent;
+        if (!json) return;
+        try {
+            this.requestHeaders = nonEmptyHeaders(JSON.parse(json));
+        } catch (err) {
+            console.warn("SuiEventBus: could not read the page's request headers", err);
+        }
+    }
+
     private ensureDialogHost(): HTMLElement {
         let host = document.getElementById("sui-dialogs");
         if (!host) {
@@ -1396,7 +1437,7 @@ export class SuiEventBus {
     private async safeFetch(url: string, init: RequestInit | undefined,
                             ctx: BehaviorContext | null): Promise<Response | null> {
         try {
-            return await this.fetcher(url, this.withJsonAccept(init));
+            return await (ctx?.fetch ?? this.fetcher)(url, this.withJsonAccept(init));
         } catch (cause) {
             void this.reportError({ kind: "network", response: null, cause, url, ctx });
             return null;
@@ -1472,15 +1513,27 @@ export class SuiEventBus {
      * Fires a trigger imperatively, as if a user had clicked an element
      * carrying it. The loading indicator is shown around the dispatch
      * according to {@link #setLoadingPolicy}.
+     *
+     * <p>While the page carries {@link UiPage#requestHeaders}, a trigger waits
+     * for the one before it: the answer to the first may replace a value the
+     * second has to send.
      */
-    async dispatch(trigger: UiTrigger, sourceElement?: HTMLElement, files?: File[]): Promise<void> {
+    dispatch(trigger: UiTrigger, sourceElement?: HTMLElement, files?: File[]): Promise<void> {
+        if (!this.requestHeaders) return this.fire(trigger, sourceElement, files);
+        const turn = this.triggerQueue.then(() => this.fire(trigger, sourceElement, files));
+        this.triggerQueue = turn.catch(() => undefined);
+        return turn;
+    }
+
+    /** {@link #dispatch}, now. */
+    private async fire(trigger: UiTrigger, sourceElement?: HTMLElement, files?: File[]): Promise<void> {
         const ctx: BehaviorContext = {
             trigger,
             payload: trigger.payload ? this.collectPayload(trigger.payload) : null,
             sourceElement: sourceElement ?? this.root,
             url: this.rewriter(trigger.url ?? ""),
             method: (trigger.method ?? "GET").toUpperCase(),
-            fetch: this.fetcher,
+            fetch: this.triggerFetch,
             bus: this,
             files,
         };
@@ -2561,6 +2614,24 @@ function applyResponseItem(body: unknown, fallbackHref: string | undefined, bus:
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+/** A copy of {@code headers} when it names any, else null. */
+function nonEmptyHeaders(headers: Record<string, string> | null | undefined): Record<string, string> | null {
+    return headers && typeof headers === "object" && Object.keys(headers).length > 0 ? { ...headers } : null;
+}
+
+/** Whether a request goes to this page's own origin; a relative url does, wherever the bus runs. */
+function isSameOrigin(input: RequestInfo | URL): boolean {
+    const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    try {
+        const base = typeof location === "undefined" ? undefined : location.href;
+        const target = new URL(href, base);
+        return base !== undefined && target.origin === new URL(base).origin;
+    } catch {
+        // No base to resolve against: only a relative url fails to parse.
+        return typeof location === "undefined";
+    }
+}
 
 function readInputValue(
     input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,

@@ -20,6 +20,8 @@ public final class SuiHtmlDocument {
 
     /** Element the hybrid document parks its model in, for the SPA to seed from. */
     public static final String MODEL_ELEMENT_ID = "sui-model";
+    /** Element the hybrid document parks the page's request headers in. */
+    public static final String REQUEST_HEADERS_ELEMENT_ID = "sui-request-headers";
 
     private static final String THEME_LIGHT = "light";
     private static final String THEME_SBB   = "sbb";
@@ -69,7 +71,7 @@ public final class SuiHtmlDocument {
         String scriptTag = bootstrapUrl == null
                 ? SSR_AUTO_WIRING_SCRIPT
                 : "<script type=\"module\" src=\"" + escapeAttr(bootstrapUrl) + "\"></script>";
-        String model = bootstrapUrl == null ? "" : renderModel(page);
+        String model = bootstrapUrl == null ? "" : renderModel(page) + renderRequestHeaders(page);
 
         return "<!DOCTYPE html>\n<html class=\"sui-theme-" + theme + "\"><head><meta charset=\"UTF-8\">"
                 + themeStylesheets(theme)
@@ -116,6 +118,22 @@ public final class SuiHtmlDocument {
         } catch (Exception e) {
             // A page that renders but cannot be serialised is still a page.
             // Losing MERGE beats losing the screen.
+            return "";
+        }
+    }
+
+    /**
+     * Emits {@link UiPage#getRequestHeaders()} for the SPA to send with its
+     * triggers: the client cannot read the headers of the response that
+     * delivered the document, so the values ride in it, like the model.
+     */
+    private String renderRequestHeaders(UiPage page) {
+        if (page.getRequestHeaders() == null || page.getRequestHeaders().isEmpty()) return "";
+        try {
+            return "<script type=\"application/json\" id=\"" + REQUEST_HEADERS_ELEMENT_ID + "\">"
+                    + mapper.writeValueAsString(page.getRequestHeaders()).replace("</", "<\\/")
+                    + "</script>";
+        } catch (Exception e) {
             return "";
         }
     }

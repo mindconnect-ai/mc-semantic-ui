@@ -99,6 +99,17 @@ class UiPageModelSeedTest {
         assertTrue(block.contains("<\\/script>"), block);
     }
 
+    @Test
+    void aHybridPageParksItsRequestHeadersForTheClient() throws Exception {
+        var page = pageSaying("hello");
+        page.setRequestHeaders(Map.of("X-Token", "abc.def"));
+
+        assertTrue(render(page, "/sui/bootstrap.js").contains(
+                "<script type=\"application/json\" id=\"sui-request-headers\">{\"X-Token\":\"abc.def\"}</script>"));
+        assertFalse(render(page, null).contains("sui-request-headers"));
+        assertFalse(render(pageSaying("hello"), "/sui/bootstrap.js").contains("sui-request-headers"));
+    }
+
     /** The smallest RequestAttributes the converter's three lookups need. */
     private static RequestAttributes attributes(Map<String, Object> values) {
         var store = new HashMap<>(values);
