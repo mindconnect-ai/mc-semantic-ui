@@ -348,7 +348,9 @@ export class SuiEventBus {
     private loadingPolicy: LoadingPolicy = "auto";
     /** The current page's {@link UiPage#requestHeaders}, as the latest answers left them; null when it has none. */
     private requestHeaders: Record<string, string> | null = null;
-    /** Where triggers wait for the one before them while the page carries request headers. */
+    /** The current page's {@link UiPage#sequentialTriggers}. */
+    private sequentialTriggers = false;
+    /** Where triggers wait for the one before them while the page is sequential or carries request headers. */
     private triggerQueue: Promise<void> = Promise.resolve();
     /**
      * The fetcher behaviours get: {@link #fetcher} plus the page's request
@@ -825,6 +827,7 @@ export class SuiEventBus {
         if (page && page.node) this.renderer.mount(page.node);
         // A new page brings its own request headers, or none.
         this.requestHeaders = nonEmptyHeaders(page?.requestHeaders);
+        this.sequentialTriggers = page?.sequentialTriggers === true;
         // A full page render is a fresh screen: drop the previous page's open
         // dialogs and paint this page's own (page.dialogs) into the host. Each
         // dialog is a UiDialog node (a fixed-position .sui-dialog-host overlay
@@ -1236,6 +1239,7 @@ export class SuiEventBus {
      * values a page fetched by the bus brings in its {@code requestHeaders}.
      */
     private seedRequestHeadersFromDocument(): void {
+        this.sequentialTriggers = document.getElementById("sui-root")?.hasAttribute?.("data-sui-sequential-triggers") === true;
         const json = document.getElementById("sui-request-headers")?.textContent;
         if (!json) return;
         try {
@@ -1559,10 +1563,14 @@ export class SuiEventBus {
      *
      * <p>While the page carries {@link UiPage#requestHeaders}, a trigger waits
      * for the one before it: the answer to the first may replace a value the
-     * second has to send.
+     * second has to send. So it does on a page marked
+     * {@link UiPage#sequentialTriggers}: answers that build on each other —
+     * patches against the page the previous answer left — must be applied in
+     * the order they were given, and two requests side by side may come back
+     * in either order.
      */
     dispatch(trigger: UiTrigger, sourceElement?: HTMLElement, files?: File[]): Promise<void> {
-        if (!this.requestHeaders) return this.fire(trigger, sourceElement, files);
+        if (!this.requestHeaders && !this.sequentialTriggers) return this.fire(trigger, sourceElement, files);
         const turn = this.triggerQueue.then(() => this.fire(trigger, sourceElement, files));
         this.triggerQueue = turn.catch(() => undefined);
         return turn;

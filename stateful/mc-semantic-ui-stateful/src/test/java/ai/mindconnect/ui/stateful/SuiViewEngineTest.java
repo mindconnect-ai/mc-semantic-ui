@@ -426,6 +426,14 @@ class SuiViewEngineTest {
         }
     }
 
+    /** Every patch is computed against the page the answer before it left: the client must apply them in order. */
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void everyPageAsksTheClientToFireItsTriggersOneAfterTheOther(StateLocation location) {
+        var tab = new Tab(engine(location), "alice");
+        assertThat(tab.open("/counter").page().getSequentialTriggers()).isTrue();
+    }
+
     @ParameterizedTest
     @EnumSource(StateLocation.class)
     void unknownRouteIsRefused(StateLocation location) {

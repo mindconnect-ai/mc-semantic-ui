@@ -112,6 +112,16 @@ class UiPageModelSeedTest {
     }
 
     @Test
+    void aHybridPageMarksSequentialTriggersOnItsRoot() throws Exception {
+        var page = pageSaying("hello");
+        page.setSequentialTriggers(true);
+
+        assertTrue(render(page, "/sui/bootstrap.js").contains("<div id=\"sui-root\" data-sui-sequential-triggers>"));
+        assertFalse(render(page, null).contains("data-sui-sequential-triggers"));
+        assertFalse(render(pageSaying("hello"), "/sui/bootstrap.js").contains("data-sui-sequential-triggers"));
+    }
+
+    @Test
     void aHybridPageParksItsActiveStreamsForTheClient() throws Exception {
         var page = pageSaying("hello");
         page.setActiveStreams(List.of(UiPage.ActiveStream.of("chan-7", "/chat/7/resume", null, "/chat/7")));

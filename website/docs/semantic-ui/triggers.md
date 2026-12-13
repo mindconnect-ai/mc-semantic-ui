@@ -362,7 +362,8 @@ UiPatch.of().patch(UiPatch.Operation.append("messages", tokenNode));
 **A stream can ask the page to fetch.** Besides `patch`, the bus handles a
 `trigger` event by itself: its data is a `UiTrigger`, which the bus fires
 through `dispatch` as if the user had clicked — with the page's
-`requestHeaders`, in turn with the page's other triggers, its answer applied
+`requestHeaders`, in turn with the page's other triggers when the page is
+sequential (`sequentialTriggers` or `requestHeaders`), its answer applied
 like any other. It is for a server that knows *that* something changed but
 not what this page should show now: the stream says "fetch", the page's own
 endpoint answers with the patch. A `trigger` event needs no target element on

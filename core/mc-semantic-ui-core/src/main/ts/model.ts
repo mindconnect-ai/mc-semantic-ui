@@ -1095,6 +1095,11 @@ export interface UiPage {
      * carries any, the bus fires its triggers one after the other.
      */
     requestHeaders?: Record<string, string>;
+    /**
+     * The bus fires this page's triggers one after the other, so answers that
+     * build on each other are applied in order. Implied by requestHeaders.
+     */
+    sequentialTriggers?: boolean;
 }
 
 /**

@@ -28,6 +28,7 @@ renderer** — the event bus unwraps a page, it never renders one.
 | `dialogs` | `List<UiDialog>` | Dialogs open on this page, painted into the body-level `#sui-dialogs` host. Null/empty = none (the common case). |
 | `activeStreams` | `List<ActiveStream>` | SSE streams the server still considers running for this page, so the SPA can reconnect. Null/empty = none. |
 | `requestHeaders` | `Map<String, String>` | Headers the bus sends with every request a trigger on this page fires to the page's own origin; an answer carrying one of them replaces its value. Null/empty = none (the common case). |
+| `sequentialTriggers` | `Boolean` | `true`: the bus fires this page's triggers one after the other, so answers that build on each other are applied in the order the server gave them. Implied by `requestHeaders`. Null = side by side (the common case). |
 
 ### `ActiveStream`
 
@@ -95,7 +96,8 @@ is a patch, and if it has `node` or `navigate` it is a page — which goes to
    does not name has left the screen and is closed, running or not — the
    resume URL replays what was missed when a page names it again. So name
    every stream a page shows: the list, not the DOM, is what decides.
-5. `page.requestHeaders` replace the previous page's — none, if it has none.
+5. `page.requestHeaders` and `page.sequentialTriggers` replace the previous
+   page's — none, if it has none.
 6. If history is enabled, `page.navigate` (or the fallback href) is pushed.
 
 ```js
@@ -146,6 +148,14 @@ id="sui-request-headers">`, written by `SuiHtmlDocument` next to the model. The
 JavaFX client does not send them. Its `activeStreams` ride along the same
 way, in `<script type="application/json" id="sui-active-streams">`, and the
 bus opens them when it takes the page over.
+
+**`sequentialTriggers` keeps answers in order.** Two triggers side by side can
+come back in either order, and the bus applies each answer as it arrives. When
+an answer is a patch against the page the previous answer left — the stateful
+views' patches are — the second must not land first. A page with
+`sequentialTriggers` makes each trigger wait for the answer to the one before
+it, clicks and stream-fired triggers alike. A hybrid document marks it as
+`data-sui-sequential-triggers` on `#sui-root`.
 
 ## See also
 

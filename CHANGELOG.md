@@ -121,6 +121,11 @@ fresh empty one, so nothing has to be moved by hand at release time.
   first editable cell. Before, `FormBinding.check(...)` never ran in a row.
 - **`UiSection.section(entry)`** adds a ready-made `UiSectionEntry` — with an
   icon or a click listener (`on(entry).click(...)`) — in the same chain.
+- **`UiPage.sequentialTriggers`** makes the bus fire a page's triggers one
+  after the other, so answers that build on each other are applied in order.
+  Stateful pages set it: with the state on the server, a push refresh and a
+  click could be answered in order and applied the other way round, leaving
+  a stale or broken screen.
 - **Stateful push.** A view calls `subscribe("products")` in `render`, and
   `views.publish("products")` from anywhere makes every open page subscribed
   to it fetch a fresh render — one SSE stream per page, served to its owner

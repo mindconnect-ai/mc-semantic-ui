@@ -489,11 +489,14 @@ public final class SuiViewEngine {
     }
 
     /**
-     * A page answer: the client is told what to send back and, when the page
-     * subscribes to anything, where its push stream is; the answer carries
-     * the holder's headers.
+     * A page answer: the client is told to fire its triggers one after the
+     * other — every patch is computed against the page the previous answer
+     * left, so it must be applied after it —, what to send back and, when the
+     * page subscribes to anything, where its push stream is; the answer
+     * carries the holder's headers.
      */
     private PageResponse pageResponse(UiPage page, ViewInstance instance, Set<String> topics) {
+        page.setSequentialTriggers(true);
         Map<String, String> sendBack = holder.requestHeaders(instance);
         if (!sendBack.isEmpty()) page.setRequestHeaders(new LinkedHashMap<>(sendBack));
         if (!topics.isEmpty()) {
