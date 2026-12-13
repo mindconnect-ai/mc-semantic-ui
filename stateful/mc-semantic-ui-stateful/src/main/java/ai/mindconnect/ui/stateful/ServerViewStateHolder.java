@@ -19,8 +19,8 @@ import java.util.function.Supplier;
 
 /**
  * Instances in a {@link ViewStateStore}: the client holds a random id, in the
- * address ({@code ?_v=…}) and in every event URL, and learns the version
- * after each call from {@link SuiViewEndpoint#VERSION_HEADER}.
+ * address ({@code ?_v=…}) and in every event URL. Each answer names the
+ * version in {@link SuiViewEndpoint#VERSION_HEADER}, for information only.
  */
 final class ServerViewStateHolder implements ViewStateHolder {
 

@@ -387,7 +387,8 @@ view class does not change and does not know.
 
 - **`SERVER`** (the default) — the instance lives in the `ViewStateStore`.
   The client holds only its id, in the address (`?_v=…`) and in every event
-  URL; the answer carries the version in `Sui-State-Version`.
+  URL; the answer names the version in `Sui-State-Version`, for logs and
+  tests only — no client sends it back.
 - **`CLIENT`** — the server keeps nothing. Every answer carries the whole
   instance as a signed packet in the `Sui-View-State` header, every page asks
   the SPA to send it back with its triggers (`UiPage.requestHeaders`), and
