@@ -1303,10 +1303,20 @@ export class SuiEventBus {
         host.innerHTML = html;
     }
 
-    /** Closes the dialog that {@code el} sits inside (its × / backdrop). */
+    /**
+     * Closes the dialog that {@code el} sits inside (its ×, backdrop, Escape).
+     * A dialog with an {@code onClose} trigger is not removed here: the
+     * trigger fires and the answer removes it — or keeps it, if the server
+     * says so —, so the screen never disagrees with whoever owns the dialog.
+     */
     private closeDialogAround(el: HTMLElement): void {
-        const host = el.closest(".sui-dialog-host");
+        const host = el.closest<HTMLElement>(".sui-dialog-host");
         if (!host) return;
+        const onClose = this.parseTriggerAttr(host, "data-close-trigger");
+        if (onClose) {
+            void this.dispatch(onClose, host);
+            return;
+        }
         // Through the renderer, not host.remove(): closing by backdrop click
         // and closing because the server sent a REMOVE are the same event to
         // the person watching, so they get the same animation.
@@ -1870,6 +1880,16 @@ export class SuiEventBus {
     }
 
     private handleKeydown(e: KeyboardEvent): void {
+        // Escape inside a dialog closes it, the way its × does — unless
+        // something inside (an open menu) took the key first.
+        if (e.key === "Escape" && !e.defaultPrevented) {
+            const host = (e.target as HTMLElement | null)?.closest?.<HTMLElement>(".sui-dialog-host");
+            if (host) {
+                e.preventDefault();
+                this.closeDialogAround(host);
+            }
+            return;
+        }
         if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
         const target = e.target as HTMLElement | null;
         if (!(target instanceof HTMLTextAreaElement)) return;

@@ -102,6 +102,14 @@ fresh empty one, so nothing has to be moved by hand at release time.
   property of the same name, the written bean or record with its class-level
   constraints, and marks fields required / sets `min`/`max` from the
   annotations. Works on forms and editable table rows; brings the API only.
+- **A dialog can tell the server it was closed.** `UiDialog.onClose` is fired
+  by the ×, a click on the backdrop and Escape instead of the client removing
+  the overlay; the answer removes it. Without JavaScript the × is a form
+  posting to the trigger. `UiDialog.withId(id, title, node)` builds a dialog
+  with an id. Escape now closes any dialog while the focus is inside it. In
+  stateful views: `on(dialog).close(e -> …)`; a dialog without a close
+  listener cannot be closed by the user alone, so it never disagrees with the
+  view's state (it used to vanish on the client and come back on reload).
 - **Stateful push.** A view calls `subscribe("products")` in `render`, and
   `views.publish("products")` from anywhere makes every open page subscribed
   to it fetch a fresh render — one SSE stream per page, served to its owner

@@ -192,11 +192,20 @@ public abstract class SuiStatefulPart<S> {
      * Declares a dialog as open for this render. Call it from {@code render}
      * whenever the state says the dialog is open; leave it out to close it.
      * In a component, its id comes from {@link #id(String)}.
+     *
+     * <p>The user closing it — its ×, the backdrop, Escape — is an event:
+     * bind it with {@code on(dialog).close(e -> s.editor = null)}, and the
+     * next render leaves the dialog out. A dialog declared without a close
+     * listener cannot be closed by the user alone: its close is answered
+     * with a fresh render, which still has it open. The client never removes
+     * a stateful dialog on its own, so the screen and the state cannot
+     * disagree — not after a reload, not on the stored page.
      */
     protected final void dialog(UiDialog dialog) {
         requireRendering();
         Objects.requireNonNull(dialog.getId(), "a dialog needs an id");
         requireOwnId(dialog.getId());
+        if (dialog.getOnClose() == null) on(dialog).close(e -> { });
         page.declareDialog(dialog);
     }
 

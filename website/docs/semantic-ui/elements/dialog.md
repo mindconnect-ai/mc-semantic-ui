@@ -35,6 +35,7 @@ toast).*
 | `title` | `String` | Heading rendered in the dialog header. Also becomes the `aria-label` of the `role="dialog"` box. |
 | `node` | `UiNode` | The dialog's body. Anything that renders as a node. |
 | `closeHref` | `String` | URL the close control navigates to. When set, the × is a real `<a href>` (works with no JavaScript); `null` renders a `<button>` and the SPA just removes the overlay in place. |
+| `onClose` | `UiTrigger` | Fired when the user closes the dialog — ×, backdrop, Escape — instead of the client removing it: the answer removes it (or keeps it). Without JavaScript the × is a `<form>` posting to the trigger's URL. Wins over `closeHref`. |
 | `cssClass` | `String` | Extra CSS class on the `.sui-dialog` box. `sui-dialog--wide` widens it to `min(1100px, viewport)` — for content with its own columns (a master-detail view, a trace browser). |
 
 ## Building one
@@ -117,6 +118,15 @@ the trigger, and you write no node, no handler and no close path. Reach for
 inside the shared host, so several can be open at once and a `REMOVE` closes
 exactly one. Give every dialog a stable `id` — without one, nothing can address
 it.
+
+**`onClose` lets the server decide.** When whoever opened the dialog has to
+know it was closed — a stateful view keeps "open" in its state —, give it an
+`onClose` trigger: the ×, the backdrop and Escape fire it, the client leaves
+the overlay alone, and the answer's `REMOVE` closes it. Without JavaScript the
+× posts to the same URL. `UiDialog.withId(id, title, node).onClose(trigger)`
+builds one in a line.
+
+**Escape** closes a dialog the way its × does, while the focus is inside it.
 
 **`closeHref` is the no-JS path.** With SSR and no JavaScript, the × has to go
 *somewhere*; `closeHref` is that destination, and the dialog is simply absent

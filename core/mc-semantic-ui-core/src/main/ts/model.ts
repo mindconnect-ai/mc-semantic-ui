@@ -1109,6 +1109,12 @@ export interface UiDialog extends UiNodeBase {
     type: "dialog";
     /** URL the close button navigates to (SSR closes by navigation). */
     closeHref?: string;
+    /**
+     * Fired when the user closes the dialog (×, backdrop, Escape) instead of
+     * removing it on the client: the server's answer removes it, or keeps it.
+     * Without JavaScript the × posts to its URL. Wins over `closeHref`.
+     */
+    onClose?: UiTrigger;
     /** The dialog body. Same UiNode types as a regular page node. */
     node?: UiNode;
 }

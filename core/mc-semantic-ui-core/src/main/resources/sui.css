@@ -2268,6 +2268,8 @@ a[data-trigger].is-loading::before,
     font-family: inherit; text-decoration: none;
 }
 .sui-dialog-close:hover { color: var(--sui-color-text); }
+/* The × of a dialog with onClose sits in a form, so it posts without JS. */
+.sui-dialog-close-form { display: contents; }
 .sui-dialog-body { padding: var(--sui-space-xl); overflow: auto; }
 /* The form's own <h2> is redundant when the dialog header already shows the
    title. Hide it inside dialogs so we don't get two stacked titles. */

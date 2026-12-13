@@ -764,9 +764,11 @@ public class SuiFxEventBus {
         root.setMaxWidth(bounds.getWidth() * DIALOG_MAX_SCREEN_FRACTION);
 
         // Whichever way it closes — the button, the window's own close box —
-        // the model's closeHref fires exactly once.
+        // the model's onClose — or else its closeHref — fires exactly once.
         stage.setOnHidden(e -> {
-            if (dialog.getCloseHref() != null) {
+            if (dialog.getOnClose() != null) {
+                dispatch(dialog.getOnClose(), dialog, renderer.context());
+            } else if (dialog.getCloseHref() != null) {
                 dispatch(UiTrigger.go(dialog.getCloseHref()), dialog, renderer.context());
             }
         });

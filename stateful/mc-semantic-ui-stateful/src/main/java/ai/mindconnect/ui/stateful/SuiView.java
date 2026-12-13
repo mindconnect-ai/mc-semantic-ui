@@ -54,7 +54,8 @@ import java.util.TreeSet;
  *
  * <p><b>Dialogs.</b> An open dialog is state, not an event: decide in
  * {@code render} whether to call {@link #dialog(UiDialog)}, and the diff opens
- * or closes it on the client.
+ * or closes it on the client. The user closing it — ×, backdrop, Escape —
+ * is an event like any other: {@code on(dialog).close(e -> s.editing = null)}.
  *
  * <p><b>Components.</b> A part of the page with state and listeners of its
  * own, used in several views or several times on one, is a
