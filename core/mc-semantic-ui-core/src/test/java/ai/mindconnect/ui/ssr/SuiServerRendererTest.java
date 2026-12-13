@@ -932,6 +932,32 @@ class SuiServerRendererTest {
     }
 
     @Test
+    void aRowsNodeCellWinsOverValueAndTemplate_forThatRowOnly_alsoReadBackFromJson() throws Exception {
+        var table = UiTable.of("products", "Products")
+                .column(UiColumn.of("name", "Name"))
+                .column(UiColumn.of("open", "").withCellTemplate(UiText.of("open", "open {id}")))
+                .row(java.util.Map.of("id", "p1", "name", "Runner"))
+                .row(ai.mindconnect.ui.model.UiRow.of(java.util.Map.of("id", "p2", "name", "Trail"))
+                        .cell("name", UiField.text("products.name", "Name", "Trail").asEditable())
+                        .cell("open", UiText.of("products.saving", "editing")));
+
+        var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+        String json = mapper.writeValueAsString(table);
+        assertFalse(json.contains("\"cells\":{}"), "a row without node cells carries no cells: " + json);
+        var readBack = mapper.readValue(json, UiTable.class);
+        assertTrue(readBack.getRows().get(1).getCells().get("name") instanceof UiField, json);
+
+        for (UiTable t : java.util.List.of(table, readBack)) {
+            String html = renderer.render(t);
+            String[] rows = html.split("<tr");
+            String p1 = rows[2], p2 = rows[3];
+            assertTrue(p1.contains(">Runner<") && p1.contains("open p1") && !p1.contains("<input"), p1);
+            assertTrue(p2.contains("name=\"products.name\"") && p2.contains("editing"), p2);
+            assertFalse(p2.contains("open p2"), p2);
+        }
+    }
+
+    @Test
     void aPostSortTriggerRendersAOneButtonFormForPagesWithoutJavaScript() {
         var table = UiTable.of("t", "Products")
                 .column(UiColumn.of("price", "Price").asSortable())

@@ -81,6 +81,9 @@ fresh empty one, so nothing has to be moved by hand at release time.
   `TableBinding` declares a table's columns once and renders it from a
   `TableDataSource` asked for one page at a time, with pagination or a "Load
   more" button, sorting bound and page and sort in a small `TableState`.
+- **A table cell can hold a node.** `UiRow.cells` (`row.cell(dataKey, node)`)
+  shows a node — a field, buttons — in one cell of one row instead of its
+  value, ahead of the column's `cellTemplate`; in the browser, SSR and JavaFX.
 - **`UiPage.requestHeaders`.** Headers the browser client sends with every
   request a trigger on the page fires to its own origin; an answer carrying
   one replaces its value, the next page replaces the set. While a page carries

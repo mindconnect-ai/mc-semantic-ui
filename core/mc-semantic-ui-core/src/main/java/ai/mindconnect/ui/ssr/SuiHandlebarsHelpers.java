@@ -492,7 +492,10 @@ public final class SuiHandlebarsHelpers {
                     + " value=\"" + escapeAttr(rowId) + "\"" + checked + ">");
         });
 
-        // {{cell row col}} → renders one table cell. Two modes:
+        // {{cell row col}} → renders one table cell. Three modes:
+        //
+        //  (0) the row has a node in row.cells under the column's key →
+        //      render that node as it is, for this row only.
         //
         //  (a) col.cellTemplate is set → clone the template, run
         //      {dataKey}-substitution against (row.data + row.id), suffix
@@ -538,6 +541,17 @@ public final class SuiHandlebarsHelpers {
                 Object k = colMap.get("dataKey");
                 if (k == null || (k instanceof String s && s.isEmpty())) k = colMap.get("id");
                 dataKey = k == null ? null : k.toString();
+            }
+            // A node the row put into this cell wins over value and template.
+            Object cellNode = null;
+            if (dataKey != null && ctx instanceof ai.mindconnect.ui.model.UiRow r && r.getCells() != null) {
+                cellNode = r.getCells().get(dataKey);
+            } else if (dataKey != null && ctx instanceof Map<?, ?> rowMap && rowMap.get("cells") instanceof Map<?, ?> cells
+                    && cells.get(dataKey) != null) {
+                cellNode = mapper.convertValue(cells.get(dataKey), ai.mindconnect.ui.model.UiNode.class);
+            }
+            if (cellNode != null) {
+                return new com.github.jknack.handlebars.Handlebars.SafeString(renderer.renderChild(cellNode));
             }
             if (cellTemplate != null) {
                 Object substituted = substituteCellTemplate(cellTemplate, subCtx,

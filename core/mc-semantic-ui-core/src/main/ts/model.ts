@@ -480,6 +480,12 @@ export interface UiTableRow {
     display?: "HIDDEN" | "BLANK";
     id?: string;
     data?: Record<string, unknown>;
+    /**
+     * Column key → a node this row shows in that cell instead of its value
+     * (a field, buttons). Wins over the value and the column's cellTemplate,
+     * for this row only; rendered as it is.
+     */
+    cells?: Record<string, UiNode> | null;
     cssClass?: string;
     /**
      * DOM event triggers, inherited by every node type. `onClick` is also the

@@ -45,6 +45,9 @@ export function renderTable(node: UiTable, r: SuiRenderer): string {
             const key = c.dataKey ?? c.id;
             // data-label lets the stacked-card mobile layout show "Column: value".
             const label = c.label ? ` data-label="${escapeHtml(c.label)}"` : "";
+            // A node the row put into this cell wins over value and template.
+            const cellNode = row.cells?.[key];
+            if (cellNode) return `<td${label}>${r.render(cellNode)}</td>`;
             if (c.cellTemplate) {
                 // Clone, substitute, suffix ids, then dispatch through the
                 // renderer so handlers (link, action, text, …) take over.
