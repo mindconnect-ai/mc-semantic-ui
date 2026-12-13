@@ -76,6 +76,8 @@ fresh empty one, so nothing has to be moved by hand at release time.
   label, how to read the value from an object, rules — and gives the rendered
   fields with per-field messages, typed values on a valid submit and a small
   `FormState` that keeps what the user typed.
+- **Stateful tables.** `on(table).sort(e -> …)` binds a table's sortable
+  headers; the handler reads `e.sortColumn()` and `e.sortDirection()`.
 - **`UiPage.requestHeaders`.** Headers the browser client sends with every
   request a trigger on the page fires to its own origin; an answer carrying
   one replaces its value, the next page replaces the set. While a page carries

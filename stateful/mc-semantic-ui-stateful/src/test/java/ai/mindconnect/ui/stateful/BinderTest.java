@@ -2,15 +2,18 @@ package ai.mindconnect.ui.stateful;
 
 import ai.mindconnect.ui.model.UiAction;
 import ai.mindconnect.ui.model.UiActionMenu;
+import ai.mindconnect.ui.model.UiColumn;
 import ai.mindconnect.ui.model.UiDrawer;
 import ai.mindconnect.ui.model.UiDrawerGroup;
 import ai.mindconnect.ui.model.UiList;
 import ai.mindconnect.ui.model.UiMenuItem;
 import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiStack;
+import ai.mindconnect.ui.model.UiTable;
 import ai.mindconnect.ui.model.UiText;
 import org.junit.jupiter.api.Test;
 
+import java.util.Map;
 import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -95,6 +98,30 @@ class BinderTest {
         assertThatThrownBy(() -> render(v -> v.bindTo(UiMenuItem.heading("Edit")).click(NOTHING)))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("needs an id");
+    }
+
+    @Test
+    void aTableBindsSortWithTheColumnAndDirectionPlaceholders() {
+        UiTable table = UiTable.of("t", "T").column(UiColumn.of("price", "Price").asSortable());
+        SuiView.Rendered r = render(v -> v.bindTo(table).sort(NOTHING));
+        assertThat(table.getSortTrigger().getUrl())
+                .isEqualTo("/sui/s/inst/t/sort?sortColumn={column}&sortDirection={direction}");
+        assertThat(table.getSortTrigger().getMethod()).isEqualTo("POST");
+        assertThat(r.handler("t", "sort")).isNotNull();
+        assertThatThrownBy(() -> render(v -> v.bindTo(UiText.of("x", "x")).sort(NOTHING)))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    @Test
+    void aSortEventReadsColumnAndDirection() {
+        var desc = new UiEvent("t", "sort", null, Map.of("sortColumn", "price", "sortDirection", "desc"), null, null);
+        assertThat(desc.sortColumn()).isEqualTo("price");
+        assertThat(desc.sortDirection()).isEqualTo(UiTable.SortDirection.DESC);
+        var asc = new UiEvent("t", "sort", null, Map.of("sortColumn", "price", "sortDirection", "asc"), null, null);
+        assertThat(asc.sortDirection()).isEqualTo(UiTable.SortDirection.ASC);
+        var none = new UiEvent("t", "click", null, Map.of(), null, null);
+        assertThat(none.sortColumn()).isNull();
+        assertThat(none.sortDirection()).isNull();
     }
 
     @Test

@@ -111,6 +111,27 @@ public final class Binder<N extends UiNode> {
         return node;
     }
 
+    /**
+     * The user clicked a sortable header of a {@link UiTable} — a column
+     * marked {@code asSortable()}. The column's data key arrives as
+     * {@link UiEvent#sortColumn()}, the direction as
+     * {@link UiEvent#sortDirection()}, from the core's {@code {column}} and
+     * {@code {direction}} placeholders. The header asks for the opposite of
+     * {@code table.sortedBy(...)} on the sorted column and for ascending on
+     * any other, so the handler only stores what it gets and renders the
+     * table sorted by it.
+     */
+    public N sort(UiEventHandler handler) {
+        if (!(node instanceof UiTable table)) {
+            throw new IllegalArgumentException("sort() needs a UiTable, got " + node.getClass().getSimpleName());
+        }
+        part.bind(node, "sort", handler);
+        UiTrigger trigger = part.context().eventTrigger(node.getId(), "sort", false, payloadNodeId);
+        trigger.setUrl(trigger.getUrl() + "?" + UiEvent.SORT_COLUMN + "={column}&" + UiEvent.SORT_DIRECTION + "={direction}");
+        table.setSortTrigger(trigger);
+        return node;
+    }
+
     /** The X of a closable {@link UiDrawer} closed it. */
     public N close(UiEventHandler handler) {
         drawer("close()").setOnClose(bind("close", handler));

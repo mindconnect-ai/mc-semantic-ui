@@ -1,6 +1,7 @@
 package ai.mindconnect.ui.stateful;
 
 import ai.mindconnect.ui.endpoint.UiUploadedFile;
+import ai.mindconnect.ui.model.UiTable;
 
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -18,6 +19,10 @@ import java.util.Map;
  * the common conversions; {@link #payload()} has the raw map.
  */
 public final class UiEvent {
+
+    /** Query names a sort trigger sends the column and direction under. */
+    static final String SORT_COLUMN = "sortColumn";
+    static final String SORT_DIRECTION = "sortDirection";
 
     private final String nodeId;
     private final String event;
@@ -43,7 +48,7 @@ public final class UiEvent {
 
     /**
      * {@code "click"}, {@code "change"}, {@code "input"}, {@code "dblclick"}, {@code "hover"}, {@code "leave"},
-     * {@code "upload"}, {@code "page"}, {@code "close"}, {@code "statechange"}, {@code "activechange"}.
+     * {@code "upload"}, {@code "page"}, {@code "sort"}, {@code "close"}, {@code "statechange"}, {@code "activechange"}.
      */
     public String event() {
         return event;
@@ -102,6 +107,21 @@ public final class UiEvent {
         if (v == null) return List.of();
         if (v instanceof List<?> list) return ((List<Object>) list).stream().map(String::valueOf).toList();
         return List.of(String.valueOf(v));
+    }
+
+    /** For a {@code sort} event: the data key of the column to sort by; {@code null} otherwise. */
+    public String sortColumn() {
+        return value(SORT_COLUMN);
+    }
+
+    /**
+     * For a {@code sort} event: the direction asked for — {@code DESC} when
+     * the client said {@code desc}, {@code ASC} for anything else; {@code null}
+     * when the event names no column.
+     */
+    public UiTable.SortDirection sortDirection() {
+        if (sortColumn() == null) return null;
+        return "desc".equalsIgnoreCase(value(SORT_DIRECTION, "")) ? UiTable.SortDirection.DESC : UiTable.SortDirection.ASC;
     }
 
     /** Files of an {@code upload} event; empty otherwise. */
