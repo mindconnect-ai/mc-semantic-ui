@@ -5,9 +5,12 @@ import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiToast;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.TreeSet;
 
 /**
  * A server-side stateful view: state that lives between requests, a
@@ -64,6 +67,7 @@ public abstract class SuiView<S> extends SuiStatefulPart<S> {
     // ── per render ─────────────────────────────────────────────────────────
     private Map<String, UiEventHandler> handlers;
     private List<UiDialog> dialogs;
+    private Set<String> topics;
     private String title;
     // ── per event ──────────────────────────────────────────────────────────
     private final List<UiToast> toasts = new ArrayList<>();
@@ -107,13 +111,16 @@ public abstract class SuiView<S> extends SuiStatefulPart<S> {
     public final Rendered doRender(S state) {
         handlers = new LinkedHashMap<>();
         dialogs = new ArrayList<>();
+        topics = new TreeSet<>();
         title = null;
         try {
             UiNode node = renderPart(state);
-            return new Rendered(node, List.copyOf(dialogs), Map.copyOf(handlers), title);
+            return new Rendered(node, List.copyOf(dialogs), Map.copyOf(handlers), title,
+                    Collections.unmodifiableSet(topics));
         } finally {
             handlers = null;
             dialogs = null;
+            topics = null;
         }
     }
 
@@ -125,9 +132,9 @@ public abstract class SuiView<S> extends SuiStatefulPart<S> {
         return out;
     }
 
-    /** What one render produced. */
+    /** What one render produced; {@code topics} in their natural order. */
     public record Rendered(UiNode node, List<UiDialog> dialogs,
-                           Map<String, UiEventHandler> handlers, String title) {
+                           Map<String, UiEventHandler> handlers, String title, Set<String> topics) {
         public UiEventHandler handler(String nodeId, String event) {
             return handlers.get(key(nodeId, event));
         }
@@ -159,6 +166,10 @@ public abstract class SuiView<S> extends SuiStatefulPart<S> {
 
     void declareDialog(UiDialog dialog) {
         dialogs.add(dialog);
+    }
+
+    void declareTopic(String topic) {
+        topics.add(topic);
     }
 
     void addToast(UiToast toast) {

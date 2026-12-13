@@ -83,6 +83,12 @@ fresh empty one, so nothing has to be moved by hand at release time.
   more" button, sorting bound and page and sort in a small `TableState`.
   A column made with `TableColumn.editable(formField)` makes rows editable in
   place, with the field's kind, rules and per-field errors (needs the SPA).
+- **Stateful push.** A view calls `subscribe("products")` in `render`, and
+  `views.publish("products")` from anywhere makes every open page subscribed
+  to it fetch a fresh render — one SSE stream per page, served to its owner
+  for the topics its render declared, a patch with what changed (the whole
+  page when the client keeps the state). `PushBus` is the SPI for a cluster;
+  the in-memory one reaches the pages on its own node.
 - **A table cell can hold a node.** `UiRow.cells` (`row.cell(dataKey, node)`)
   shows a node — a field, buttons — in one cell of one row instead of its
   value, ahead of the column's `cellTemplate`; in the browser, SSR and JavaFX.

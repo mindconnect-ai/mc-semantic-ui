@@ -7,12 +7,15 @@ import ai.mindconnect.ui.endpoint.UiRoute;
 import ai.mindconnect.ui.endpoint.UiRouter;
 import ai.mindconnect.ui.model.UiPatch;
 import ai.mindconnect.ui.model.UiToast;
+import ai.mindconnect.ui.stateful.push.InMemoryPushBus;
+import ai.mindconnect.ui.stateful.push.PushBus;
 import ai.mindconnect.ui.stateful.store.InMemoryViewStateStore;
 import ai.mindconnect.ui.stateful.store.ViewStateStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.net.URI;
 import java.security.SecureRandom;
+import java.time.Clock;
 import java.util.Base64;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,6 +50,11 @@ import java.util.function.Supplier;
  *
  * <p>An instance belongs to the signed-in user, or, for a caller nobody signed
  * in, to a random token kept in the {@link ai.mindconnect.ui.endpoint.UiSession}.
+ *
+ * <p>A page whose render subscribes to topics opens a push stream at
+ * {@code GET <base>/{instance}/push}, served to its owner only and for the
+ * topics its render declared only; {@link #publish} tells those pages to fetch
+ * themselves again.
  */
 public final class SuiViewEndpoint implements UiEndpoints {
 
@@ -73,7 +81,12 @@ public final class SuiViewEndpoint implements UiEndpoints {
      * @throws IllegalStateException the client is to keep the state, and the settings have no key to sign it with
      */
     public SuiViewEndpoint(SuiViewSettings settings, ViewStateStore store, ObjectMapper mapper) {
-        this.engine = new SuiViewEngine(mapper, store, settings);
+        this(settings, store, new InMemoryPushBus(), mapper);
+    }
+
+    /** @param bus carries published topics to the open pages; the in-memory one reaches this node only */
+    public SuiViewEndpoint(SuiViewSettings settings, ViewStateStore store, PushBus bus, ObjectMapper mapper) {
+        this.engine = new SuiViewEngine(mapper, store, bus, settings, Clock.systemUTC());
     }
 
     /**
@@ -86,6 +99,15 @@ public final class SuiViewEndpoint implements UiEndpoints {
         return this;
     }
 
+    /**
+     * Tells every open page whose render subscribed to {@code topic} that what
+     * it shows has changed; each fetches a fresh render. From any thread, in
+     * any part of the application; returns at once.
+     */
+    public void publish(String topic) {
+        engine.publish(topic);
+    }
+
     /** The engine behind the endpoints — to {@link SuiViewEngine#discard} an instance on logout, say. */
     public SuiViewEngine engine() {
         return engine;
@@ -94,6 +116,7 @@ public final class SuiViewEndpoint implements UiEndpoints {
     @Override
     public void register(UiRouter router) {
         router.handle(engine.settings().eventRoute(), this::event);
+        router.handle(engine.settings().pushRoute(), this::push);
         for (String route : engine.routes()) router.handle(UiRoute.get(route), this::show);
     }
 
@@ -159,6 +182,19 @@ public final class SuiViewEndpoint implements UiEndpoints {
             return toast(UiToast.error(failed.getCause() != null && failed.getCause().getMessage() != null
                     ? failed.getCause().getMessage() : "The action failed."));
         }
+    }
+
+    // ── GET <base>/{instance}/push ─────────────────────────────────────────
+
+    private UiResponse push(UiRequest request) {
+        SuiViewEngine.PushPage page;
+        try {
+            page = engine.pushPage(request, ownerOf(request));
+        } catch (StatefulException.UnknownInstance refused) {
+            // Expired, foreign or forged look the same from outside.
+            return UiResponse.notFound("No such page.");
+        }
+        return UiResponse.stream(page.channelId(), null, null, sink -> engine.connect(page, sink));
     }
 
     // ── answers ────────────────────────────────────────────────────────────

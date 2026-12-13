@@ -66,6 +66,11 @@ public record SuiViewSettings(String eventBasePath, String instanceParam, Durati
         return UiRoute.post(eventBasePath + "/{instance}/{node}/{event}");
     }
 
+    /** Where a page with subscriptions opens its push stream. */
+    public UiRoute pushRoute() {
+        return UiRoute.get(eventBasePath + "/{instance}/push");
+    }
+
     public SuiViewSettings withEventBasePath(String eventBasePath) {
         return new SuiViewSettings(eventBasePath, instanceParam, idleTimeout, maxInstancesPerOwner, fullPageThreshold,
                 reapInterval, stateLocation, clientStateKey, maxClientStateBytes);

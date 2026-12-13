@@ -15,11 +15,15 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.GeneralSecurityException;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Base64;
+import java.util.LinkedHashSet;
 import java.util.Map;
+import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 import java.util.zip.Deflater;
 import java.util.zip.DeflaterOutputStream;
@@ -33,7 +37,7 @@ import java.util.zip.InflaterInputStream;
  *
  * <p>The packet is {@code 1.<body>.<signature>}: the body is the deflated
  * JSON of route, view class, address, owner tag, version, issue time, a hash
- * of the page the client got, and the state; the signature is HMAC-SHA256
+ * of the page the client got, a random page id and the state; the signature is HMAC-SHA256
  * over {@code 1.<body>}, both base64url. It is signed, not encrypted — the
  * client can read the state. The owner travels as a keyed hash, so a packet
  * names nobody.
@@ -41,6 +45,11 @@ import java.util.zip.InflaterInputStream;
  * <p>A packet that is missing, forged, somebody else's, too old or for a view
  * the route no longer names is an unknown instance, as an expired one is on
  * the server; a forged one is logged once, without its content.
+ *
+ * <p>A page with subscriptions opens its push stream at an address carrying a
+ * token signed with the same key, {@code p1.<body>.<signature>}: page id,
+ * owner tag, issue time and the topics the render declared. The stream is
+ * served only to that owner and only for those topics; nothing is kept.
  */
 final class ClientViewStateHolder implements ViewStateHolder {
 
@@ -48,6 +57,8 @@ final class ClientViewStateHolder implements ViewStateHolder {
     static final String INSTANCE_ID = "client";
 
     private static final String FORMAT = "1";
+    private static final String PUSH_FORMAT = "p1";
+    private static final SecureRandom RANDOM = new SecureRandom();
     private static final String ALGORITHM = "HmacSHA256";
     private static final Base64.Encoder ENCODER = Base64.getUrlEncoder().withoutPadding();
     private static final Base64.Decoder DECODER = Base64.getUrlDecoder();
@@ -58,6 +69,7 @@ final class ClientViewStateHolder implements ViewStateHolder {
         String address;
         String shownPageHash;
         String packet;
+        String pageId;
     }
 
     private final SuiViewSettings settings;
@@ -88,6 +100,7 @@ final class ClientViewStateHolder implements ViewStateHolder {
         instance.setCreatedAt(clock.instant());
         instance.setTouchedAt(instance.getCreatedAt());
         instance.address = route + QueryStrings.format(params);
+        instance.pageId = newPageId();
         return instance;
     }
 
@@ -119,7 +132,7 @@ final class ClientViewStateHolder implements ViewStateHolder {
     @Override
     public ViewInstance load(String packet, String owner) {
         if (packet == null || packet.isBlank()) throw unknown(null);
-        JsonNode content = open(packet);
+        JsonNode content = open(FORMAT, packet);
         if (content == null) {
             LOG.log(System.Logger.Level.WARNING, "refused a view state packet that failed its signature check");
             throw unknown(null);
@@ -139,6 +152,7 @@ final class ClientViewStateHolder implements ViewStateHolder {
         instance.setTouchedAt(issued);
         instance.address = content.path("a").asText(route);
         instance.shownPageHash = content.path("h").asText();
+        instance.pageId = content.path("p").asText(newPageId());
         return instance;
     }
 
@@ -165,6 +179,38 @@ final class ClientViewStateHolder implements ViewStateHolder {
     }
 
     @Override
+    public String pageId(ViewInstance instance) {
+        return ((ClientViewInstance) instance).pageId;
+    }
+
+    @Override
+    public String pushAddress(ViewInstance instance, Set<String> topics) {
+        ObjectNode content = mapper.createObjectNode();
+        content.put("p", pageId(instance));
+        content.put("o", ownerTag(instance.getOwner()));
+        content.put("t", clock.instant().getEpochSecond());
+        topics.forEach(content.putArray("s")::add);
+        return settings.pushRoute().url(INSTANCE_ID) + "?t=" + seal(PUSH_FORMAT, content);
+    }
+
+    /** The topics come from the token: the server has no state to render. */
+    @Override
+    public PushPage pushPage(UiRequest request, String owner, Function<ViewInstance, Set<String>> topicsOfRender) {
+        String token = request.query("t");
+        JsonNode content = token == null ? null : open(PUSH_FORMAT, token);
+        if (content == null) {
+            LOG.log(System.Logger.Level.WARNING, "refused a push token that failed its signature check");
+            throw unknown(null);
+        }
+        if (!ownerTag(owner).equals(content.path("o").asText())) throw unknown(null);
+        Instant issued = Instant.ofEpochSecond(content.path("t").asLong());
+        if (issued.plus(settings.idleTimeout()).isBefore(clock.instant())) throw unknown(null);
+        Set<String> topics = new LinkedHashSet<>();
+        content.path("s").forEach(topic -> topics.add(topic.asText()));
+        return new PushPage(content.path("p").asText(), INSTANCE_ID, topics);
+    }
+
+    @Override
     public int expireIdle(Instant idleBefore) {
         return 0;
     }
@@ -184,9 +230,9 @@ final class ClientViewStateHolder implements ViewStateHolder {
         content.put("v", instance.getVersion());
         content.put("t", clock.instant().getEpochSecond());
         content.put("h", hash(instance.getPageJson()));
+        content.put("p", instance.pageId);
         content.set("s", read(instance.getStateJson()));
-        String signed = FORMAT + "." + ENCODER.encodeToString(deflate(write(content).getBytes(StandardCharsets.UTF_8)));
-        String packet = signed + "." + ENCODER.encodeToString(sign(signed));
+        String packet = seal(FORMAT, content);
         if (packet.length() > settings.maxClientStateBytes()) {
             throw new IllegalStateException("view " + instance.getViewClass() + " hands the client " + packet.length()
                     + " bytes of state, over the limit of " + settings.maxClientStateBytes()
@@ -195,15 +241,21 @@ final class ClientViewStateHolder implements ViewStateHolder {
         instance.packet = packet;
     }
 
-    /** The packet's content when its signature holds, else {@code null}. */
-    private JsonNode open(String packet) {
+    /** {@code <format>.<deflated content>.<signature>}. */
+    private String seal(String format, JsonNode content) {
+        String signed = format + "." + ENCODER.encodeToString(deflate(write(content).getBytes(StandardCharsets.UTF_8)));
+        return signed + "." + ENCODER.encodeToString(sign(signed));
+    }
+
+    /** The content of what {@link #seal} made in {@code format}, when its signature holds, else {@code null}. */
+    private JsonNode open(String format, String packet) {
         int last = packet.lastIndexOf('.');
-        if (last < 0 || !packet.startsWith(FORMAT + ".")) return null;
+        if (last < 0 || !packet.startsWith(format + ".")) return null;
         String signed = packet.substring(0, last);
         try {
             byte[] signature = DECODER.decode(packet.substring(last + 1));
             if (!MessageDigest.isEqual(signature, sign(signed))) return null;
-            byte[] json = inflate(DECODER.decode(signed.substring(FORMAT.length() + 1)));
+            byte[] json = inflate(DECODER.decode(signed.substring(format.length() + 1)));
             return mapper.readTree(json);
         } catch (IllegalArgumentException | IOException malformed) {
             return null;
@@ -269,6 +321,12 @@ final class ClientViewStateHolder implements ViewStateHolder {
         } catch (IOException e) {
             throw new IllegalStateException(e);
         }
+    }
+
+    private static String newPageId() {
+        byte[] bytes = new byte[12];
+        RANDOM.nextBytes(bytes);
+        return ENCODER.encodeToString(bytes);
     }
 
     private static StatefulException.UnknownInstance unknown(String route) {

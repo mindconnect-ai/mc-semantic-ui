@@ -13,6 +13,8 @@ import java.time.Instant;
 import java.util.Base64;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -91,6 +93,23 @@ final class ServerViewStateHolder implements ViewStateHolder {
             throw new StatefulException.UnknownInstance(instanceId, instance.getRoute());
         }
         return instance;
+    }
+
+    @Override
+    public String pageId(ViewInstance instance) {
+        return instance.getId();
+    }
+
+    @Override
+    public String pushAddress(ViewInstance instance, Set<String> topics) {
+        return settings.pushRoute().url(instance.getId());
+    }
+
+    /** The topics come from rendering the stored state: the client's address names no topic. */
+    @Override
+    public PushPage pushPage(UiRequest request, String owner, Function<ViewInstance, Set<String>> topicsOfRender) {
+        ViewInstance instance = load(request.path("instance"), owner);
+        return new PushPage(instance.getId(), instance.getId(), topicsOfRender.apply(instance));
     }
 
     @Override

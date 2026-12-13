@@ -1,10 +1,14 @@
 package ai.mindconnect.ui.stateful;
 
+import ai.mindconnect.ui.endpoint.UiEventSink;
 import ai.mindconnect.ui.endpoint.UiRequest;
 import ai.mindconnect.ui.endpoint.UiUploadedFile;
 import ai.mindconnect.ui.model.UiPage;
 import ai.mindconnect.ui.model.UiPatch;
 import ai.mindconnect.ui.model.UiToast;
+import ai.mindconnect.ui.model.UiTrigger;
+import ai.mindconnect.ui.stateful.push.InMemoryPushBus;
+import ai.mindconnect.ui.stateful.push.PushBus;
 import ai.mindconnect.ui.stateful.store.VersionConflictException;
 import ai.mindconnect.ui.stateful.store.ViewInstance;
 import ai.mindconnect.ui.stateful.store.ViewStateStore;
@@ -52,7 +56,15 @@ import java.util.function.Supplier;
  * once more against the fresh state before giving up.
  *
  * <p>Idle instances are swept on the next call after every
- * {@link SuiViewSettings#reapInterval()}; the engine owns no thread.
+ * {@link SuiViewSettings#reapInterval()}; the engine owns no thread for that.
+ *
+ * <p><b>Push.</b> A page whose render {@code subscribe}s to topics names a
+ * push stream in its {@code activeStreams}. A topic {@link #publish}ed on the
+ * {@link PushBus} reaches the streams of the pages that declared it as a
+ * trigger event; the page fires its {@value #REFRESH_EVENT} event, which runs
+ * like any other with nothing to do between the two renders, and answers
+ * with the patch. The open streams of this node and their heartbeats are kept
+ * by a {@link PushBroker}, which has threads of its own.
  */
 public final class SuiViewEngine {
 
@@ -83,6 +95,13 @@ public final class SuiViewEngine {
         DEFERRED
     }
 
+    /** The node id of events about the page as a whole; no node of a view should use it. */
+    public static final String PAGE_NODE = "sui-page";
+    /** The event a page fires when it is told that something it shows has changed. */
+    public static final String REFRESH_EVENT = "refresh";
+    /** The client's name for a page's push stream is this and the page id. */
+    public static final String PUSH_CHANNEL_PREFIX = "sui-push-";
+
     private static final int LOCKS = 64;
 
     private final ObjectMapper pageMapper;
@@ -94,6 +113,8 @@ public final class SuiViewEngine {
     private final Clock clock;
     private final AtomicReference<Instant> nextReap;
     private final ReentrantLock[] locks = new ReentrantLock[LOCKS];
+    private final PushBus bus;
+    private final PushBroker broker;
 
     /** A registered view: its class, as the stored instance names it, and how to make one. */
     private record View(Class<?> type, Supplier<? extends SuiView<?>> factory) {
@@ -108,6 +129,11 @@ public final class SuiViewEngine {
     }
 
     public SuiViewEngine(ObjectMapper mapper, ViewStateStore store, SuiViewSettings settings, Clock clock) {
+        this(mapper, store, new InMemoryPushBus(), settings, clock);
+    }
+
+    /** @param bus carries published topics to the pages; the in-memory one reaches this node only */
+    public SuiViewEngine(ObjectMapper mapper, ViewStateStore store, PushBus bus, SuiViewSettings settings, Clock clock) {
         this.pageMapper = mapper;
         // State classes are the application's plain POJOs: package-private
         // fields are the natural way to write them, and a state class that
@@ -124,6 +150,8 @@ public final class SuiViewEngine {
         this.clock = clock;
         this.nextReap = new AtomicReference<>(clock.instant().plus(settings.reapInterval()));
         for (int i = 0; i < LOCKS; i++) locks[i] = new ReentrantLock();
+        this.bus = Objects.requireNonNull(bus, "bus");
+        this.broker = new PushBroker(bus, clock);
     }
 
     public SuiViewSettings settings() {
@@ -205,7 +233,7 @@ public final class SuiViewEngine {
 
         UiPage page = toPage(pageJson);
         view.drainIntents().toasts().forEach(page::toast);
-        return pageResponse(page, instance);
+        return pageResponse(page, instance, rendered.topics());
     }
 
     /**
@@ -229,11 +257,12 @@ public final class SuiViewEngine {
             instance.setPageJson(write(pageJson));
             instance.setPendingToastsJson(null);
             holder.keep(instance, next - 1);
+            broker.update(holder.pageId(instance), rendered.topics());
 
             UiPage page = toPage(pageJson);
             pending.forEach(page::toast);
             loaded.view.drainIntents().toasts().forEach(page::toast);
-            return pageResponse(page, instance);
+            return pageResponse(page, instance, rendered.topics());
         } finally {
             lock.unlock();
         }
@@ -287,6 +316,9 @@ public final class SuiViewEngine {
         SuiView.Rendered before = view.doRender(loaded.state);
         JsonNode oldPage = holder.pageShown(instance, () -> pageJson(before, loaded.ctx));
         UiEventHandler handler = before.handler(nodeId, event);
+        boolean refresh = PAGE_NODE.equals(nodeId) && REFRESH_EVENT.equals(event);
+        // A refresh changes no state: the second render shows the data as it is now.
+        if (handler == null && refresh) handler = e -> { };
         if (handler == null) {
             throw new StatefulException.UnboundEvent(nodeId, event);
         }
@@ -311,16 +343,22 @@ public final class SuiViewEngine {
             instance.setPendingToastsJson(write(pageMapper.valueToTree(intents.toasts())));
         }
         holder.keep(instance, expected);
+        String pageId = holder.pageId(instance);
+        broker.update(pageId, after.topics());
+        if (refresh) broker.refreshed(pageId);
 
         if (intents.navigateTo() != null) {
             return navigation(intents.navigateTo(), owner, intents.toasts(), toastDelivery, request);
         }
 
         TreeDiff.Result result = diff.diff(oldPage, newPage);
-        if (result.fullPage()) {
+        // A page that subscribes for the first time needs its push stream, and
+        // only a page answer opens one: a patch cannot name a stream.
+        boolean opensStream = before.topics().isEmpty() && !after.topics().isEmpty();
+        if (result.fullPage() || opensStream) {
             UiPage page = toPage(newPage);
             if (toastDelivery == ToastDelivery.INLINE) intents.toasts().forEach(page::toast);
-            return pageResponse(page, instance);
+            return pageResponse(page, instance, after.topics());
         }
         UiPatch patch = result.patch();
         if (toastDelivery == ToastDelivery.INLINE) intents.toasts().forEach(patch::toast);
@@ -345,6 +383,48 @@ public final class SuiViewEngine {
             return opened;
         }
         return new RedirectResponse(url);
+    }
+
+    // ── push ───────────────────────────────────────────────────────────────
+
+    /**
+     * Tells every open page whose render subscribed to {@code topic} to fetch
+     * itself again. From any thread; returns at once.
+     */
+    public void publish(String topic) {
+        Objects.requireNonNull(topic, "topic");
+        bus.publish(topic);
+    }
+
+    /** The page a push stream request is for, and what it is subscribed to. */
+    public record PushPage(String pageId, String channelId, Set<String> topics, UiTrigger refresh) {
+    }
+
+    /**
+     * The page the push stream {@code request} asks for, when it belongs to
+     * {@code owner}, with the topics its render declares — never topics the
+     * request names.
+     *
+     * @throws StatefulException.UnknownInstance unknown, expired, somebody else's or not to be trusted
+     */
+    public PushPage pushPage(UiRequest request, String owner) {
+        ViewStateHolder.PushPage page = holder.pushPage(request, owner, instance -> {
+            Loaded loaded = instantiate(instance, request);
+            return loaded.view.doRender(loaded.state).topics();
+        });
+        String refreshUrl = settings.eventRoute().url(page.instanceId(), PAGE_NODE, REFRESH_EVENT);
+        return new PushPage(page.pageId(), PUSH_CHANNEL_PREFIX + page.pageId(), page.topics(),
+                UiTrigger.api("POST", refreshUrl));
+    }
+
+    /** How many push streams are open on this node. */
+    int pushConnections() {
+        return broker.connections();
+    }
+
+        /** Keeps {@code sink} as the open push stream of {@code page} until it closes. */
+    public void connect(PushPage page, UiEventSink sink) {
+        broker.connect(page.pageId(), page.topics(), page.refresh(), sink);
     }
 
     // ── housekeeping ───────────────────────────────────────────────────────
@@ -408,10 +488,18 @@ public final class SuiViewEngine {
         return new ViewContext(instance.getId(), instance.getRoute(), holder.address(instance), settings, principal, request);
     }
 
-    /** A page answer: the client is told what to send back, and the answer carries the holder's headers. */
-    private PageResponse pageResponse(UiPage page, ViewInstance instance) {
+    /**
+     * A page answer: the client is told what to send back and, when the page
+     * subscribes to anything, where its push stream is; the answer carries
+     * the holder's headers.
+     */
+    private PageResponse pageResponse(UiPage page, ViewInstance instance, Set<String> topics) {
         Map<String, String> sendBack = holder.requestHeaders(instance);
         if (!sendBack.isEmpty()) page.setRequestHeaders(new LinkedHashMap<>(sendBack));
+        if (!topics.isEmpty()) {
+            page.setActiveStreams(List.of(UiPage.ActiveStream.of(PUSH_CHANNEL_PREFIX + holder.pageId(instance),
+                    holder.pushAddress(instance, topics), "Live updates", holder.address(instance))));
+        }
         return new PageResponse(page, instance.getVersion(), holder.answerHeaders(instance));
     }
 

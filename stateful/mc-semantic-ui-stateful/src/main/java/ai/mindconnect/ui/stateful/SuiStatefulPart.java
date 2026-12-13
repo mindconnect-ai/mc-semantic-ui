@@ -177,6 +177,21 @@ public abstract class SuiStatefulPart<S> {
         page.declareDialog(dialog);
     }
 
+    /**
+     * Declares that this render shows what {@code topic} names: while the
+     * page is open in the browser, a {@code publish(topic)} anywhere in the
+     * application makes it fetch a fresh render of its state. Call it from
+     * {@code render} like {@link #dialog}: every render says again what it is
+     * interested in, and leaving the call out ends the interest. A topic is a
+     * plain string — {@code "products"}, {@code "order-" + id} — matched
+     * exactly. Needs the browser client.
+     */
+    protected final void subscribe(String topic) {
+        requireRendering();
+        if (topic == null || topic.isBlank()) throw new IllegalArgumentException("a topic needs a name");
+        page.declareTopic(topic);
+    }
+
     // ── intents, from handlers ─────────────────────────────────────────────
 
     /** Shows a toast with this response. */
