@@ -132,6 +132,9 @@ fresh empty one, so nothing has to be moved by hand at release time.
   a valid submit empties its fields (it used to keep the typed text, the
   server believing they were empty already); input no handler read is still
   left alone.
+- **Stateful components: `UiEvent.child(name)`** is the event as a child
+  component sees it, so a parent's Save can submit a child's form:
+  `FORM.submit(e.child("address"), s.address.form)`; nested children chain.
 - **Stateful push.** A view calls `subscribe("products")` in `render`, and
   `views.publish("products")` from anywhere makes every open page subscribed
   to it fetch a fresh render — one SSE stream per page, served to its owner

@@ -168,6 +168,16 @@ public final class UiEvent {
     }
 
     /**
+     * This event as the child component named {@code name} sees it — the
+     * child's fields under their local names —, so a parent can read a
+     * child's form: {@code AddressForm.FORM.submit(e.child("address"), s.address.form)}.
+     * Nested children chain: {@code e.child("order").child("address")}.
+     */
+    public UiEvent child(String name) {
+        return within(name + SuiStatefulPart.ID_SEPARATOR);
+    }
+
+    /**
      * This event as a component sees it: values whose name starts with
      * {@code scope} — the component's id prefix — under their local name.
      */
