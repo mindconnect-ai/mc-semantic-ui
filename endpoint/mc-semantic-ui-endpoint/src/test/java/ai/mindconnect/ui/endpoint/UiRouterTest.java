@@ -242,6 +242,8 @@ class UiRouterTest {
         assertEquals(1, request.query("size", 1));
         assertEquals("fallback", request.query("q", "fallback"));
         assertEquals(java.util.List.of("a", "b"), request.queries("tag"));
+        assertEquals(java.util.List.of("page", "tag"), java.util.List.copyOf(request.queries().keySet()));
+        assertEquals(java.util.List.of("a", "b"), request.queries().get("tag"));
         assertEquals("acme", request.value("namespace", String.class));
 
         var counter = request.session().get("counter", () -> new int[1]);

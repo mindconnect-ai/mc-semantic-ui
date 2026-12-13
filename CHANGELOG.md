@@ -114,6 +114,9 @@ fresh empty one, so nothing has to be moved by hand at release time.
   answer too (`Cache-Control: public, …`); `cacheFor` stays private.
 - **Endpoints: `UiRequest.prefersHtml()`** says whether the caller would rather
   have a page as HTML than as JSON, by the weights of `Accept`.
+- **Endpoints: `UiRequest.queries()`** is the whole query string, every name
+  with all its values — for an endpoint that passes on what it does not know
+  by name.
 
 ### Fixed
 
