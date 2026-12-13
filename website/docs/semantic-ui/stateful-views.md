@@ -124,6 +124,7 @@ route and says so in a toast.
 | `onRow(action).click(h)` | Table row action; `e.rowId()` is the row. |
 | `on(table).page(h)` | Pagination; `e.intValue("page", 1)` is the target page. Call `table.paginate(...)` first. |
 | `on(upload).upload(h)` | `UiUpload` drop zone or `FILE` field; `e.attachments()` has the files. |
+| `on(drawer).close(h)` / `.stateChange(h)` | `UiDrawer`; `e.value("state")` is `OPEN`, `MINIMIZED` or `CLOSED`. `on(group).activeChange(h)` for a `UiDrawerGroup`, `e.value("drawer")` is the drawer in front. |
 | `on(node).payload("other-form").click(h)` | Send another node's form values instead of the enclosing form's. |
 
 `UiEvent` gives you the node, the event, the row, the harvested form

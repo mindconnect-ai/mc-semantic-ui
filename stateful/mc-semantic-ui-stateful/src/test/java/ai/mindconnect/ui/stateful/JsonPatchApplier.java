@@ -58,6 +58,12 @@ final class JsonPatchApplier {
         ObjectNode target = (ObjectNode) find(page, id);
         if (target == null) throw new AssertionError("APPEND target not found: " + id);
         String type = target.get("type").asText();
+        if (node.path("type").asText().equals("list")) {
+            // renderer.ts: a list appended to a list adds its items to the target's <ul>.
+            if (!type.equals("list")) throw new AssertionError("client appends list items into a list only, not a " + type);
+            target.withArray("items").addAll((ArrayNode) node.get("items"));
+            return;
+        }
         String prop = switch (type) {
             case "stack" -> "children";
             case "table" -> "rows";

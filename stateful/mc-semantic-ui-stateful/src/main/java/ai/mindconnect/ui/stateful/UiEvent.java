@@ -52,7 +52,10 @@ public final class UiEvent {
         return nodeId;
     }
 
-    /** {@code "click"}, {@code "change"}, {@code "input"}, {@code "dblclick"}, {@code "hover"}, {@code "leave"}, {@code "upload"}. */
+    /**
+     * {@code "click"}, {@code "change"}, {@code "input"}, {@code "dblclick"}, {@code "hover"}, {@code "leave"},
+     * {@code "upload"}, {@code "page"}, {@code "close"}, {@code "statechange"}, {@code "activechange"}.
+     */
     public String event() {
         return event;
     }

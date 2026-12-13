@@ -71,6 +71,7 @@ browser gets HTML.
 | `onRow(action).click(h)` | For a table row action; the handler gets the row through `e.rowId()`. |
 | `on(table).page(h)` | For a paginated table; `e.intValue("page", 1)` is the target page. |
 | `on(upload).upload(h)` | For a `UiUpload` or a `FILE` field; files arrive as `e.attachments()`. |
+| `on(drawer).close(h)` / `.stateChange(h)`, `on(drawerGroup).activeChange(h)` | Drawer events; `e.value("state")` is the new state, `e.value("drawer")` the drawer brought to the front. |
 | `on(node).payload("form-id").click(h)` | Sends another node's form values instead of the enclosing form's. |
 | `dialog(UiDialog)` | In `render`: this dialog is open. |
 | `title(String)` | In `render`: the browser title. |

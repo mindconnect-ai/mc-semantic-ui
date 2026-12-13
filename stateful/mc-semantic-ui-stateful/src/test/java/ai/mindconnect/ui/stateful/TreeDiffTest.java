@@ -1,8 +1,14 @@
 package ai.mindconnect.ui.stateful;
 
 import ai.mindconnect.ui.model.UiAction;
+import ai.mindconnect.ui.model.UiActionMenu;
 import ai.mindconnect.ui.model.UiColumn;
+import ai.mindconnect.ui.model.UiCustom;
 import ai.mindconnect.ui.model.UiDialog;
+import ai.mindconnect.ui.model.UiDrawer;
+import ai.mindconnect.ui.model.UiDrawerGroup;
+import ai.mindconnect.ui.model.UiList;
+import ai.mindconnect.ui.model.UiMenuItem;
 import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiPage;
 import ai.mindconnect.ui.model.UiPatch;
@@ -249,6 +255,120 @@ class TreeDiffTest {
             UiStack after = stack("root", edited.toArray(UiNode[]::new));
             diffAndCheck(page(before), page(after));
         }
+    }
+
+    // ── lists: their items are children like any other ─────────────────────
+
+    private static UiList list(String... itemIds) {
+        UiList list = UiList.of("lst", "L");
+        for (String id : itemIds) list.item(UiList.Item.of(id, "label " + id));
+        return list;
+    }
+
+    @Test
+    void appendedListItemsTravelInOneListAppendedToTheList() {
+        TreeDiff.Result r = diffAndCheck(page(list("i1")), page(list("i1", "i2", "i3")));
+        assertThat(ops(r)).containsExactly(UiPatch.Op.APPEND);
+        UiPatch.Operation op = r.patch().getPatches().get(0);
+        assertThat(op.getTargetId()).isEqualTo("lst");
+        assertThat(op.getNode()).isInstanceOf(UiList.class);
+        assertThat(((UiList) op.getNode()).getItems()).extracting(UiNode::getId).containsExactly("i2", "i3");
+    }
+
+    @Test
+    void removedLastListItemIsRemoved() {
+        TreeDiff.Result r = diffAndCheck(page(list("i1", "i2")), page(list("i1")));
+        assertThat(ops(r)).containsExactly(UiPatch.Op.REMOVE);
+        assertThat(r.patch().getPatches().get(0).getTargetId()).isEqualTo("i2");
+    }
+
+    @Test
+    void changedListItemIsAMergeOnTheItem() {
+        UiList after = list("i1", "i2");
+        after.getItems().get(1).description("now with a description");
+        TreeDiff.Result r = diffAndCheck(page(list("i1", "i2")), page(after));
+        assertThat(ops(r)).containsExactly(UiPatch.Op.MERGE);
+        assertThat(r.patch().getPatches().get(0).getTargetId()).isEqualTo("i2");
+        assertThat(r.patch().getPatches().get(0).getAttributes()).containsEntry("description", "now with a description");
+    }
+
+    // ── node types nobody registered: an extension's, a plugin's ───────────
+
+    @Test
+    void aNodeOfAnUnregisteredTypeIsAddressedByItsId() {
+        // No extension module on the mapper: "kanban-card" is only a type name here.
+        UiCustom before = UiCustom.of("card-1", "kanban-card").prop("text", "Write tests");
+        UiCustom after = UiCustom.of("card-1", "kanban-card").prop("text", "Write more tests");
+        TreeDiff.Result r = diffAndCheck(page(stack("root", UiText.of("t", "x"), before)),
+                page(stack("root", UiText.of("t", "x"), after)));
+        assertThat(ops(r)).containsExactly(UiPatch.Op.MERGE);
+        assertThat(r.patch().getPatches().get(0).getTargetId()).isEqualTo("card-1");
+        assertThat(r.patch().getPatches().get(0).getAttributes()).containsExactly(Map.entry("text", "Write more tests"));
+    }
+
+    @Test
+    void childrenOfAnUnregisteredTypeAreChildren() {
+        UiCustom lane = UiCustom.of("lane", "kanban-lane")
+                .prop("cards", List.of(UiCustom.of("c1", "kanban-card").prop("text", "a")));
+        UiCustom grown = UiCustom.of("lane", "kanban-lane")
+                .prop("cards", List.of(UiCustom.of("c1", "kanban-card").prop("text", "b")));
+        TreeDiff.Result r = diffAndCheck(page(stack("root", lane)), page(stack("root", grown)));
+        assertThat(ops(r)).containsExactly(UiPatch.Op.MERGE);
+        assertThat(r.patch().getPatches().get(0).getTargetId()).isEqualTo("c1");
+    }
+
+    @Test
+    void anUnregisteredTypeThatChangesTypeIsReplacedByItsId() {
+        TreeDiff.Result r = diffAndCheck(page(stack("root", UiCustom.of("w", "chat-widget"))),
+                page(stack("root", UiCustom.of("w", "other-widget"))));
+        assertThat(ops(r)).containsExactly(UiPatch.Op.REPLACE);
+        assertThat(r.patch().getPatches().get(0).getTargetId()).isEqualTo("w");
+        assertThat(r.patch().getPatches().get(0).getNode()).isInstanceOf(UiCustom.class);
+    }
+
+    // ── node types since September: drawers, action menus ──────────────────
+
+    @Test
+    void aDrawersContentIsAChild() {
+        UiDrawer before = UiDrawer.of("d", "Details", stack("d-body", UiText.of("d-text", "one")));
+        UiDrawer after = UiDrawer.of("d", "Details", stack("d-body", UiText.of("d-text", "two")));
+        TreeDiff.Result r = diffAndCheck(page(stack("root", before)), page(stack("root", after)));
+        assertThat(ops(r)).containsExactly(UiPatch.Op.MERGE);
+        assertThat(r.patch().getPatches().get(0).getTargetId()).isEqualTo("d-text");
+    }
+
+    @Test
+    void aDrawerGroupsDrawersAreChildren() {
+        UiDrawerGroup before = UiDrawerGroup.of("g",
+                UiDrawer.of("d1", "One", UiText.of("x1", "a")), UiDrawer.of("d2", "Two", UiText.of("x2", "b")));
+        UiDrawerGroup after = UiDrawerGroup.of("g",
+                UiDrawer.of("d1", "One", UiText.of("x1", "a")), UiDrawer.of("d2", "Zwei", UiText.of("x2", "b")));
+        TreeDiff.Result r = diffAndCheck(page(stack("root", before)), page(stack("root", after)));
+        assertThat(ops(r)).containsExactly(UiPatch.Op.MERGE);
+        assertThat(r.patch().getPatches().get(0).getTargetId()).isEqualTo("d2");
+
+        UiDrawerGroup removed = UiDrawerGroup.of("g", UiDrawer.of("d1", "One", UiText.of("x1", "a")));
+        TreeDiff.Result gone = diffAndCheck(page(stack("root", before)), page(stack("root", removed)));
+        assertThat(ops(gone)).containsExactly(UiPatch.Op.REMOVE);
+        assertThat(gone.patch().getPatches().get(0).getTargetId()).isEqualTo("d2");
+    }
+
+    @Test
+    void anActionMenusItemsAreChildren() {
+        UiActionMenu before = UiAction.menu("more", "More", UiMenuItem.of("m1", "Copy"), UiMenuItem.of("m2", "Move"));
+        UiActionMenu after = UiAction.menu("more", "More", UiMenuItem.of("m1", "Copy"), UiMenuItem.of("m2", "Move to…"));
+        TreeDiff.Result r = diffAndCheck(page(stack("root", before)), page(stack("root", after)));
+        assertThat(ops(r)).containsExactly(UiPatch.Op.MERGE);
+        assertThat(r.patch().getPatches().get(0).getTargetId()).isEqualTo("m2");
+    }
+
+    @Test
+    void aHeadingHasNoIdSoAChangeAroundItReplacesTheMenu() {
+        UiActionMenu before = UiAction.menu("more", "More", UiMenuItem.heading("Edit"), UiMenuItem.of("m1", "Copy"));
+        UiActionMenu after = UiAction.menu("more", "More", UiMenuItem.heading("Change"), UiMenuItem.of("m1", "Copy"));
+        TreeDiff.Result r = diffAndCheck(page(stack("root", before)), page(stack("root", after)));
+        assertThat(ops(r)).containsExactly(UiPatch.Op.REPLACE);
+        assertThat(r.patch().getPatches().get(0).getTargetId()).isEqualTo("more");
     }
 
     private static UiColumn col(String key) {

@@ -5,12 +5,9 @@ import ai.mindconnect.ui.model.UiPatch;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
-import com.fasterxml.jackson.databind.introspect.AnnotatedClass;
-import com.fasterxml.jackson.databind.introspect.AnnotatedClassResolver;
-import com.fasterxml.jackson.databind.jsontype.NamedType;
+import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
@@ -24,12 +21,13 @@ import java.util.Set;
  * {@link UiPatch} made of the core's own operations.
  *
  * <p>The comparison runs on the JSON shape, not on the Java classes: a node
- * is an object whose {@code type} names a registered node type, a child
- * property is one holding such an object or a list of them, everything else
- * is an attribute. That is what makes the diff work for every node type —
- * the extensions' included, and ones written after this — with no per-type
- * code, and it is also exactly what the client renders from, so "unchanged
- * JSON" reliably means "unchanged DOM".
+ * is an object with a textual {@code type} — the same rule by which Jackson
+ * reads any object into a {@code UiNode}, an unknown type as a
+ * {@code UiCustom} —, a child property is one holding such an object or a
+ * list of them, everything else is an attribute. That is what makes the diff
+ * work for every node type — the extensions' included, and ones written after
+ * this — with no per-type code, and it is also exactly what the client
+ * renders from, so "unchanged JSON" reliably means "unchanged DOM".
  *
  * <p>Rules, from the root down:
  * <ol>
@@ -42,7 +40,9 @@ import java.util.Set;
  *   <li>A child list with the same id sequence is compared pairwise. Ids
  *       removed in place → {@code REMOVE} each. Ids appended → {@code APPEND}
  *       each, but only where the client appends into the right element
- *       (a {@code stack}'s children, a {@code table}'s rows). Anything else —
+ *       (a {@code stack}'s children, a {@code table}'s rows, a {@code list}'s
+ *       items — those in one list, which is how the client takes them).
+ *       Anything else —
  *       a reorder, an insert in the middle, a child without an id —
  *       {@code REPLACE}s the parent.</li>
  *   <li>Dialogs are matched by id: gone → {@code REMOVE}, new →
@@ -62,21 +62,20 @@ public final class TreeDiff {
     /** Parent type → child property whose new tail may be {@code APPEND}ed by the parent's id. */
     private static final Map<String, String> APPENDABLE = Map.of(
             "stack", "children",
-            "table", "rows");
+            "table", "rows",
+            "list", "items");
 
     private final ObjectMapper mapper;
-    private final Set<String> nodeTypes;
     private final double fullPageThreshold;
 
     /**
-     * @param mapper            knows every node type (core and registered extensions)
+     * @param mapper            reads and writes the nodes
      * @param fullPageThreshold patch size / page size above which the page is sent
      *                          instead; {@code 0.6} is a reasonable default,
      *                          {@code >= 1} never gives up on a patch
      */
     public TreeDiff(ObjectMapper mapper, double fullPageThreshold) {
         this.mapper = mapper;
-        this.nodeTypes = registeredNodeTypes(mapper);
         this.fullPageThreshold = fullPageThreshold;
     }
 
@@ -217,8 +216,14 @@ public final class TreeDiff {
         if (newIds.size() > oldIds.size() && newIds.subList(0, oldIds.size()).equals(oldIds)) {
             if (!key.equals(APPENDABLE.get(parentType))) return false;
             if (!pairwise(oldItems, newItems.subList(0, oldItems.size()), ops)) return false;
-            for (int i = oldItems.size(); i < newItems.size(); i++) {
-                ops.add(UiPatch.Operation.append(parentId, toNode(newItems.get(i))));
+            List<JsonNode> tail = newItems.subList(oldItems.size(), newItems.size());
+            if (parentType.equals("list")) {
+                // The client puts items into the list's <ul> only when they come in a list.
+                ObjectNode list = mapper.createObjectNode().put("type", "list");
+                tail.forEach(list.putArray("items")::add);
+                ops.add(UiPatch.Operation.append(parentId, toNode(list)));
+            } else {
+                tail.forEach(item -> ops.add(UiPatch.Operation.append(parentId, toNode(item))));
             }
             return true;
         }
@@ -269,11 +274,11 @@ public final class TreeDiff {
 
     // ── shape helpers ──────────────────────────────────────────────────────
 
-    private boolean isChildProperty(JsonNode va, JsonNode vb) {
+    private static boolean isChildProperty(JsonNode va, JsonNode vb) {
         return isNodeOrNodeList(va) || isNodeOrNodeList(vb);
     }
 
-    private boolean isNodeOrNodeList(JsonNode v) {
+    private static boolean isNodeOrNodeList(JsonNode v) {
         if (v == null || v.isNull()) return false;
         if (v.isObject()) return isNode(v);
         if (v.isArray()) {
@@ -284,11 +289,10 @@ public final class TreeDiff {
         return false;
     }
 
-    private boolean isNode(JsonNode v) {
+    private static boolean isNode(JsonNode v) {
         if (v == null || !v.isObject()) return false;
         JsonNode type = v.get("type");
-        if (type == null || !type.isTextual()) return false;
-        return nodeTypes.isEmpty() || nodeTypes.contains(type.asText());
+        return type != null && type.isTextual();
     }
 
     private static String idOf(JsonNode node) {
@@ -353,22 +357,6 @@ public final class TreeDiff {
             return mapper.writeValueAsBytes(value).length;
         } catch (JsonProcessingException e) {
             return Integer.MAX_VALUE;
-        }
-    }
-
-    /** The {@code type} names Jackson knows for {@link UiNode}: core's list plus registered modules. */
-    static Set<String> registeredNodeTypes(ObjectMapper mapper) {
-        try {
-            var config = mapper.getSerializationConfig();
-            AnnotatedClass ac = AnnotatedClassResolver.resolveWithoutSuperTypes(config, UiNode.class);
-            var subtypes = mapper.getSubtypeResolver().collectAndResolveSubtypesByClass(config, ac);
-            Set<String> names = new HashSet<>();
-            for (NamedType t : subtypes) {
-                if (t.hasName()) names.add(t.getName());
-            }
-            return Collections.unmodifiableSet(names);
-        } catch (RuntimeException e) {
-            return Set.of();
         }
     }
 }

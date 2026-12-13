@@ -1,5 +1,7 @@
 package ai.mindconnect.ui.stateful;
 
+import ai.mindconnect.ui.model.UiDrawer;
+import ai.mindconnect.ui.model.UiDrawerGroup;
 import ai.mindconnect.ui.model.UiField;
 import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiTable;
@@ -106,6 +108,46 @@ public final class Binder<N extends UiNode> {
         trigger.setUrl(trigger.getUrl() + "?page={page}");
         table.getPagination().setPageTrigger(trigger);
         return node;
+    }
+
+    /** The X of a closable {@link UiDrawer} closed it. */
+    public N close(UiEventHandler handler) {
+        drawer("close()").setOnClose(bind("close", handler));
+        return node;
+    }
+
+    /**
+     * The user opened, minimized or closed a {@link UiDrawer}; the new state
+     * arrives as {@code e.value("state")} — {@code OPEN}, {@code MINIMIZED} or
+     * {@code CLOSED} —, from the core's {@code {state}} placeholder.
+     */
+    public N stateChange(UiEventHandler handler) {
+        UiDrawer drawer = drawer("stateChange()");
+        UiTrigger trigger = bind("statechange", handler);
+        trigger.setUrl(trigger.getUrl() + "?state={state}");
+        drawer.setOnStateChange(trigger);
+        return node;
+    }
+
+    /**
+     * The user brought another drawer of a {@link UiDrawerGroup} to the
+     * front; its id arrives as {@code e.value("drawer")}, from the core's
+     * {@code {id}} placeholder.
+     */
+    public N activeChange(UiEventHandler handler) {
+        if (!(node instanceof UiDrawerGroup group)) {
+            throw new IllegalArgumentException("activeChange() needs a UiDrawerGroup, got "
+                    + node.getClass().getSimpleName());
+        }
+        UiTrigger trigger = bind("activechange", handler);
+        trigger.setUrl(trigger.getUrl() + "?drawer={id}");
+        group.setOnActiveChange(trigger);
+        return node;
+    }
+
+    private UiDrawer drawer(String method) {
+        if (node instanceof UiDrawer drawer) return drawer;
+        throw new IllegalArgumentException(method + " needs a UiDrawer, got " + node.getClass().getSimpleName());
     }
 
     private UiTrigger bind(String event, UiEventHandler handler) {
