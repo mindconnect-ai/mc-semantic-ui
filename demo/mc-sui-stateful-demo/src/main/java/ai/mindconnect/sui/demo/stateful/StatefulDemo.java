@@ -51,6 +51,7 @@ public final class StatefulDemo {
         var products = new ProductRepository();
         var views = new SuiViewEndpoint(settings, new InMemoryViewStateStore(), new ObjectMapper().findAndRegisterModules())
                 .register(CounterView::new)
+                .register(SupplierView::new)
                 .register(() -> new ProductsView(products));
         products.onChange(() -> views.publish(ProductsView.TOPIC));
         var document = new SuiHtmlDocument(new SuiServerRenderer());

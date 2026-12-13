@@ -147,6 +147,7 @@ public class ProductsView extends SuiView<ProductsView.State> {
             bar.child(UiLink.of("to-spa", "/mode?mode=spa", "Switch to SPA"));
         }
         bar.child(UiLink.of("to-counter", "/counter", "Counter demo →"));
+        bar.child(UiLink.of("to-supplier", "/supplier", "Supplier editor →"));
         return bar;
     }
 }
