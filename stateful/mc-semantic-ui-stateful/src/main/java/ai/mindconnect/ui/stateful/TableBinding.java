@@ -79,6 +79,16 @@ public final class TableBinding<T> {
         return new TableBinding<>(rowId, List.of(columns), fields.length == 0 ? null : FormBinding.of(fields));
     }
 
+    /**
+     * Checks an edited row beyond its fields' own rules, as
+     * {@link FormBinding#validateWith} does a form; needs editable columns.
+     */
+    public TableBinding<T> validateWith(FormValidator<T> validator) {
+        if (rowForm == null) throw new IllegalStateException("validateWith needs a table with editable columns");
+        rowForm.validateWith(validator);
+        return this;
+    }
+
     /** Rows per page, or per "load more"; 20 by default. */
     public TableBinding<T> pageSize(int pageSize) {
         if (pageSize < 1) throw new IllegalArgumentException("a page has at least one row");
@@ -174,7 +184,9 @@ public final class TableBinding<T> {
         String scope = localId + SuiStatefulPart.ID_SEPARATOR;
         for (TableColumn<T, ?> column : columns) {
             if (column.field() == null) continue;
-            row.cell(column.name(), column.field().render(part.id(scope + column.field().name()), state.rowForm()));
+            FormField<T, ?> field = column.field();
+            row.cell(column.name(), rowForm.renderField(field, part.id(scope + field.name()),
+                    state.rowForm().input(field.name()), state.rowForm().fieldError(field.name())));
         }
         UiAction save = part.on(UiAction.primary(tableId + "-save", "Save")).payload(tableId).click(e -> {
             var values = rowForm.submit(e.within(scope), state.rowForm());

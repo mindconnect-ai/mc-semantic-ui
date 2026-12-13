@@ -64,6 +64,7 @@ public final class FormBinding<T> {
     /** How to build a record from the values; {@code null} unless declared with {@link #ofRecord}. */
     private final RecordWriter<T> recordWriter;
     private boolean validateOnChange;
+    private FormValidator<T> validator;
 
     private FormBinding(List<FormField<T, ?>> fields, Class<T> recordType) {
         this.fields = fields;
@@ -112,6 +113,17 @@ public final class FormBinding<T> {
         return this;
     }
 
+    /**
+     * Adds checks beyond the fields' own rules — a validation library's, see
+     * {@link FormValidator} for when each runs. One per binding.
+     */
+    public FormBinding<T> validateWith(FormValidator<T> validator) {
+        Objects.requireNonNull(validator, "validator");
+        if (this.validator != null) throw new IllegalStateException("this form already has a validator: " + this.validator);
+        this.validator = validator;
+        return this;
+    }
+
     /** The fields, in the order declared. */
     public List<FormField<T, ?>> fields() {
         return fields;
@@ -154,7 +166,7 @@ public final class FormBinding<T> {
         state.clearErrors();
         Map<String, Object> values = new LinkedHashMap<>();
         for (FormField<T, ?> field : fields) {
-            String message = field.read(state.input(field.name()), values);
+            String message = read(field, state.input(field.name()), values);
             if (message != null) state.fieldError(field.name(), message);
         }
         if (state.hasErrors()) return Optional.empty();
@@ -197,11 +209,22 @@ public final class FormBinding<T> {
 
     /**
      * Writes values that already passed the fields' checks — a row's from
-     * {@code onRowSave} — into {@code bean}. Returns whether it wrote.
+     * {@code onRowSave} — into {@code bean}, then asks the validator about the
+     * whole bean ({@link FormValidator#validateObject}); with messages the
+     * written fields are set back and the messages go into {@code state}.
+     * Returns whether the bean keeps the values.
      */
     public boolean writeBeanIfValid(FormValues values, FormState state, T bean) {
         Objects.requireNonNull(bean, "bean");
+        Map<FormField<T, ?>, Object> before = new LinkedHashMap<>();
+        for (FormField<T, ?> field : fields) {
+            if (field.hasSetter() && values.contains(field.name())) before.put(field, field.valueOf(bean));
+        }
         writeBean(values, bean);
+        if (rejected(bean, values, state)) {
+            before.forEach((field, value) -> field.writeTo(bean, value));
+            return false;
+        }
         showValuesOf(bean, values, state);
         return true;
     }
@@ -235,9 +258,13 @@ public final class FormBinding<T> {
         return submit(event, state).flatMap(values -> writeRecordIfValid(values, state, existing));
     }
 
-    /** {@link #writeRecordIfValid(UiEvent, FormState, Object)} for values that already passed the fields' checks. */
+    /**
+     * {@link #writeRecordIfValid(UiEvent, FormState, Object)} for values that
+     * already passed the fields' checks; the validator still sees the record.
+     */
     public Optional<T> writeRecordIfValid(FormValues values, FormState state, T existing) {
         T record = writeRecord(values, existing);
+        if (rejected(record, values, state)) return Optional.empty();
         showValuesOf(record, values, state);
         return Optional.of(record);
     }
@@ -272,7 +299,7 @@ public final class FormBinding<T> {
         state.input(field.name(), input);
         state.clearFieldError(field.name());
         Map<String, Object> values = new LinkedHashMap<>();
-        String message = field.read(input, values);
+        String message = read(field, input, values);
         if (message != null) {
             state.fieldError(field.name(), message);
         } else if (bean != null && field.hasSetter()) {
@@ -298,8 +325,42 @@ public final class FormBinding<T> {
         for (FormField<T, ?> field : fields) {
             Object input = state.input(field.name());
             Object shown = showInput && (input != null || bean == null) ? input : field.inputOf(bean);
-            sink.accept(field, field.render(id.apply(field.name()), shown, state.fieldError(field.name()), ui -> { }));
+            sink.accept(field, renderField(field, id.apply(field.name()), shown, state.fieldError(field.name())));
         }
+    }
+
+    /** One field showing {@code input} and {@code error}, adjusted by the validator. */
+    UiField renderField(FormField<T, ?> field, String id, Object input, String error) {
+        return field.render(id, input, error, ui -> {
+            if (validator != null) validator.customize(field, ui);
+        });
+    }
+
+    /** Converts and checks one field — its own rules, then the validator's; puts the value into {@code values} or returns the message. */
+    private String read(FormField<T, ?> field, Object input, Map<String, Object> values) {
+        String message = field.read(input, values);
+        if (message != null || validator == null) return message;
+        message = validator.validateField(field, values.get(field.name()));
+        if (message != null) values.remove(field.name());
+        return message;
+    }
+
+    /**
+     * Whether the validator has messages on {@code object}; they go into
+     * {@code state}: on a field the values have, otherwise above the form.
+     */
+    private boolean rejected(T object, FormValues values, FormState state) {
+        if (validator == null) return false;
+        Map<String, String> messages = validator.validateObject(object);
+        if (messages == null || messages.isEmpty()) return false;
+        messages.forEach((name, message) -> {
+            if (name != null && values.contains(name) && fields.stream().anyMatch(f -> f.name().equals(name))) {
+                if (state.fieldError(name) == null) state.fieldError(name, message);
+            } else if (state.formError() == null) {
+                state.formError(message);
+            }
+        });
+        return true;
     }
 
     /** After a write: the inputs of the written fields show what {@code object} holds now. */

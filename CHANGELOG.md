@@ -92,6 +92,10 @@ fresh empty one, so nothing has to be moved by hand at release time.
   the bean in its state and show it with `form(id, binding, formState, bean)`;
   `validateOnChange()` checks each field as the user leaves it and writes a
   valid value through. A row edit writes with `writeBeanIfValid(values, …)`.
+- **Stateful forms: a hook for validation libraries.** `FormValidator<T>`
+  — per field after the field's own rules, on the whole bean or record once
+  written, and on the rendered field — attached with
+  `FormBinding.validateWith(…)` or `TableBinding.validateWith(…)`.
 - **Stateful push.** A view calls `subscribe("products")` in `render`, and
   `views.publish("products")` from anywhere makes every open page subscribed
   to it fetch a fresh render — one SSE stream per page, served to its owner

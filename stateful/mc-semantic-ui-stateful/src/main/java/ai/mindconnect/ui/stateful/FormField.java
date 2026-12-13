@@ -484,10 +484,6 @@ public final class FormField<T, V> {
         return null;
     }
 
-    UiField render(String id, FormState state) {
-        return render(id, state.input(name), state.fieldError(name), field -> { });
-    }
-
     /** The field showing {@code input} and {@code error}; {@code adjust} runs before this field's own customisation. */
     UiField render(String id, Object input, String error, Consumer<UiField> adjust) {
         UiField field = new UiField();
