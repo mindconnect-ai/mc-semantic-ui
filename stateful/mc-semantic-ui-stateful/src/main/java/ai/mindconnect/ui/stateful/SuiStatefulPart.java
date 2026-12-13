@@ -139,10 +139,33 @@ public abstract class SuiStatefulPart<S> {
      * {@link FormBinding#submit}.
      */
     protected final UiForm form(String localId, FormBinding<?> binding, FormState state) {
+        return boundForm(localId, binding, state, null);
+    }
+
+    /**
+     * {@link #form(String, FormBinding, FormState)} showing {@code bean} —
+     * typically kept in this part's own state next to {@code state}: each
+     * field shows the bean's value, except while {@code state} has messages,
+     * when it shows the input as typed. Write into the bean with
+     * {@link FormBinding#writeBeanIfValid}; with
+     * {@link FormBinding#validateOnChange()} each valid field is written as
+     * the user leaves it.
+     */
+    protected final <T> UiForm form(String localId, FormBinding<T> binding, FormState state, T bean) {
+        return boundForm(localId, binding, state, Objects.requireNonNull(bean, "bean"));
+    }
+
+    private <T> UiForm boundForm(String localId, FormBinding<T> binding, FormState state, T bean) {
         requireRendering();
         Objects.requireNonNull(state, "a bound form needs its FormState — create it in the state before rendering");
         UiForm form = UiForm.of(id(localId), null);
-        binding.fields(state, this::id).forEach(form::field);
+        binding.render(state, bean, this::id, (field, rendered) -> {
+            if (binding.validatesOnChange()) {
+                // Only this field's value travels: the others keep what the user has typed and not yet sent.
+                on(rendered).payload(rendered.getId()).change(e -> binding.changed(field, e, state, bean));
+            }
+            form.field(rendered);
+        });
         return form.error(state.formError());
     }
 

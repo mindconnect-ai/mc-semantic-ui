@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -36,6 +37,18 @@ import java.util.regex.Pattern;
  * the text stays in the field. An empty field is {@code null} — {@code ""}
  * for text kinds, {@code false} for a checkbox, an empty list for a
  * multi-select —, and every rule but {@link #required()} lets it pass.
+ *
+ * <p><b>Two-way.</b> Every kind also takes a setter after the getter; the
+ * binding then writes the value back into a bean
+ * ({@link FormBinding#writeBeanIfValid}):
+ *
+ * <pre>{@code
+ * static final FormField<Customer, String> NAME =
+ *         FormField.text("name", "Name", Customer::getName, Customer::setName).required();
+ * }</pre>
+ *
+ * A field without a setter is read-only for a bean: it is shown and checked,
+ * never written. Records need no setter, see {@link FormBinding#ofRecord}.
  */
 public final class FormField<T, V> {
 
@@ -59,7 +72,9 @@ public final class FormField<T, V> {
     private final String name;
     private final String label;
     private final FieldType kind;
+    private final Class<?> valueType;
     private final Function<T, V> getter;
+    private final BiConsumer<T, V> setter;
     private final Conversion<V> conversion;
     private final List<UiField.Option> options;
     private String conversionError;
@@ -70,47 +85,80 @@ public final class FormField<T, V> {
     private final List<Rule<V>> rules = new ArrayList<>();
     private Consumer<UiField> customization = field -> { };
 
-    private FormField(String name, String label, FieldType kind, Function<T, V> getter, Conversion<V> conversion,
-                      List<UiField.Option> options, String conversionError) {
+    private FormField(String name, String label, FieldType kind, Class<?> valueType, Function<T, V> getter,
+                      BiConsumer<T, V> setter, Conversion<V> conversion, List<UiField.Option> options,
+                      String conversionError) {
         if (name == null || !NAME.matcher(name).matches()) {
             throw new IllegalArgumentException("a field name is made of letters, digits, '-' and '_', got \"" + name + "\"");
         }
         this.name = name;
         this.label = label;
         this.kind = kind;
+        this.valueType = valueType;
         this.getter = Objects.requireNonNull(getter, "getter");
+        this.setter = setter;
         this.conversion = conversion;
         this.options = options;
         this.conversionError = conversionError != null ? conversionError : "Cannot read this value.";
     }
 
     // ── kinds ──────────────────────────────────────────────────────────────
+    // Each kind twice: read-only, and with a setter for writing into a bean.
 
     /** A single line of text; surrounding spaces are dropped. */
     public static <T> FormField<T, String> text(String name, String label, Function<T, String> getter) {
-        return new FormField<>(name, label, FieldType.TEXT, getter, text(true), null, null);
+        return text(name, label, getter, null);
+    }
+
+    public static <T> FormField<T, String> text(String name, String label, Function<T, String> getter,
+                                                BiConsumer<T, String> setter) {
+        return new FormField<>(name, label, FieldType.TEXT, String.class, getter, setter, text(true), null, null);
     }
 
     public static <T> FormField<T, String> textarea(String name, String label, Function<T, String> getter) {
-        return new FormField<>(name, label, FieldType.TEXTAREA, getter, text(false), null, null);
+        return textarea(name, label, getter, null);
+    }
+
+    public static <T> FormField<T, String> textarea(String name, String label, Function<T, String> getter,
+                                                    BiConsumer<T, String> setter) {
+        return new FormField<>(name, label, FieldType.TEXTAREA, String.class, getter, setter, text(false), null, null);
     }
 
     public static <T> FormField<T, String> password(String name, String label, Function<T, String> getter) {
-        return new FormField<>(name, label, FieldType.PASSWORD, getter, text(false), null, null);
+        return password(name, label, getter, null);
+    }
+
+    public static <T> FormField<T, String> password(String name, String label, Function<T, String> getter,
+                                                    BiConsumer<T, String> setter) {
+        return new FormField<>(name, label, FieldType.PASSWORD, String.class, getter, setter, text(false), null, null);
     }
 
     /** Formatted text as HTML, exactly as the editor sends it; sanitising it is the application's business. */
     public static <T> FormField<T, String> richtext(String name, String label, Function<T, String> getter) {
-        return new FormField<>(name, label, FieldType.RICHTEXT, getter, text(false), null, null);
+        return richtext(name, label, getter, null);
+    }
+
+    public static <T> FormField<T, String> richtext(String name, String label, Function<T, String> getter,
+                                                    BiConsumer<T, String> setter) {
+        return new FormField<>(name, label, FieldType.RICHTEXT, String.class, getter, setter, text(false), null, null);
     }
 
     /** A value that rides along unseen, such as a version. */
     public static <T> FormField<T, String> hidden(String name, Function<T, String> getter) {
-        return new FormField<>(name, null, FieldType.HIDDEN, getter, text(false), null, null);
+        return hidden(name, getter, null);
+    }
+
+    public static <T> FormField<T, String> hidden(String name, Function<T, String> getter, BiConsumer<T, String> setter) {
+        return new FormField<>(name, null, FieldType.HIDDEN, String.class, getter, setter, text(false), null, null);
     }
 
     public static <T> FormField<T, Integer> integer(String name, String label, Function<T, Integer> getter) {
-        return new FormField<T, Integer>(name, label, FieldType.NUMBER, getter, new Conversion<>() {
+        return integer(name, label, getter, null);
+    }
+
+    public static <T> FormField<T, Integer> integer(String name, String label, Function<T, Integer> getter,
+                                                    BiConsumer<T, Integer> setter) {
+        return new FormField<T, Integer>(name, label, FieldType.NUMBER, Integer.class, getter, setter, new Conversion<>() {
             public Integer read(Object input) {
                 String text = ((String) input).strip();
                 return text.isEmpty() ? null : Integer.valueOf(text);
@@ -123,20 +171,40 @@ public final class FormField<T, V> {
     }
 
     public static <T> FormField<T, BigDecimal> decimal(String name, String label, Function<T, BigDecimal> getter) {
-        return decimal(name, label, FieldType.NUMBER, getter);
+        return decimal(name, label, FieldType.NUMBER, getter, null);
+    }
+
+    public static <T> FormField<T, BigDecimal> decimal(String name, String label, Function<T, BigDecimal> getter,
+                                                       BiConsumer<T, BigDecimal> setter) {
+        return decimal(name, label, FieldType.NUMBER, getter, setter);
     }
 
     public static <T> FormField<T, BigDecimal> currency(String name, String label, Function<T, BigDecimal> getter) {
-        return decimal(name, label, FieldType.CURRENCY, getter);
+        return decimal(name, label, FieldType.CURRENCY, getter, null);
+    }
+
+    public static <T> FormField<T, BigDecimal> currency(String name, String label, Function<T, BigDecimal> getter,
+                                                        BiConsumer<T, BigDecimal> setter) {
+        return decimal(name, label, FieldType.CURRENCY, getter, setter);
     }
 
     public static <T> FormField<T, BigDecimal> percent(String name, String label, Function<T, BigDecimal> getter) {
-        return decimal(name, label, FieldType.PERCENT, getter);
+        return decimal(name, label, FieldType.PERCENT, getter, null);
+    }
+
+    public static <T> FormField<T, BigDecimal> percent(String name, String label, Function<T, BigDecimal> getter,
+                                                       BiConsumer<T, BigDecimal> setter) {
+        return decimal(name, label, FieldType.PERCENT, getter, setter);
     }
 
     /** A checkbox. {@link #required()} means it must be ticked. */
     public static <T> FormField<T, Boolean> bool(String name, String label, Function<T, Boolean> getter) {
-        return new FormField<>(name, label, FieldType.BOOLEAN, getter, new Conversion<>() {
+        return bool(name, label, getter, null);
+    }
+
+    public static <T> FormField<T, Boolean> bool(String name, String label, Function<T, Boolean> getter,
+                                                 BiConsumer<T, Boolean> setter) {
+        return new FormField<>(name, label, FieldType.BOOLEAN, Boolean.class, getter, setter, new Conversion<>() {
             public Boolean read(Object input) {
                 return Boolean.valueOf((String) input);
             }
@@ -148,29 +216,49 @@ public final class FormField<T, V> {
     }
 
     public static <T> FormField<T, LocalDate> date(String name, String label, Function<T, LocalDate> getter) {
-        return new FormField<>(name, label, FieldType.DATE, getter,
+        return date(name, label, getter, null);
+    }
+
+    public static <T> FormField<T, LocalDate> date(String name, String label, Function<T, LocalDate> getter,
+                                                   BiConsumer<T, LocalDate> setter) {
+        return new FormField<>(name, label, FieldType.DATE, LocalDate.class, getter, setter,
                 temporal(LocalDate::parse, LocalDate::toString), null, "Enter a date.");
     }
 
     /** A time of day, shown to the minute unless the value has seconds. */
     public static <T> FormField<T, LocalTime> time(String name, String label, Function<T, LocalTime> getter) {
-        return new FormField<>(name, label, FieldType.TIME, getter, temporal(LocalTime::parse,
+        return time(name, label, getter, null);
+    }
+
+    public static <T> FormField<T, LocalTime> time(String name, String label, Function<T, LocalTime> getter,
+                                                   BiConsumer<T, LocalTime> setter) {
+        return new FormField<>(name, label, FieldType.TIME, LocalTime.class, getter, setter, temporal(LocalTime::parse,
                 t -> t.truncatedTo(ChronoUnit.MINUTES).equals(t) ? String.format("%02d:%02d", t.getHour(), t.getMinute())
                         : t.toString()), null, "Enter a time.");
     }
 
     /** A date and time of day, shown to the minute unless the value has seconds. */
     public static <T> FormField<T, LocalDateTime> dateTime(String name, String label, Function<T, LocalDateTime> getter) {
-        return new FormField<>(name, label, FieldType.DATETIME, getter, temporal(LocalDateTime::parse,
-                t -> t.truncatedTo(ChronoUnit.MINUTES).equals(t) ? MINUTES.format(t) : t.toString()),
-                null, "Enter a date and time.");
+        return dateTime(name, label, getter, null);
+    }
+
+    public static <T> FormField<T, LocalDateTime> dateTime(String name, String label, Function<T, LocalDateTime> getter,
+                                                           BiConsumer<T, LocalDateTime> setter) {
+        return new FormField<>(name, label, FieldType.DATETIME, LocalDateTime.class, getter, setter,
+                temporal(LocalDateTime::parse, t -> t.truncatedTo(ChronoUnit.MINUTES).equals(t) ? MINUTES.format(t)
+                        : t.toString()), null, "Enter a date and time.");
     }
 
     /** One of {@code options}, by its value; anything else is a field error. */
     public static <T> FormField<T, String> select(String name, String label, Function<T, String> getter,
                                                   List<UiField.Option> options) {
+        return select(name, label, getter, null, options);
+    }
+
+    public static <T> FormField<T, String> select(String name, String label, Function<T, String> getter,
+                                                  BiConsumer<T, String> setter, List<UiField.Option> options) {
         Set<String> allowed = optionValues(options);
-        return new FormField<>(name, label, FieldType.SELECT, getter, new Conversion<>() {
+        return new FormField<>(name, label, FieldType.SELECT, String.class, getter, setter, new Conversion<>() {
             public String read(Object input) {
                 String value = (String) input;
                 if (value.isEmpty()) return null;
@@ -185,11 +273,17 @@ public final class FormField<T, V> {
     }
 
     /** Any of {@code options}, by their values, in the order sent. */
-    @SuppressWarnings("unchecked")
     public static <T> FormField<T, List<String>> multiselect(String name, String label, Function<T, List<String>> getter,
                                                              List<UiField.Option> options) {
+        return multiselect(name, label, getter, null, options);
+    }
+
+    @SuppressWarnings("unchecked")
+    public static <T> FormField<T, List<String>> multiselect(String name, String label, Function<T, List<String>> getter,
+                                                             BiConsumer<T, List<String>> setter,
+                                                             List<UiField.Option> options) {
         Set<String> allowed = optionValues(options);
-        return new FormField<>(name, label, FieldType.MULTISELECT, getter, new Conversion<>() {
+        return new FormField<>(name, label, FieldType.MULTISELECT, List.class, getter, setter, new Conversion<>() {
             public List<String> read(Object input) {
                 List<String> values = List.copyOf((List<String>) input);
                 if (!allowed.containsAll(values)) throw new IllegalArgumentException(values.toString());
@@ -291,6 +385,16 @@ public final class FormField<T, V> {
         return name;
     }
 
+    /**
+     * The type of this field's value — {@code String}, {@code Integer},
+     * {@code BigDecimal}, {@code Boolean}, a {@code java.time} type, or
+     * {@code List} for a multi-select —, for a validator or a record to
+     * check against.
+     */
+    public Class<?> valueType() {
+        return valueType;
+    }
+
     // ── what the binding asks ──────────────────────────────────────────────
 
     String label() {
@@ -300,6 +404,42 @@ public final class FormField<T, V> {
     /** The value of this field on {@code object}. */
     V valueOf(T object) {
         return getter.apply(object);
+    }
+
+    boolean isRequired() {
+        return required;
+    }
+
+    /** Whether an empty field has a {@code null} value — every kind but a checkbox and a multi-select. */
+    boolean canBeNull() {
+        return kind != FieldType.BOOLEAN && kind != FieldType.MULTISELECT;
+    }
+
+    boolean hasSetter() {
+        return setter != null;
+    }
+
+    /** Writes {@code value} — from this field's {@link FormValues} entry — into {@code bean}. */
+    @SuppressWarnings("unchecked")
+    void writeTo(T bean, Object value) {
+        setter.accept(bean, (V) value);
+    }
+
+    /**
+     * Whether {@code input} means the same value as {@code object} holds:
+     * unreadable input never does, an empty field matches an empty value.
+     */
+    boolean showsValueOf(Object input, T object) {
+        V typed;
+        try {
+            typed = conversion.read(input == null ? emptyInput() : input);
+        } catch (RuntimeException unreadable) {
+            return false;
+        }
+        V held = object == null ? null : getter.apply(object);
+        if (isEmpty(typed) && isEmpty(held)) return true;
+        if (typed instanceof BigDecimal a && held instanceof BigDecimal b) return a.compareTo(b) == 0;
+        return Objects.equals(typed, held);
     }
 
     /** The input that shows this field's value on {@code object}. */
@@ -345,7 +485,11 @@ public final class FormField<T, V> {
     }
 
     UiField render(String id, FormState state) {
-        Object input = state.input(name);
+        return render(id, state.input(name), state.fieldError(name), field -> { });
+    }
+
+    /** The field showing {@code input} and {@code error}; {@code adjust} runs before this field's own customisation. */
+    UiField render(String id, Object input, String error, Consumer<UiField> adjust) {
         UiField field = new UiField();
         field.setId(id);
         field.setLabel(label);
@@ -356,7 +500,8 @@ public final class FormField<T, V> {
         field.setRequired(required);
         if (min != null) field.setMin(String.valueOf(conversion.write(min)));
         if (max != null) field.setMax(String.valueOf(conversion.write(max)));
-        field.setValidationError(state.fieldError(name));
+        field.setValidationError(error);
+        adjust.accept(field);
         customization.accept(field);
         return field;
     }
@@ -364,8 +509,8 @@ public final class FormField<T, V> {
     // ── helpers ────────────────────────────────────────────────────────────
 
     private static <T> FormField<T, BigDecimal> decimal(String name, String label, FieldType kind,
-                                                        Function<T, BigDecimal> getter) {
-        return new FormField<T, BigDecimal>(name, label, kind, getter, new Conversion<>() {
+                                                        Function<T, BigDecimal> getter, BiConsumer<T, BigDecimal> setter) {
+        return new FormField<T, BigDecimal>(name, label, kind, BigDecimal.class, getter, setter, new Conversion<>() {
             public BigDecimal read(Object input) {
                 String text = ((String) input).strip();
                 return text.isEmpty() ? null : new BigDecimal(text);

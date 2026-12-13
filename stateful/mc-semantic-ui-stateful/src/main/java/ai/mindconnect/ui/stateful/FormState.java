@@ -64,6 +64,10 @@ public final class FormState {
         return formError != null || !errors.isEmpty();
     }
 
+    void clearFieldError(String name) {
+        errors.remove(name);
+    }
+
     void clearErrors() {
         errors.clear();
         formError = null;

@@ -83,6 +83,15 @@ fresh empty one, so nothing has to be moved by hand at release time.
   more" button, sorting bound and page and sort in a small `TableState`.
   A column made with `TableColumn.editable(formField)` makes rows editable in
   place, with the field's kind, rules and per-field errors (needs the SPA).
+- **Stateful forms, two-way.** Every `FormField` kind takes a setter after the
+  getter; `FormBinding.writeBeanIfValid(e, formState, bean)` checks a submit
+  and writes it into the bean only if all is valid, `writeBean`,
+  `hasChanges` as in Vaadin's `Binder`. `FormBinding.ofRecord(Type.class, …)`
+  checks fields against the record's components when declared and
+  `writeRecord(values, existing)` builds a copy with changes. A view can keep
+  the bean in its state and show it with `form(id, binding, formState, bean)`;
+  `validateOnChange()` checks each field as the user leaves it and writes a
+  valid value through. A row edit writes with `writeBeanIfValid(values, …)`.
 - **Stateful push.** A view calls `subscribe("products")` in `render`, and
   `views.publish("products")` from anywhere makes every open page subscribed
   to it fetch a fresh render — one SSE stream per page, served to its owner

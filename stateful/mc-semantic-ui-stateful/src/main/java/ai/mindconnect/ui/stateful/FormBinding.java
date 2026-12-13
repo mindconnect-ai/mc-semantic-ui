@@ -9,6 +9,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.function.BiConsumer;
 import java.util.function.Predicate;
 import java.util.function.UnaryOperator;
 
@@ -30,9 +31,29 @@ import java.util.function.UnaryOperator;
  * //               PRODUCT_FORM.submit(e, s.form).ifPresent(v -> products.save(product.with(v.get(NAME), v.get(PRICE))))));
  * }</pre>
  *
- * <p>The binding never writes into the object: the valid values come back as
- * {@link FormValues}, from which the caller builds a record or calls a bean's
- * setters. Declare it once and share it as a constant.
+ * <p>{@link #submit} hands the valid values back as {@link FormValues} and
+ * leaves the object alone. To have the binding write them — two-way, like
+ * Vaadin's {@code Binder} —, give the fields setters and call
+ * {@link #writeBeanIfValid}, or declare the binding with {@link #ofRecord}
+ * and call {@link #writeRecordIfValid}:
+ *
+ * <pre>{@code
+ * static final FormField<Customer, String> NAME =
+ *         FormField.text("name", "Name", Customer::getName, Customer::setName).required();
+ * static final FormBinding<Customer> CUSTOMER_FORM = FormBinding.of(NAME, EMAIL);
+ *
+ * // click: if (CUSTOMER_FORM.writeBeanIfValid(e, s.form, customer)) customers.save(customer);
+ * }</pre>
+ *
+ * <p><b>The bean in the state.</b> A view may keep the bean it edits in its
+ * own state, next to the form state, and show it with
+ * {@code form(id, binding, formState, bean)}: the fields show the bean,
+ * except while the form has messages — then they show the input as typed, so
+ * nothing the user entered is lost. Input that fails a rule never reaches
+ * the bean. With {@link #validateOnChange()} each field is checked as the
+ * user leaves it, and a valid value goes into the bean at once.
+ *
+ * <p>Declare the binding once and share it as a constant.
  */
 public final class FormBinding<T> {
 
@@ -40,20 +61,60 @@ public final class FormBinding<T> {
 
     private final List<FormField<T, ?>> fields;
     private final List<CrossFieldRule> crossFieldRules = new ArrayList<>();
+    /** How to build a record from the values; {@code null} unless declared with {@link #ofRecord}. */
+    private final RecordWriter<T> recordWriter;
+    private boolean validateOnChange;
 
-    private FormBinding(List<FormField<T, ?>> fields) {
+    private FormBinding(List<FormField<T, ?>> fields, Class<T> recordType) {
         this.fields = fields;
+        this.recordWriter = recordType == null ? null : new RecordWriter<>(recordType, fields);
     }
 
     @SafeVarargs
     public static <T> FormBinding<T> of(FormField<T, ?>... fields) {
+        return new FormBinding<>(distinct(fields), null);
+    }
+
+    /**
+     * A binding for a record, so {@link #writeRecord} can build one: every
+     * field names a component of {@code type} and holds a value of its type.
+     * Checked here, not at the first submit — a field naming no component, a
+     * {@code BigDecimal} for a {@code long}, a field that can be left empty
+     * for a primitive component (mark it {@code required()}) all fail now.
+     */
+    @SafeVarargs
+    public static <T extends Record> FormBinding<T> ofRecord(Class<T> type, FormField<T, ?>... fields) {
+        return new FormBinding<>(distinct(fields), Objects.requireNonNull(type, "type"));
+    }
+
+    @SafeVarargs
+    private static <T> List<FormField<T, ?>> distinct(FormField<T, ?>... fields) {
         var names = new HashSet<String>();
         for (FormField<T, ?> field : fields) {
             if (!names.add(field.name())) {
                 throw new IllegalArgumentException("two fields named \"" + field.name() + "\" in one form");
             }
         }
-        return new FormBinding<>(List.of(fields));
+        return List.of(fields);
+    }
+
+    /**
+     * Checks each field as the user leaves it, not only on submit: the field
+     * gets a change listener that sends just its own value — one small
+     * request per changed field —, its message appears or goes, and, in a
+     * form shown with a bean ({@code form(id, binding, formState, bean)}), a
+     * valid value is written into the bean. Rules across fields wait for the
+     * submit. Off by default; needs the SPA, a page without script sends
+     * nothing on change.
+     */
+    public FormBinding<T> validateOnChange() {
+        this.validateOnChange = true;
+        return this;
+    }
+
+    /** The fields, in the order declared. */
+    public List<FormField<T, ?>> fields() {
+        return fields;
     }
 
     /**
@@ -109,8 +170,142 @@ public final class FormBinding<T> {
         return state.hasErrors() ? Optional.empty() : Optional.of(valid);
     }
 
+    // ── two-way ────────────────────────────────────────────────────────────
+
+    /**
+     * Writes {@code values} into {@code bean} through the fields' setters, no
+     * questions asked. Fields without a setter, and fields the values do not
+     * have — a row's carry only its editable columns —, are left alone.
+     */
+    public void writeBean(FormValues values, T bean) {
+        Objects.requireNonNull(bean, "bean");
+        for (FormField<T, ?> field : fields) {
+            if (field.hasSetter() && values.contains(field.name())) field.writeTo(bean, values.value(field.name()));
+        }
+    }
+
+    /**
+     * {@link #submit} and, only if every check passed, {@link #writeBean}:
+     * like Vaadin's {@code writeBeanIfValid}. Returns whether it wrote. On
+     * any message the bean is untouched and the input stays as sent; after a
+     * write the form state shows what the bean now holds.
+     */
+    public boolean writeBeanIfValid(UiEvent event, FormState state, T bean) {
+        Objects.requireNonNull(bean, "bean");
+        return submit(event, state).map(values -> writeBeanIfValid(values, state, bean)).orElse(false);
+    }
+
+    /**
+     * Writes values that already passed the fields' checks — a row's from
+     * {@code onRowSave} — into {@code bean}. Returns whether it wrote.
+     */
+    public boolean writeBeanIfValid(FormValues values, FormState state, T bean) {
+        Objects.requireNonNull(bean, "bean");
+        writeBean(values, bean);
+        showValuesOf(bean, values, state);
+        return true;
+    }
+
+    /** {@link #writeRecord(FormValues, Object)} without an existing record. */
+    public T writeRecord(FormValues values) {
+        return writeRecord(values, null);
+    }
+
+    /**
+     * A new record from {@code values}, like Vaadin's {@code writeRecord}:
+     * components with a field take its value, every other component is
+     * copied from {@code existing} — a copy with changes. Without an existing
+     * record those are {@code null}, {@code 0} or {@code false}. Needs a
+     * binding declared with {@link #ofRecord}.
+     */
+    public T writeRecord(FormValues values, T existing) {
+        if (recordWriter == null) {
+            throw new IllegalStateException("writeRecord needs a binding declared with FormBinding.ofRecord(type, ...)");
+        }
+        return recordWriter.write(values, existing);
+    }
+
+    /**
+     * {@link #submit} and, only if every check passed, {@link #writeRecord}
+     * — a copy of {@code existing} with the form's values, or a new record
+     * when it is {@code null}. Empty on any message, the input then stays as
+     * sent.
+     */
+    public Optional<T> writeRecordIfValid(UiEvent event, FormState state, T existing) {
+        return submit(event, state).flatMap(values -> writeRecordIfValid(values, state, existing));
+    }
+
+    /** {@link #writeRecordIfValid(UiEvent, FormState, Object)} for values that already passed the fields' checks. */
+    public Optional<T> writeRecordIfValid(FormValues values, FormState state, T existing) {
+        T record = writeRecord(values, existing);
+        showValuesOf(record, values, state);
+        return Optional.of(record);
+    }
+
+    /**
+     * Whether the input in {@code state} — as last sent, or read from an
+     * object — means other values than {@code object} holds, like Vaadin's
+     * {@code hasChanges}. Input that cannot be read counts as a change; an
+     * empty field matches an empty value.
+     */
+    public boolean hasChanges(FormState state, T object) {
+        for (FormField<T, ?> field : fields) {
+            Object input = state.input(field.name());
+            if (input != null && !field.showsValueOf(input, object)) return true;
+        }
+        return false;
+    }
+
+    // ── what the part asks ─────────────────────────────────────────────────
+
+    boolean validatesOnChange() {
+        return validateOnChange;
+    }
+
+    /**
+     * {@code field} changed on its own: its input is read from {@code event},
+     * converted and checked, its message set or cleared and, valid and with a
+     * {@code bean}, its value written there.
+     */
+    void changed(FormField<T, ?> field, UiEvent event, FormState state, T bean) {
+        Object input = field.inputSentWith(event);
+        state.input(field.name(), input);
+        state.clearFieldError(field.name());
+        Map<String, Object> values = new LinkedHashMap<>();
+        String message = field.read(input, values);
+        if (message != null) {
+            state.fieldError(field.name(), message);
+        } else if (bean != null && field.hasSetter()) {
+            field.writeTo(bean, values.get(field.name()));
+            state.input(field.name(), field.inputOf(bean));
+        }
+    }
+
     /** The fields as {@code state} shows them, each id spelled by {@code id}. */
     List<UiField> fields(FormState state, UnaryOperator<String> id) {
-        return fields.stream().map(field -> field.render(id.apply(field.name()), state)).toList();
+        List<UiField> rendered = new ArrayList<>();
+        render(state, null, id, (field, ui) -> rendered.add(ui));
+        return rendered;
+    }
+
+    /**
+     * The fields showing {@code bean}, or — while {@code state} has messages,
+     * or for a field it has no input of — the input as typed. {@code bean}
+     * may be {@code null}: then always the input.
+     */
+    void render(FormState state, T bean, UnaryOperator<String> id, BiConsumer<FormField<T, ?>, UiField> sink) {
+        boolean showInput = bean == null || state.hasErrors();
+        for (FormField<T, ?> field : fields) {
+            Object input = state.input(field.name());
+            Object shown = showInput && (input != null || bean == null) ? input : field.inputOf(bean);
+            sink.accept(field, field.render(id.apply(field.name()), shown, state.fieldError(field.name()), ui -> { }));
+        }
+    }
+
+    /** After a write: the inputs of the written fields show what {@code object} holds now. */
+    private void showValuesOf(T object, FormValues values, FormState state) {
+        for (FormField<T, ?> field : fields) {
+            if (values.contains(field.name())) state.input(field.name(), field.inputOf(object));
+        }
     }
 }

@@ -25,6 +25,15 @@ public final class FormValues {
         return (V) values.get(field.name());
     }
 
+    /** Whether these values have field {@code name} — a row's carry only its editable columns. */
+    boolean contains(String name) {
+        return values.containsKey(name);
+    }
+
+    Object value(String name) {
+        return values.get(name);
+    }
+
     @Override
     public String toString() {
         return "FormValues" + values;
