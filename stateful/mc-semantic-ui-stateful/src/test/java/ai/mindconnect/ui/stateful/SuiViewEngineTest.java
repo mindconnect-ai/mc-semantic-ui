@@ -11,21 +11,29 @@ import ai.mindconnect.ui.model.UiStack;
 import ai.mindconnect.ui.model.UiTable;
 import ai.mindconnect.ui.model.UiText;
 import ai.mindconnect.ui.model.UiToast;
+import ai.mindconnect.ui.stateful.SuiViewSettings.StateLocation;
 import ai.mindconnect.ui.stateful.store.InMemoryViewStateStore;
 import ai.mindconnect.ui.stateful.store.VersionConflictException;
 import ai.mindconnect.ui.stateful.store.ViewInstance;
 import ai.mindconnect.ui.stateful.store.ViewStateStore;
+import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.ZoneOffset;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicReference;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -96,23 +104,87 @@ class SuiViewEngineTest {
         }
     }
 
+    /** Shows what a value outside the state says: the data behind a view, which may move on between calls. */
+    @SuiRoute("/external")
+    public static class ExternalDataView extends SuiView<ExternalDataView.State> {
+        public static class State {
+            int clicks;
+        }
+
+        private final AtomicReference<String> data;
+
+        ExternalDataView(AtomicReference<String> data) {
+            this.data = data;
+        }
+
+        @Override
+        protected State initialState(RouteParams params) {
+            return new State();
+        }
+
+        @Override
+        protected UiNode render(State s) {
+            return UiStack.of("external-root")
+                    .child(UiText.of("data", "Data " + data.get()))
+                    .child(UiText.of("clicks", "Clicks " + s.clicks))
+                    .child(on(UiAction.primary("more", "More")).click(e -> s.clicks++));
+        }
+    }
+
+    /** A state no client should be handed: several kilobytes that do not compress. */
+    @SuiRoute("/big")
+    public static class BigStateView extends SuiView<BigStateView.State> {
+        public static class State {
+            String blob;
+        }
+
+        @Override
+        protected State initialState(RouteParams params) {
+            byte[] noise = new byte[6000];
+            new SecureRandom().nextBytes(noise);
+            State s = new State();
+            s.blob = Base64.getEncoder().encodeToString(noise);
+            return s;
+        }
+
+        @Override
+        protected UiNode render(State s) {
+            return UiText.of("big", "size " + s.blob.length());
+        }
+    }
+
     // ── fixture ────────────────────────────────────────────────────────────
+
+    static final byte[] KEY = "a key for the tests, 32 bytes at least, no secret".getBytes(StandardCharsets.UTF_8);
 
     private final ObjectMapper mapper = new ObjectMapper().findAndRegisterModules();
     private final InMemoryViewStateStore store = new InMemoryViewStateStore();
     private final MutableClock clock = new MutableClock(Instant.parse("2026-01-01T10:00:00Z"));
+    private final AtomicReference<String> externalData = new AtomicReference<>("v1");
     private final SuiViewEngine engine = engine(store);
 
-    private SuiViewEngine engine(ViewStateStore store) {
+    /** Settings for a mode: the client one with a key. */
+    static SuiViewSettings settings(StateLocation location) {
         // Threshold 1.0: the test pages are tiny, and a patch that is bigger
         // than 60 % of them would be the budget speaking, not the diff.
-        return engine(store, SuiViewSettings.defaults().withFullPageThreshold(1.0));
+        SuiViewSettings settings = SuiViewSettings.defaults().withFullPageThreshold(1.0).withStateLocation(location);
+        return location == StateLocation.CLIENT ? settings.withClientStateKey(KEY) : settings;
+    }
+
+    private SuiViewEngine engine(ViewStateStore store) {
+        return engine(store, settings(StateLocation.SERVER));
+    }
+
+    private SuiViewEngine engine(StateLocation location) {
+        return engine(store, settings(location));
     }
 
     private SuiViewEngine engine(ViewStateStore store, SuiViewSettings settings) {
         var engine = new SuiViewEngine(mapper, store, settings, clock);
         engine.register(CounterView::new);
         engine.register(OtherView::new);
+        engine.register(() -> new ExternalDataView(externalData));
+        engine.register(BigStateView::new);
         return engine;
     }
 
@@ -128,38 +200,99 @@ class SuiViewEngineTest {
         return ((SuiViewEngine.PatchResponse) r).patch().getPatches();
     }
 
-    // ── tests ──────────────────────────────────────────────────────────────
-
-    @Test
-    void openRendersAndAddressesTheInstance() {
-        SuiViewEngine.PageResponse r = engine.open("/counter", RouteParams.of(Map.of("start", List.of("5"))), "alice", null);
-        assertThat(r.page().getNavigate()).startsWith("/counter?_v=");
-        assertThat(r.page().getTitle()).isEqualTo("Counter 5");
-        assertThat(r.version()).isEqualTo(1);
-        assertThat(store.load(idOf(r))).isPresent();
-        assertThat(mapper.valueToTree(r.page()).at("/node/children/1/onClick/url").asText())
-                .isEqualTo("/sui/s/" + idOf(r) + "/inc/click");
-        assertThat(mapper.valueToTree(r.page()).at("/node/children/1/onClick/method").asText()).isEqualTo("POST");
+    private JsonNode json(Object value) {
+        return mapper.valueToTree(value);
     }
 
-    @Test
-    void anEventChangesStateAndAnswersWithTheDifference() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
-        SuiViewEngine.Response r = click(id, "inc", "alice");
+    /**
+     * One browser tab on an engine: it presents what the last answer told it
+     * to — the instance id while the server keeps the state, the packet while
+     * the client does — as the SPA would.
+     */
+    static final class Tab {
+        final SuiViewEngine engine;
+        final String owner;
+        String reference;
+
+        Tab(SuiViewEngine engine, String owner) {
+            this.engine = engine;
+            this.owner = owner;
+        }
+
+        SuiViewEngine.PageResponse open(String route, RouteParams params) {
+            SuiViewEngine.PageResponse r = engine.open(route, params, owner, null);
+            follow(r);
+            return r;
+        }
+
+        SuiViewEngine.PageResponse open(String route) {
+            return open(route, RouteParams.empty());
+        }
+
+        SuiViewEngine.Response event(String node, String event, String row, Map<String, Object> payload,
+                                     SuiViewEngine.ToastDelivery delivery) {
+            SuiViewEngine.Response r = engine.event(reference, node, event, row, payload, List.of(), owner, delivery, null);
+            follow(r);
+            return r;
+        }
+
+        SuiViewEngine.Response click(String node) {
+            return event(node, "click", null, Map.of(), SuiViewEngine.ToastDelivery.INLINE);
+        }
+
+        private void follow(SuiViewEngine.Response r) {
+            Map<String, String> headers = switch (r) {
+                case SuiViewEngine.PageResponse page -> page.headers();
+                case SuiViewEngine.PatchResponse patch -> patch.headers();
+                case SuiViewEngine.RedirectResponse redirect -> Map.of();
+            };
+            if (headers.containsKey(SuiViewEndpoint.STATE_HEADER)) {
+                reference = headers.get(SuiViewEndpoint.STATE_HEADER);
+            } else if (r instanceof SuiViewEngine.PageResponse page) {
+                reference = idOf(page);
+            }
+        }
+    }
+
+    private static String textOf(SuiViewEngine.PatchResponse r) {
+        return r.patch().getPatches().get(0).getAttributes().get("text").toString();
+    }
+
+    // ── both modes ─────────────────────────────────────────────────────────
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void openRendersTheView(StateLocation location) {
+        var tab = new Tab(engine(location), "alice");
+        SuiViewEngine.PageResponse r = tab.open("/counter", RouteParams.of(Map.of("start", List.of("5"))));
+        assertThat(r.page().getTitle()).isEqualTo("Counter 5");
+        assertThat(r.version()).isEqualTo(1);
+        assertThat(json(r.page()).at("/node/children/1/onClick/url").asText()).startsWith("/sui/s/").endsWith("/inc/click");
+        assertThat(json(r.page()).at("/node/children/1/onClick/method").asText()).isEqualTo("POST");
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void anEventChangesStateAndAnswersWithTheDifference(StateLocation location) {
+        var tab = new Tab(engine(location), "alice");
+        tab.open("/counter");
+        SuiViewEngine.Response r = tab.click("inc");
         assertThat(r).isInstanceOf(SuiViewEngine.PatchResponse.class);
         assertThat(((SuiViewEngine.PatchResponse) r).version()).isEqualTo(2);
         assertThat(ops(r)).hasSize(1);
         assertThat(ops(r).get(0).getOp()).isEqualTo(UiPatch.Op.MERGE);
         assertThat(ops(r).get(0).getTargetId()).isEqualTo("count");
         assertThat(ops(r).get(0).getAttributes()).containsEntry("text", "Clicked 1 times");
-        assertThat(store.load(id).orElseThrow().getStateJson()).contains("\"count\":1");
+        assertThat(textOf((SuiViewEngine.PatchResponse) tab.click("inc"))).isEqualTo("Clicked 2 times");
     }
 
-    @Test
-    void payloadValuesReachTheHandlerAndToastsRideAlong() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
-        SuiViewEngine.Response r = engine.event(id, "save-note", "click", null, Map.of("note", "hello"),
-                List.of(), "alice", SuiViewEngine.ToastDelivery.INLINE, null);
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void payloadValuesReachTheHandlerAndToastsRideAlong(StateLocation location) {
+        var tab = new Tab(engine(location), "alice");
+        tab.open("/counter");
+        SuiViewEngine.Response r = tab.event("save-note", "click", null, Map.of("note", "hello"),
+                SuiViewEngine.ToastDelivery.INLINE);
         UiPatch patch = ((SuiViewEngine.PatchResponse) r).patch();
         assertThat(patch.getToasts()).extracting(UiToast::getMessage).containsExactly("saved");
         assertThat(patch.getPatches()).singleElement().satisfies(op -> {
@@ -167,6 +300,161 @@ class SuiViewEngineTest {
             assertThat(op.getTargetId()).isEqualTo("note");
             assertThat(op.getAttributes()).containsEntry("value", "hello");
         });
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void dialogsOpenAndCloseFromState(StateLocation location) {
+        var tab = new Tab(engine(location), "alice");
+        tab.open("/counter");
+        List<UiPatch.Operation> open = ops(tab.click("toggle"));
+        assertThat(open).singleElement().satisfies(op -> {
+            assertThat(op.getOp()).isEqualTo(UiPatch.Op.APPEND);
+            assertThat(op.getTargetId()).isEqualTo(TreeDiff.DIALOG_HOST_ID);
+            assertThat(op.getNode()).isInstanceOf(UiDialog.class);
+        });
+        List<UiPatch.Operation> close = ops(tab.click("toggle"));
+        assertThat(close).singleElement().satisfies(op -> {
+            assertThat(op.getOp()).isEqualTo(UiPatch.Op.REMOVE);
+            assertThat(op.getTargetId()).isEqualTo("dlg");
+        });
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void unboundEventsAreRefused(StateLocation location) {
+        var tab = new Tab(engine(location), "alice");
+        tab.open("/counter");
+        assertThatThrownBy(() -> tab.click("nope")).isInstanceOf(StatefulException.UnboundEvent.class);
+        assertThatThrownBy(() -> tab.event("inc", "change", null, Map.of(), SuiViewEngine.ToastDelivery.INLINE))
+                .isInstanceOf(StatefulException.UnboundEvent.class);
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void anotherOwnerSeesNothing(StateLocation location) {
+        SuiViewEngine engine = engine(location);
+        var alice = new Tab(engine, "alice");
+        alice.open("/counter");
+        var mallory = new Tab(engine, "mallory");
+        mallory.reference = alice.reference;
+        assertThatThrownBy(() -> mallory.click("inc")).isInstanceOf(StatefulException.UnknownInstance.class);
+        assertThatThrownBy(() -> engine.show(alice.reference, "mallory", null))
+                .isInstanceOf(StatefulException.UnknownInstance.class);
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void aFailingHandlerLeavesTheStateAlone(StateLocation location) {
+        var tab = new Tab(engine(location), "alice");
+        tab.open("/counter");
+        assertThatThrownBy(() -> tab.click("boom"))
+                .isInstanceOf(StatefulException.HandlerFailed.class)
+                .hasRootCauseMessage("kaboom");
+        // The handler set the count to 999 before it threw; nothing of that was kept.
+        assertThat(textOf((SuiViewEngine.PatchResponse) tab.click("inc"))).isEqualTo("Clicked 1 times");
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void navigatingToAnotherViewOpensItInTheSameResponse(StateLocation location) {
+        var tab = new Tab(engine(location), "alice");
+        tab.open("/counter");
+        SuiViewEngine.Response r = tab.click("away");
+        assertThat(r).isInstanceOf(SuiViewEngine.PageResponse.class);
+        var page = ((SuiViewEngine.PageResponse) r).page();
+        assertThat(page.getNavigate()).startsWith("/other?");
+        assertThat(json(page).at("/node/children/0/text").asText()).isEqualTo("Hello bob");
+        // The tab is on the other view now: its next event goes there.
+        assertThat(tab.event("pick", "click", "carol", Map.of(), SuiViewEngine.ToastDelivery.INLINE))
+                .isInstanceOf(SuiViewEngine.PatchResponse.class);
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void navigatingElsewhereIsARedirect(StateLocation location) {
+        var tab = new Tab(engine(location), "alice");
+        tab.open("/counter");
+        SuiViewEngine.Response r = tab.click("ext");
+        assertThat(r).isInstanceOf(SuiViewEngine.RedirectResponse.class);
+        assertThat(((SuiViewEngine.RedirectResponse) r).url()).isEqualTo("https://example.org/docs");
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void rowActionsCarryTheRowIdAndTableColumnsStayStable(StateLocation location) {
+        var tab = new Tab(engine(location), "alice");
+        var json = json(tab.open("/other").page());
+        assertThat(json.at("/node/children/1/rowActions/0/onClick/url").asText())
+                .startsWith("/sui/s/").endsWith("/pick/click?row={id}");
+        assertThat(json.at("/node/children/1/columns/0/id").asText()).isEqualTo("people-col-name");
+
+        SuiViewEngine.Response r = tab.event("pick", "click", "p-nobody", Map.of(), SuiViewEngine.ToastDelivery.INLINE);
+        // The row id becomes the name; the greeting merges, the row is replaced (its id changed).
+        assertThat(ops(r)).extracting(UiPatch.Operation::getOp)
+                .containsExactlyInAnyOrder(UiPatch.Op.MERGE, UiPatch.Op.REPLACE);
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void aNoOpEventIsAnEmptyPatch(StateLocation location) {
+        var tab = new Tab(engine(location), "alice");
+        tab.open("/other");
+        // Picking the row that is already picked changes nothing — and the
+        // factory-made column ids must not make the table look changed.
+        SuiViewEngine.Response r = tab.event("pick", "click", "nobody", Map.of(), SuiViewEngine.ToastDelivery.INLINE);
+        assertThat(ops(r)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void idleInstancesExpire(StateLocation location) {
+        var tab = new Tab(engine(location), "alice");
+        tab.open("/counter");
+        clock.advance(Duration.ofMinutes(31));
+        assertThatThrownBy(() -> tab.click("inc")).isInstanceOf(StatefulException.UnknownInstance.class);
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void anInstanceInUseDoesNotExpire(StateLocation location) {
+        var tab = new Tab(engine(location), "alice");
+        tab.open("/counter");
+        for (int i = 1; i <= 3; i++) {
+            clock.advance(Duration.ofMinutes(20));
+            assertThat(textOf((SuiViewEngine.PatchResponse) tab.click("inc"))).isEqualTo("Clicked " + i + " times");
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void unknownRouteIsRefused(StateLocation location) {
+        assertThatThrownBy(() -> engine(location).open("/nowhere", RouteParams.empty(), "alice", null))
+                .isInstanceOf(StatefulException.UnknownRoute.class);
+    }
+
+    // ── the server keeps the state ─────────────────────────────────────────
+
+    @Test
+    void openRendersAndAddressesTheInstance() {
+        SuiViewEngine.PageResponse r = engine.open("/counter", RouteParams.of(Map.of("start", List.of("5"))), "alice", null);
+        assertThat(r.page().getNavigate()).startsWith("/counter?_v=");
+        assertThat(r.page().getRequestHeaders()).isNull();
+        assertThat(r.headers()).containsExactly(Map.entry(SuiViewEndpoint.VERSION_HEADER, "1"));
+        assertThat(store.load(idOf(r))).isPresent();
+        assertThat(json(r.page()).at("/node/children/1/onClick/url").asText())
+                .isEqualTo("/sui/s/" + idOf(r) + "/inc/click");
+    }
+
+    @Test
+    void theStoreHoldsStateAndVersion() {
+        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
+        click(id, "inc", "alice");
+        assertThat(store.load(id).orElseThrow().getStateJson()).contains("\"count\":1");
+        assertThatThrownBy(() -> click(id, "boom", "alice")).isInstanceOf(StatefulException.HandlerFailed.class);
+        ViewInstance stored = store.load(id).orElseThrow();
+        assertThat(stored.getVersion()).isEqualTo(2);
+        assertThat(stored.getStateJson()).contains("\"count\":1");
     }
 
     @Test
@@ -180,93 +468,7 @@ class SuiViewEngineTest {
     }
 
     @Test
-    void dialogsOpenAndCloseFromState() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
-        List<UiPatch.Operation> open = ops(click(id, "toggle", "alice"));
-        assertThat(open).singleElement().satisfies(op -> {
-            assertThat(op.getOp()).isEqualTo(UiPatch.Op.APPEND);
-            assertThat(op.getTargetId()).isEqualTo(TreeDiff.DIALOG_HOST_ID);
-            assertThat(op.getNode()).isInstanceOf(UiDialog.class);
-        });
-        List<UiPatch.Operation> close = ops(click(id, "toggle", "alice"));
-        assertThat(close).singleElement().satisfies(op -> {
-            assertThat(op.getOp()).isEqualTo(UiPatch.Op.REMOVE);
-            assertThat(op.getTargetId()).isEqualTo("dlg");
-        });
-    }
-
-    @Test
-    void unboundEventsAreRefused() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
-        assertThatThrownBy(() -> click(id, "nope", "alice")).isInstanceOf(StatefulException.UnboundEvent.class);
-        assertThatThrownBy(() -> engine.event(id, "inc", "change", null, Map.of(), List.of(), "alice",
-                SuiViewEngine.ToastDelivery.INLINE, null)).isInstanceOf(StatefulException.UnboundEvent.class);
-    }
-
-    @Test
-    void anotherOwnerSeesNothing() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
-        assertThatThrownBy(() -> click(id, "inc", "mallory")).isInstanceOf(StatefulException.UnknownInstance.class);
-        assertThatThrownBy(() -> engine.show(id, "mallory", null)).isInstanceOf(StatefulException.UnknownInstance.class);
-    }
-
-    @Test
-    void aFailingHandlerLeavesTheStateAlone() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
-        assertThatThrownBy(() -> click(id, "boom", "alice"))
-                .isInstanceOf(StatefulException.HandlerFailed.class)
-                .hasRootCauseMessage("kaboom");
-        ViewInstance stored = store.load(id).orElseThrow();
-        assertThat(stored.getVersion()).isEqualTo(1);
-        assertThat(stored.getStateJson()).contains("\"count\":0");
-    }
-
-    @Test
-    void navigatingToAnotherViewOpensItInTheSameResponse() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
-        SuiViewEngine.Response r = click(id, "away", "alice");
-        assertThat(r).isInstanceOf(SuiViewEngine.PageResponse.class);
-        var page = ((SuiViewEngine.PageResponse) r).page();
-        assertThat(page.getNavigate()).startsWith("/other?_v=");
-        assertThat(mapper.valueToTree(page).at("/node/children/0/text").asText()).isEqualTo("Hello bob");
-    }
-
-    @Test
-    void navigatingElsewhereIsARedirect() {
-        String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
-        SuiViewEngine.Response r = click(id, "ext", "alice");
-        assertThat(r).isInstanceOf(SuiViewEngine.RedirectResponse.class);
-        assertThat(((SuiViewEngine.RedirectResponse) r).url()).isEqualTo("https://example.org/docs");
-    }
-
-    @Test
-    void rowActionsCarryTheRowIdAndTableColumnsStayStable() {
-        SuiViewEngine.PageResponse opened = engine.open("/other", RouteParams.empty(), "alice", null);
-        String id = idOf(opened);
-        var json = mapper.valueToTree(opened.page());
-        assertThat(json.at("/node/children/1/rowActions/0/onClick/url").asText())
-                .isEqualTo("/sui/s/" + id + "/pick/click?row={id}");
-        assertThat(json.at("/node/children/1/columns/0/id").asText()).isEqualTo("people-col-name");
-
-        SuiViewEngine.Response r = engine.event(id, "pick", "click", "p-nobody", Map.of(), List.of(), "alice",
-                SuiViewEngine.ToastDelivery.INLINE, null);
-        // The row id becomes the name; the greeting merges, the row is replaced (its id changed).
-        assertThat(ops(r)).extracting(UiPatch.Operation::getOp)
-                .containsExactlyInAnyOrder(UiPatch.Op.MERGE, UiPatch.Op.REPLACE);
-    }
-
-    @Test
-    void aNoOpEventIsAnEmptyPatch() {
-        String id = idOf(engine.open("/other", RouteParams.empty(), "alice", null));
-        // Picking the row that is already picked changes nothing — and the
-        // factory-made column ids must not make the table look changed.
-        SuiViewEngine.Response r = engine.event(id, "pick", "click", "nobody", Map.of(), List.of(), "alice",
-                SuiViewEngine.ToastDelivery.INLINE, null);
-        assertThat(ops(r)).isEmpty();
-    }
-
-    @Test
-    void idleInstancesExpire() {
+    void anExpiredInstanceLeavesTheStore() {
         String id = idOf(engine.open("/counter", RouteParams.empty(), "alice", null));
         clock.advance(Duration.ofMinutes(31));
         assertThatThrownBy(() -> click(id, "inc", "alice")).isInstanceOf(StatefulException.UnknownInstance.class);
@@ -294,7 +496,7 @@ class SuiViewEngineTest {
 
     @Test
     void noReapIntervalSweepsNothingByItself() {
-        SuiViewEngine lazy = engine(store, SuiViewSettings.defaults().withReapInterval(Duration.ZERO));
+        SuiViewEngine lazy = engine(store, settings(StateLocation.SERVER).withReapInterval(Duration.ZERO));
         String idle = idOf(lazy.open("/counter", RouteParams.empty(), "alice", null));
         clock.advance(Duration.ofMinutes(31));
         lazy.open("/counter", RouteParams.empty(), "bob", null);
@@ -342,7 +544,7 @@ class SuiViewEngineTest {
 
     @Test
     void ownerInstanceCountIsBounded() {
-        SuiViewEngine bounded = engine(store, SuiViewSettings.defaults().withMaxInstancesPerOwner(2));
+        SuiViewEngine bounded = engine(store, settings(StateLocation.SERVER).withMaxInstancesPerOwner(2));
         for (int i = 0; i < 5; i++) {
             clock.advance(Duration.ofSeconds(1));
             bounded.open("/counter", RouteParams.empty(), "alice", null);
@@ -350,10 +552,124 @@ class SuiViewEngineTest {
         assertThat(store.size()).isEqualTo(2);
     }
 
+    // ── the client keeps the state ─────────────────────────────────────────
+
     @Test
-    void unknownRouteIsRefused() {
-        assertThatThrownBy(() -> engine.open("/nowhere", RouteParams.empty(), "alice", null))
-                .isInstanceOf(StatefulException.UnknownRoute.class);
+    void theClientIsHandedThePacketAndTheServerStoresNothing() {
+        var tab = new Tab(engine(StateLocation.CLIENT), "alice");
+        SuiViewEngine.PageResponse opened = tab.open("/counter", RouteParams.of(Map.of("start", List.of("7"))));
+        assertThat(opened.page().getNavigate()).isEqualTo("/counter?start=7");
+        assertThat(opened.page().getRequestHeaders()).containsOnlyKeys(SuiViewEndpoint.STATE_HEADER);
+        assertThat(opened.headers()).containsOnlyKeys(SuiViewEndpoint.STATE_HEADER);
+        assertThat(opened.page().getRequestHeaders().get(SuiViewEndpoint.STATE_HEADER))
+                .isEqualTo(opened.headers().get(SuiViewEndpoint.STATE_HEADER))
+                .startsWith("1.");
+        assertThat(json(opened.page()).at("/node/children/1/onClick/url").asText()).isEqualTo("/sui/s/client/inc/click");
+
+        tab.click("inc");
+        tab.click("toggle");
+        tab.event("save-note", "click", null, Map.of("note", "x"), SuiViewEngine.ToastDelivery.DEFERRED);
+        tab.click("away");
+        assertThat(store.size()).isZero();
+        assertThat(tab.engine.reap()).isZero();
+    }
+
+    @Test
+    void eachAnswerCarriesTheNextPacket_anOldOneReplaysTheOldState() {
+        var tab = new Tab(engine(StateLocation.CLIENT), "alice");
+        tab.open("/counter");
+        String first = tab.reference;
+        tab.click("inc");
+        assertThat(tab.reference).isNotEqualTo(first);
+        assertThat(textOf((SuiViewEngine.PatchResponse) tab.click("inc"))).isEqualTo("Clicked 2 times");
+        // A packet is the state it was issued with; nothing on the server knows a newer one.
+        tab.reference = first;
+        assertThat(textOf((SuiViewEngine.PatchResponse) tab.click("inc"))).isEqualTo("Clicked 1 times");
+    }
+
+    @Test
+    void aTamperedPacketIsAnUnknownInstance() {
+        var tab = new Tab(engine(StateLocation.CLIENT), "alice");
+        tab.open("/counter");
+        String packet = tab.reference;
+        int bodyAt = packet.indexOf('.') + 5;
+        char flipped = packet.charAt(bodyAt) == 'A' ? 'B' : 'A';
+        tab.reference = packet.substring(0, bodyAt) + flipped + packet.substring(bodyAt + 1);
+        assertThatThrownBy(() -> tab.click("inc")).isInstanceOf(StatefulException.UnknownInstance.class);
+        tab.reference = packet.substring(0, packet.lastIndexOf('.') + 1) + "c2lnbmF0dXJl";
+        assertThatThrownBy(() -> tab.click("inc")).isInstanceOf(StatefulException.UnknownInstance.class);
+        tab.reference = "not a packet";
+        assertThatThrownBy(() -> tab.click("inc")).isInstanceOf(StatefulException.UnknownInstance.class);
+        tab.reference = null;
+        assertThatThrownBy(() -> tab.click("inc")).isInstanceOf(StatefulException.UnknownInstance.class);
+    }
+
+    @Test
+    void anotherKeyTrustsNoPacket() {
+        var tab = new Tab(engine(StateLocation.CLIENT), "alice");
+        tab.open("/counter");
+        byte[] otherKey = "another key, also 32 bytes or more, for the tests".getBytes(StandardCharsets.UTF_8);
+        var stranger = new Tab(engine(store, settings(StateLocation.CLIENT).withClientStateKey(otherKey)), "alice");
+        stranger.reference = tab.reference;
+        assertThatThrownBy(() -> stranger.click("inc")).isInstanceOf(StatefulException.UnknownInstance.class);
+    }
+
+    @Test
+    void aPacketForAViewTheRouteNoLongerNamesIsAnUnknownInstance() {
+        var tab = new Tab(engine(StateLocation.CLIENT), "alice");
+        tab.open("/counter");
+        // The same key, but /counter is another class there now — a redeploy that moved the route.
+        @SuiRoute("/counter")
+        class RenamedCounterView extends SuiView<CounterView.State> {
+            @Override protected CounterView.State initialState(RouteParams params) { return new CounterView.State(); }
+            @Override protected UiNode render(CounterView.State s) {
+                return UiStack.of("root").child(on(UiAction.primary("inc", "+1")).click(e -> s.count++));
+            }
+        }
+        var other = new SuiViewEngine(mapper, store, settings(StateLocation.CLIENT), clock);
+        other.register(RenamedCounterView::new);
+        var moved = new Tab(other, "alice");
+        moved.reference = tab.reference;
+        assertThatThrownBy(() -> moved.click("inc")).isInstanceOf(StatefulException.UnknownInstance.class);
+    }
+
+    @Test
+    void whenTheDataMovedOnTheAnswerIsTheWholePage() {
+        var tab = new Tab(engine(StateLocation.CLIENT), "alice");
+        tab.open("/external");
+        assertThat(tab.click("more")).isInstanceOf(SuiViewEngine.PatchResponse.class);
+
+        externalData.set("v2");
+        SuiViewEngine.Response r = tab.click("more");
+        // The client's page still says v1; a patch against what it never got could not apply.
+        assertThat(r).isInstanceOf(SuiViewEngine.PageResponse.class);
+        var page = json(((SuiViewEngine.PageResponse) r).page());
+        assertThat(page.at("/node/children/0/text").asText()).isEqualTo("Data v2");
+        assertThat(page.at("/node/children/1/text").asText()).isEqualTo("Clicks 2");
+        assertThat(((SuiViewEngine.PageResponse) r).page().getRequestHeaders()).containsKey(SuiViewEndpoint.STATE_HEADER);
+        // And from that page on, patches again.
+        assertThat(tab.click("more")).isInstanceOf(SuiViewEngine.PatchResponse.class);
+    }
+
+    @Test
+    void aStateTooBigForThePacketFailsNamingTheViewAndTheSize() {
+        var tab = new Tab(engine(StateLocation.CLIENT), "alice");
+        assertThatThrownBy(() -> tab.open("/big"))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining(BigStateView.class.getName())
+                .hasMessageContaining("over the limit of 4096")
+                .hasMessageMatching("(?s).* hands the client \\d+ bytes of state.*");
+    }
+
+    @Test
+    void clientStateWithoutAKeyFailsWhenTheEngineIsBuilt() {
+        var keyless = SuiViewSettings.defaults().withStateLocation(StateLocation.CLIENT);
+        assertThatThrownBy(() -> new SuiViewEngine(mapper, store, keyless, clock))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("withClientStateKey");
+        assertThatThrownBy(() -> SuiViewSettings.defaults().withClientStateKey(new byte[16]))
+                .isInstanceOf(IllegalArgumentException.class);
+        assertThat(settings(StateLocation.CLIENT).toString()).contains("clientStateKey=set").doesNotContain("Spec");
     }
 
     /** A clock the tests can move. */

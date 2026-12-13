@@ -148,10 +148,53 @@ principal.
 The SSR renderer turns the same trigger into a native `<form method="post">`.
 The endpoint applies the event and answers `303 See Other` back to the
 instance, whose `GET` renders the new state; toasts wait in the store for
-that page. Nothing to configure beyond what renders any page as HTML on
+that page. This needs the state on the server (see below). Nothing to configure beyond what renders any page as HTML on
 your host. The
 [stateful demo](https://github.com/mindconnect-ai/mc-semantic-ui/tree/main/demo/mc-sui-stateful-demo)
 switches between the two with a cookie.
+
+## Where the state lives
+
+`SuiViewSettings.stateLocation` decides, for every view of an endpoint; the
+view class does not change and does not know.
+
+- **`SERVER`** (the default) — the instance lives in the `ViewStateStore`.
+  The client holds only its id, in the address (`?_v=…`) and in every event
+  URL; the answer carries the version in `Sui-State-Version`.
+- **`CLIENT`** — the server keeps nothing. Every answer carries the whole
+  instance as a signed packet in the `Sui-View-State` header, every page asks
+  the SPA to send it back with its triggers (`UiPage.requestHeaders`), and
+  the next event brings it along. Render #1 of the incoming state is the page
+  the client is showing; if the data behind the view moved on since, the
+  answer is the whole page instead of a patch. No store, no sweeping, no
+  per-owner limit, no version conflicts.
+
+```java
+byte[] key = …;   // ≥ 32 random bytes, the same on every node, from your secrets
+var views = new SuiViewEndpoint(SuiViewSettings.defaults()
+                .withStateLocation(SuiViewSettings.StateLocation.CLIENT)
+                .withClientStateKey(key),
+        new InMemoryViewStateStore(), mapper)            // the store stays empty
+        .register(CounterView::new);
+```
+
+Pick `CLIENT` for small states and many users — nothing to store, nothing to
+share between nodes. Stay on `SERVER` when the state is large, must not be
+seen, must survive a reload, or no-JS browsers matter. The limits:
+
+- **Size.** The packet is capped (`maxClientStateBytes`, 4096 encoded, to fit
+  the 8 KB header limit of Tomcat with room for cookies). A bigger state is a
+  programming error: the call fails naming the view and the size.
+- **Nothing secret.** The packet is signed (HMAC-SHA256), not encrypted: the
+  user can read the state, but not change it. It is bound to the owner, the
+  route's view class and the idle timeout; anything else finds the page
+  expired, the same answer the server mode gives.
+- **Reload.** The address names the view, not an instance: a reload starts
+  from `initialState`, with the route's query parameters.
+- **Push.** There is no server-side instance to push to.
+- **JavaScript.** It needs the browser SPA. A form post without JavaScript
+  has no packet to send and lands on a fresh page; the JavaFX client does not
+  send the packet either. Without a key the endpoint refuses to be built.
 
 ## Configuration and clustering
 

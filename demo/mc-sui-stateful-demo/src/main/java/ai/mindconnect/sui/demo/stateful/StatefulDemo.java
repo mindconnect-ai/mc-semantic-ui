@@ -9,9 +9,11 @@ import ai.mindconnect.ui.ssr.SuiHtmlDocument;
 import ai.mindconnect.ui.ssr.SuiServerRenderer;
 import ai.mindconnect.ui.stateful.SuiViewEndpoint;
 import ai.mindconnect.ui.stateful.SuiViewSettings;
+import ai.mindconnect.ui.stateful.SuiViewSettings.StateLocation;
 import ai.mindconnect.ui.stateful.store.InMemoryViewStateStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
+import java.security.SecureRandom;
 import java.time.Duration;
 
 /**
@@ -21,6 +23,10 @@ import java.time.Duration;
  * <p>A browser gets every page as server-rendered HTML; a {@code sui-mode=spa}
  * cookie adds the SPA bootstrap script to it, so the same views run as a
  * no-JS site or as a live SPA.
+ *
+ * <p>Arguments: {@code [port] [server|client]} — where the views keep their
+ * state. {@code client} signs it with a key made at start, so a restart
+ * starts every open page over; it needs the SPA.
  */
 public final class StatefulDemo {
 
@@ -39,9 +45,11 @@ public final class StatefulDemo {
 
     public static void main(String[] args) throws Exception {
         int port = args.length > 0 ? Integer.parseInt(args[0]) : 9094;
+        var location = args.length > 1 ? StateLocation.valueOf(args[1].toUpperCase()) : StateLocation.SERVER;
+        var settings = SuiViewSettings.defaults().withMaxInstancesPerOwner(20).withStateLocation(location);
+        if (location == StateLocation.CLIENT) settings = settings.withClientStateKey(randomKey());
         var products = new ProductRepository();
-        var views = new SuiViewEndpoint(SuiViewSettings.defaults().withMaxInstancesPerOwner(20),
-                new InMemoryViewStateStore(), new ObjectMapper().findAndRegisterModules())
+        var views = new SuiViewEndpoint(settings, new InMemoryViewStateStore(), new ObjectMapper().findAndRegisterModules())
                 .register(CounterView::new)
                 .register(() -> new ProductsView(products));
         var document = new SuiHtmlDocument(new SuiServerRenderer());
@@ -52,9 +60,16 @@ public final class StatefulDemo {
                 .shell((request, page) -> UiResponse.html(document.render(page, isSpa(request) ? SPA_PAGE : SSR_PAGE)));
 
         try (var server = UiHttpServer.on(router).port(port).start()) {
-            System.out.println("stateful demo on http://localhost:" + server.port());
+            System.out.println("stateful demo on http://localhost:" + server.port() + ", state kept on the "
+                    + location.name().toLowerCase());
             Thread.currentThread().join();
         }
+    }
+
+    private static byte[] randomKey() {
+        byte[] key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        return key;
     }
 
     /** Whether the caller runs the SPA; {@code null} — a view driven without a call — is not. */

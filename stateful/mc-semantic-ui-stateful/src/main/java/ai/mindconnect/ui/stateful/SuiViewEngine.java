@@ -17,11 +17,9 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 import java.net.URI;
-import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.Instant;
 import java.util.ArrayList;
-import java.util.Base64;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -41,8 +39,13 @@ import java.util.function.Supplier;
  * <p>One event, start to finish: load the instance → check the owner →
  * instantiate the view class → deserialise the state → render once so the
  * listeners are bound → run the handler → render again → diff against the
- * page the client has → store state, page and a bumped version → answer with
+ * page the client has → keep state, page and a bumped version → answer with
  * the patch (or the page, when the diff says so or the handler navigated).
+ *
+ * <p>Where the instance is loaded from and kept follows
+ * {@link SuiViewSettings#stateLocation()}: a {@link ViewStateStore} on the
+ * server, or a signed packet the client brings along. A reference names it —
+ * the instance id, or the packet.
  *
  * <p>Events on one instance are serialised within this JVM by a lock; across
  * JVMs the store's version check catches the race, and the event is applied
@@ -57,12 +60,15 @@ public final class SuiViewEngine {
     public sealed interface Response permits PageResponse, PatchResponse, RedirectResponse {
     }
 
-    /** A whole page: a fresh instance, a reload, a diff too large, or a navigation to another view. */
-    public record PageResponse(UiPage page, long version) implements Response {
+    /**
+     * A whole page: a fresh instance, a reload, a diff too large, or a
+     * navigation to another view. {@code headers} go with the answer.
+     */
+    public record PageResponse(UiPage page, long version, Map<String, String> headers) implements Response {
     }
 
-    /** The difference since the client's last page. */
-    public record PatchResponse(UiPatch patch, long version) implements Response {
+    /** The difference since the client's last page. {@code headers} go with the answer. */
+    public record PatchResponse(UiPatch patch, long version, Map<String, String> headers) implements Response {
     }
 
     /** The handler navigated somewhere no view answers to; the web layer redirects. */
@@ -73,7 +79,7 @@ public final class SuiViewEngine {
     public enum ToastDelivery {
         /** In the response (a patch or page carrying them). */
         INLINE,
-        /** Kept in the store and shown by the page the redirect lands on (the no-JS path). */
+        /** Kept with the instance and shown by the page the redirect lands on (the no-JS path); lost when the client keeps the state. */
         DEFERRED
     }
 
@@ -82,18 +88,21 @@ public final class SuiViewEngine {
     private final ObjectMapper pageMapper;
     private final ObjectMapper stateMapper;
     private final Map<String, View> views = new LinkedHashMap<>();
-    private final ViewStateStore store;
+    private final ViewStateHolder holder;
     private final SuiViewSettings settings;
     private final TreeDiff diff;
     private final Clock clock;
     private final AtomicReference<Instant> nextReap;
-    private final SecureRandom random = new SecureRandom();
     private final ReentrantLock[] locks = new ReentrantLock[LOCKS];
 
     /** A registered view: its class, as the stored instance names it, and how to make one. */
     private record View(Class<?> type, Supplier<? extends SuiView<?>> factory) {
     }
 
+    /**
+     * @param store where instances live when the settings keep them on the server; unused when the client keeps them
+     * @throws IllegalStateException the client is to keep the state, and the settings have no key to sign it with
+     */
     public SuiViewEngine(ObjectMapper mapper, ViewStateStore store, SuiViewSettings settings) {
         this(mapper, store, settings, Clock.systemUTC());
     }
@@ -106,7 +115,10 @@ public final class SuiViewEngine {
         this.stateMapper = mapper.copy()
                 .setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.ANY)
                 .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
-        this.store = store;
+        this.holder = switch (settings.stateLocation()) {
+            case SERVER -> new ServerViewStateHolder(store, settings, mapper, clock);
+            case CLIENT -> new ClientViewStateHolder(settings, mapper, clock);
+        };
         this.settings = settings;
         this.diff = new TreeDiff(mapper, settings.fullPageThreshold());
         this.clock = clock;
@@ -165,39 +177,35 @@ public final class SuiViewEngine {
      * @param request the call being answered, for {@link ViewContext#request()}; may be null
      */
     public PageResponse open(String route, RouteParams params, String owner, UiRequest request) {
+        return open(route, params, owner, request, List.of());
+    }
+
+    /** {@link #open}, with toasts to keep for the page a no-JS redirect lands on. */
+    private PageResponse open(String route, RouteParams params, String owner, UiRequest request,
+                              List<UiToast> pendingToasts) {
         Objects.requireNonNull(owner, "owner");
         reapIfDue();
         View registered = view(route);
         if (registered == null) throw new StatefulException.UnknownRoute(route);
-        String id = newInstanceId();
-        Instant now = clock.instant();
+        params = params == null ? RouteParams.empty() : params;
+        ViewInstance instance = holder.create(route, registered.type(), owner, params);
 
         @SuppressWarnings("unchecked")
         SuiView<Object> view = (SuiView<Object>) registered.factory().get();
-        ViewContext ctx = context(id, route, owner, request);
+        ViewContext ctx = context(instance, request);
         view.attach(ctx);
-        Object state = view.initialState(params == null ? RouteParams.empty() : params);
+        Object state = view.initialState(params);
         SuiView.Rendered rendered = view.doRender(state);
         JsonNode pageJson = pageJson(rendered, ctx);
 
-        var instance = new ViewInstance();
-        instance.setId(id);
-        instance.setRoute(route);
-        instance.setViewClass(registered.type().getName());
-        instance.setOwner(owner);
-        instance.setVersion(1);
         instance.setStateJson(writeState(state));
         instance.setPageJson(write(pageJson));
-        instance.setCreatedAt(now);
-        instance.setTouchedAt(now);
-        store.insert(instance);
-        if (settings.maxInstancesPerOwner() > 0) {
-            store.trimOwner(owner, settings.maxInstancesPerOwner());
-        }
+        if (!pendingToasts.isEmpty()) instance.setPendingToastsJson(write(pageMapper.valueToTree(pendingToasts)));
+        holder.keepNew(instance);
 
         UiPage page = toPage(pageJson);
         view.drainIntents().toasts().forEach(page::toast);
-        return new PageResponse(page, 1);
+        return pageResponse(page, instance);
     }
 
     /**
@@ -205,12 +213,12 @@ public final class SuiViewEngine {
      * redirect after a no-JS event. Re-renders rather than replaying the
      * cached page, because the data behind the view may have moved on.
      */
-    public PageResponse show(String instanceId, String owner, UiRequest request) {
+    public PageResponse show(String reference, String owner, UiRequest request) {
         reapIfDue();
-        ReentrantLock lock = lockFor(instanceId);
+        ReentrantLock lock = lockFor(reference);
         lock.lock();
         try {
-            ViewInstance instance = loadOwned(instanceId, owner);
+            ViewInstance instance = holder.load(reference, owner);
             Loaded loaded = instantiate(instance, request);
             SuiView.Rendered rendered = loaded.view.doRender(loaded.state);
             JsonNode pageJson = pageJson(rendered, loaded.ctx);
@@ -220,13 +228,12 @@ public final class SuiViewEngine {
             instance.setVersion(next);
             instance.setPageJson(write(pageJson));
             instance.setPendingToastsJson(null);
-            instance.setTouchedAt(clock.instant());
-            store.update(instance, next - 1);
+            holder.keep(instance, next - 1);
 
             UiPage page = toPage(pageJson);
             pending.forEach(page::toast);
             loaded.view.drainIntents().toasts().forEach(page::toast);
-            return new PageResponse(page, next);
+            return pageResponse(page, instance);
         } finally {
             lock.unlock();
         }
@@ -244,23 +251,23 @@ public final class SuiViewEngine {
      * @param toasts      whether toasts ride in the response or wait for the redirect
      * @param request     the call being answered, for {@link ViewContext#request()}; may be null
      */
-    public Response event(String instanceId, String nodeId, String event, String rowId,
+    public Response event(String reference, String nodeId, String event, String rowId,
                           Map<String, Object> payload, List<UiUploadedFile> attachments,
                           String owner, ToastDelivery toasts, UiRequest request) {
         reapIfDue();
-        ReentrantLock lock = lockFor(instanceId);
+        ReentrantLock lock = lockFor(reference);
         lock.lock();
         try {
             try {
-                return applyEvent(instanceId, nodeId, event, rowId, payload, attachments, owner, toasts, request);
+                return applyEvent(reference, nodeId, event, rowId, payload, attachments, owner, toasts, request);
             } catch (VersionConflictException first) {
                 // Another node applied something in between: once more against
                 // what is stored now. Handlers are HTTP handlers, so they are
                 // expected to cope with being run on a state they did not see.
                 try {
-                    return applyEvent(instanceId, nodeId, event, rowId, payload, attachments, owner, toasts, request);
+                    return applyEvent(reference, nodeId, event, rowId, payload, attachments, owner, toasts, request);
                 } catch (VersionConflictException second) {
-                    throw new StatefulException.Stale(instanceId);
+                    throw new StatefulException.Stale(reference);
                 }
             }
         } finally {
@@ -268,15 +275,17 @@ public final class SuiViewEngine {
         }
     }
 
-    private Response applyEvent(String instanceId, String nodeId, String event, String rowId,
+    private Response applyEvent(String reference, String nodeId, String event, String rowId,
                                 Map<String, Object> payload, List<UiUploadedFile> attachments,
                                 String owner, ToastDelivery toastDelivery, UiRequest request) {
-        ViewInstance instance = loadOwned(instanceId, owner);
+        ViewInstance instance = holder.load(reference, owner);
         Loaded loaded = instantiate(instance, request);
         SuiView<Object> view = loaded.view;
 
-        // Render #1 binds the listeners; the tree itself is thrown away.
+        // Render #1 binds the listeners. Being pure, it is also the page the
+        // client got — unless the data moved on, which the holder can tell.
         SuiView.Rendered before = view.doRender(loaded.state);
+        JsonNode oldPage = holder.pageShown(instance, () -> pageJson(before, loaded.ctx));
         UiEventHandler handler = before.handler(nodeId, event);
         if (handler == null) {
             throw new StatefulException.UnboundEvent(nodeId, event);
@@ -293,18 +302,15 @@ public final class SuiViewEngine {
         // Render #2 is what the client should see now.
         SuiView.Rendered after = view.doRender(loaded.state);
         JsonNode newPage = pageJson(after, loaded.ctx);
-        JsonNode oldPage = read(instance.getPageJson());
 
         long expected = instance.getVersion();
-        long next = expected + 1;
-        instance.setVersion(next);
+        instance.setVersion(expected + 1);
         instance.setStateJson(writeState(loaded.state));
         instance.setPageJson(write(newPage));
-        instance.setTouchedAt(clock.instant());
         if (toastDelivery == ToastDelivery.DEFERRED && !intents.toasts().isEmpty()) {
             instance.setPendingToastsJson(write(pageMapper.valueToTree(intents.toasts())));
         }
-        store.update(instance, expected);
+        holder.keep(instance, expected);
 
         if (intents.navigateTo() != null) {
             return navigation(intents.navigateTo(), owner, intents.toasts(), toastDelivery, request);
@@ -314,11 +320,11 @@ public final class SuiViewEngine {
         if (result.fullPage()) {
             UiPage page = toPage(newPage);
             if (toastDelivery == ToastDelivery.INLINE) intents.toasts().forEach(page::toast);
-            return new PageResponse(page, next);
+            return pageResponse(page, instance);
         }
         UiPatch patch = result.patch();
         if (toastDelivery == ToastDelivery.INLINE) intents.toasts().forEach(patch::toast);
-        return new PatchResponse(patch, next);
+        return new PatchResponse(patch, instance.getVersion(), holder.answerHeaders(instance));
     }
 
     /**
@@ -332,16 +338,10 @@ public final class SuiViewEngine {
         String path = uri.getPath();
         if (uri.getHost() == null && path != null && hasRoute(path)) {
             RouteParams params = QueryStrings.parse(uri.getRawQuery());
-            PageResponse opened = open(path, params, owner, request);
-            if (delivery == ToastDelivery.INLINE) {
-                toasts.forEach(opened.page()::toast);
-            } else if (!toasts.isEmpty()) {
-                // Park them on the new instance, whose page the redirect shows.
-                store.load(instanceIdOf(opened.page().getNavigate())).ifPresent(target -> {
-                    target.setPendingToastsJson(write(pageMapper.valueToTree(toasts)));
-                    store.update(target, target.getVersion());
-                });
-            }
+            // Deferred toasts wait on the new instance, whose page the redirect shows.
+            PageResponse opened = open(path, params, owner, request,
+                    delivery == ToastDelivery.DEFERRED ? toasts : List.of());
+            if (delivery == ToastDelivery.INLINE) toasts.forEach(opened.page()::toast);
             return opened;
         }
         return new RedirectResponse(url);
@@ -351,7 +351,7 @@ public final class SuiViewEngine {
 
     /** Drops instances idle for longer than the configured timeout; returns how many. */
     public int reap() {
-        return store.expireIdle(clock.instant().minus(settings.idleTimeout()));
+        return holder.expireIdle(clock.instant().minus(settings.idleTimeout()));
     }
 
     /** {@link #reap()}, when the reap interval has passed since the last one; one caller does it. */
@@ -363,46 +363,29 @@ public final class SuiViewEngine {
         reap();
     }
 
-    /** Forgets an instance — e.g. on logout. */
-    public void discard(String instanceId) {
-        store.delete(instanceId);
+    /** Forgets an instance — e.g. on logout. Nothing to forget when the client keeps the state. */
+    public void discard(String reference) {
+        holder.discard(reference);
     }
 
-    /** The address of an instance, as {@link ViewContext#instanceUrl()} spells it. */
-    public String instanceUrl(String route, String instanceId) {
-        return route + "?" + settings.instanceParam() + "=" + instanceId;
+    /** The instance's own address, or {@code null} when it is gone or the server does not know it. */
+    public String addressOf(String reference) {
+        return holder.addressOf(reference);
     }
 
-    /** The stored instance's own address, or {@code null} when it is gone. */
-    public String addressOf(String instanceId) {
-        return store.load(instanceId).map(i -> instanceUrl(i.getRoute(), i.getId())).orElse(null);
+    /** What names an instance in a page's address, or {@code null}: the instance parameter, unless the client keeps the state. */
+    public String referenceInAddress(UiRequest request) {
+        return holder.referenceInAddress(request);
     }
 
-    /** The instance id in an address produced by {@link #instanceUrl}, or {@code null}. */
-    public String instanceIdOf(String url) {
-        if (url == null) return null;
-        RouteParams params = QueryStrings.parse(URI.create(url).getRawQuery());
-        return params.query(settings.instanceParam());
+    /** What names the instance an event is for: the id in the event URL, or the packet the client sent. */
+    public String referenceInEvent(UiRequest request) {
+        return holder.referenceInEvent(request);
     }
 
     // ── internals ──────────────────────────────────────────────────────────
 
     private record Loaded(SuiView<Object> view, Object state, ViewContext ctx) {
-    }
-
-    private ViewInstance loadOwned(String instanceId, String owner) {
-        ViewInstance instance = store.load(instanceId)
-                .orElseThrow(() -> new StatefulException.UnknownInstance(instanceId, null));
-        if (!Objects.equals(instance.getOwner(), owner)) {
-            // Somebody else's: indistinguishable from unknown, on purpose.
-            throw new StatefulException.UnknownInstance(instanceId, null);
-        }
-        if (instance.getTouchedAt() != null
-                && instance.getTouchedAt().plus(settings.idleTimeout()).isBefore(clock.instant())) {
-            store.delete(instanceId);
-            throw new StatefulException.UnknownInstance(instanceId, instance.getRoute());
-        }
-        return instance;
     }
 
     /** The view the instance was made by, with its state; an instance whose route now names another view is gone. */
@@ -413,15 +396,23 @@ public final class SuiViewEngine {
         }
         @SuppressWarnings("unchecked")
         SuiView<Object> view = (SuiView<Object>) registered.factory().get();
-        ViewContext ctx = context(instance.getId(), instance.getRoute(), instance.getOwner(), request);
+        ViewContext ctx = context(instance, request);
         view.attach(ctx);
         Object state = readState(instance.getStateJson(), registered.type());
         return new Loaded(view, state, ctx);
     }
 
-    private ViewContext context(String id, String route, String owner, UiRequest request) {
+    private ViewContext context(ViewInstance instance, UiRequest request) {
+        String owner = instance.getOwner();
         String principal = owner != null && owner.startsWith(Owners.SESSION_PREFIX) ? null : owner;
-        return new ViewContext(id, route, settings, principal, request);
+        return new ViewContext(instance.getId(), instance.getRoute(), holder.address(instance), settings, principal, request);
+    }
+
+    /** A page answer: the client is told what to send back, and the answer carries the holder's headers. */
+    private PageResponse pageResponse(UiPage page, ViewInstance instance) {
+        Map<String, String> sendBack = holder.requestHeaders(instance);
+        if (!sendBack.isEmpty()) page.setRequestHeaders(new LinkedHashMap<>(sendBack));
+        return new PageResponse(page, instance.getVersion(), holder.answerHeaders(instance));
     }
 
     /** The page as JSON, with per-call ids made stable — the one shape everything else derives from. */
@@ -442,14 +433,8 @@ public final class SuiViewEngine {
         }
     }
 
-    private String newInstanceId() {
-        byte[] bytes = new byte[16];
-        random.nextBytes(bytes);
-        return Base64.getUrlEncoder().withoutPadding().encodeToString(bytes);
-    }
-
-    private ReentrantLock lockFor(String instanceId) {
-        return locks[Math.floorMod(instanceId.hashCode(), LOCKS)];
+    private ReentrantLock lockFor(String reference) {
+        return locks[Math.floorMod(Objects.hashCode(reference), LOCKS)];
     }
 
     private String writeState(Object state) {
@@ -474,15 +459,6 @@ public final class SuiViewEngine {
             return pageMapper.writeValueAsString(json);
         } catch (JsonProcessingException e) {
             throw new IllegalStateException(e);
-        }
-    }
-
-    private JsonNode read(String json) {
-        if (json == null) return null;
-        try {
-            return pageMapper.readTree(json);
-        } catch (JsonProcessingException e) {
-            return null; // a broken cache only costs a full page
         }
     }
 

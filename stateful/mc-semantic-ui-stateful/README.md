@@ -75,7 +75,8 @@ SSR on Spring, `UiHttpServer.Builder#html` or a `UiAppShell` on the JDK.
 4. **An open dialog is state.** Decide in `render` whether to call
    `dialog(...)`; the diff opens or closes it on the client.
 5. **One instance per tab.** The instance id travels in the URL (`?_v=…`),
-   so a reload keeps the state and two tabs never share one.
+   so a reload keeps the state and two tabs never share one — or, with the
+   state in the client, the tab holds the instance itself.
 
 ## API
 
@@ -107,11 +108,33 @@ SuiViewSettings.defaults()               // the values below
         .withIdleTimeout(Duration.ofMinutes(30))  // an instance untouched this long is dropped
         .withMaxInstancesPerOwner(50)
         .withFullPageThreshold(0.6)      // patch/page size ratio above which the page is sent
-        .withReapInterval(Duration.ofMinutes(1)); // idle instances are swept by the next call after this
+        .withReapInterval(Duration.ofMinutes(1)) // idle instances are swept by the next call after this
+        .withStateLocation(StateLocation.SERVER) // or CLIENT, with a key: see below
+        .withMaxClientStateBytes(4096);  // the cap on the packet when the client keeps the state
 ```
 
 No thread is started: idle instances are swept on the next call once the
 reap interval has passed.
+
+## State in the client
+
+With `.withStateLocation(StateLocation.CLIENT).withClientStateKey(key)` the
+server keeps nothing: every answer hands the client the whole instance as a
+signed packet in the `Sui-View-State` header, the page asks the SPA to send it
+back (`UiPage.requestHeaders`), and the next event brings it along. The view
+class is the same. The packet is `1.<body>.<signature>` — the deflated JSON
+of route, view class, address, a keyed owner tag, version, issue time, a hash
+of the page the client got, and the state; HMAC-SHA256 over the rest, both
+base64url. Render #1 of the incoming state is the old page; when its hash
+differs from the packet's (the data moved on), the answer is the whole page.
+
+Limits: the packet is capped at `maxClientStateBytes` (4096 encoded, inside
+Tomcat's 8 KB header limit) and a bigger state fails naming the view; it is
+signed, not encrypted — put nothing secret in the state; a reload starts from
+`initialState`; no push; it needs the browser SPA (a no-JS form post finds its
+page expired, the JavaFX client does not send the packet). Without a key the
+endpoint is not built. A forged packet is answered like an expired instance
+and logged once at WARN, without its content.
 
 ## Clustering
 

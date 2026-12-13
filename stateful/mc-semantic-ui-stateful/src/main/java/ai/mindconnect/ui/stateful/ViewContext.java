@@ -13,13 +13,21 @@ public final class ViewContext {
 
     private final String instanceId;
     private final String route;
+    private final String address;
     private final SuiViewSettings settings;
     private final String principal;
     private final UiRequest request;
 
+    /** An instance the server keeps, addressed by its id in {@link SuiViewSettings#instanceParam()}. */
     public ViewContext(String instanceId, String route, SuiViewSettings settings, String principal, UiRequest request) {
+        this(instanceId, route, route + "?" + settings.instanceParam() + "=" + instanceId, settings, principal, request);
+    }
+
+    public ViewContext(String instanceId, String route, String address, SuiViewSettings settings,
+                       String principal, UiRequest request) {
         this.instanceId = instanceId;
         this.route = route;
+        this.address = address;
         this.settings = settings;
         this.principal = principal;
         this.request = request;
@@ -47,9 +55,13 @@ public final class ViewContext {
         return request;
     }
 
-    /** The address of this instance: the route plus the instance parameter. */
+    /**
+     * The address of this instance: the route plus the instance parameter
+     * when the server keeps the state, the route and the query it was opened
+     * with when the client does.
+     */
     public String instanceUrl() {
-        return route + "?" + settings.instanceParam() + "=" + instanceId;
+        return address;
     }
 
     /**

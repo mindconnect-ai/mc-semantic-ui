@@ -66,6 +66,9 @@ fresh empty one, so nothing has to be moved by hand at release time.
   never share one. Nothing in the wire protocol changed, and a view works
   without JavaScript through the SSR form post. See
   `stateful/mc-semantic-ui-stateful/README.md` and `demo/mc-sui-stateful-demo`.
+  With `SuiViewSettings.withStateLocation(CLIENT)` and a key, the same views
+  keep their state in the browser instead, as a signed packet in a header;
+  the server stores nothing (needs the SPA, at most 4 KB, nothing secret).
 - **`UiPage.requestHeaders`.** Headers the browser client sends with every
   request a trigger on the page fires to its own origin; an answer carrying
   one replaces its value, the next page replaces the set. While a page carries

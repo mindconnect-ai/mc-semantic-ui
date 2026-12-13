@@ -10,6 +10,7 @@ registered on a `SuiViewEndpoint` and served by the JDK's own HTTP server
 mvn -pl demo/mc-sui-stateful-demo -am install -DskipTests   # once
 mvn -pl demo/mc-sui-stateful-demo exec:java                   # http://localhost:9094
 mvn -pl demo/mc-sui-stateful-demo exec:java -Dexec.args=9194  # another port
+mvn -pl demo/mc-sui-stateful-demo exec:java -Dexec.args="9194 client"  # state in the client
 ```
 
 Data lives in memory and is re-seeded on every start.
@@ -27,6 +28,13 @@ Data lives in memory and is re-seeded on every start.
   forms; *Switch to SPA* sets a cookie, and the router's `UiAppShell` then
   adds the core's bootstrap script to every page, so the same listeners run
   over `fetch` with `UiPatch` responses. Same views, same server code.
+
+- **State in the client** — start with `client` and the same views keep
+  their state in the browser instead: every answer carries it as a signed
+  packet in the `Sui-View-State` header, the SPA sends it back with the next
+  click, and the server stores nothing. The address shows no `?_v=`, a reload
+  starts the page over, and it needs *Switch to SPA* — a plain form post has no
+  packet to send and lands on a fresh page.
 
 Open the browser's network tab in SPA mode: a click on *+1* is a `POST` to
 `/sui/s/<instance>/inc/click` and a response of one `MERGE` naming the text
