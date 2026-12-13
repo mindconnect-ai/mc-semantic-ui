@@ -10,7 +10,7 @@ import ai.mindconnect.ui.model.UiUpload;
 
 /**
  * Attaches server-side listeners to one node. Obtained from
- * {@link SuiView#on(UiNode)} / {@link SuiView#onRow(UiNode)}; every event
+ * {@link SuiStatefulPart#on(UiNode)} / {@link SuiStatefulPart#onRow(UiNode)}; every event
  * method returns the node so the call chains into the core builders.
  *
  * <p>The trigger written onto the node is a plain {@code POST} to the generic
@@ -20,13 +20,13 @@ import ai.mindconnect.ui.model.UiUpload;
  */
 public final class Binder<N extends UiNode> {
 
-    private final SuiView<?> view;
+    private final SuiStatefulPart<?> part;
     private final N node;
     private final boolean rowScoped;
     private String payloadNodeId;
 
-    Binder(SuiView<?> view, N node, boolean rowScoped) {
-        this.view = view;
+    Binder(SuiStatefulPart<?> part, N node, boolean rowScoped) {
+        this.part = part;
         this.node = node;
         this.rowScoped = rowScoped;
     }
@@ -35,6 +35,7 @@ public final class Binder<N extends UiNode> {
      * Which node's form values travel with the event. By default the client
      * sends the enclosing {@code UiForm}; name another node to send its
      * values instead, or to send a form's values from a button outside it.
+     * In a component, name it with {@code id(...)}.
      */
     public Binder<N> payload(String payloadNodeId) {
         this.payloadNodeId = payloadNodeId;
@@ -79,8 +80,8 @@ public final class Binder<N extends UiNode> {
      * {@link UiEvent#attachments()}.
      */
     public N upload(UiEventHandler handler) {
-        view.bind(node, "upload", handler);
-        UiTrigger trigger = view.context().uploadTrigger(node.getId(), "upload");
+        part.bind(node, "upload", handler);
+        UiTrigger trigger = part.context().uploadTrigger(node.getId(), "upload");
         if (node instanceof UiUpload upload) {
             upload.setOnUpload(trigger);
         } else if (node instanceof UiField field) {
@@ -103,8 +104,8 @@ public final class Binder<N extends UiNode> {
             throw new IllegalArgumentException("page() needs a UiTable with pagination, got "
                     + node.getClass().getSimpleName());
         }
-        view.bind(node, "page", handler);
-        UiTrigger trigger = view.context().eventTrigger(node.getId(), "page", false, payloadNodeId);
+        part.bind(node, "page", handler);
+        UiTrigger trigger = part.context().eventTrigger(node.getId(), "page", false, payloadNodeId);
         trigger.setUrl(trigger.getUrl() + "?page={page}");
         table.getPagination().setPageTrigger(trigger);
         return node;
@@ -151,7 +152,7 @@ public final class Binder<N extends UiNode> {
     }
 
     private UiTrigger bind(String event, UiEventHandler handler) {
-        view.bind(node, event, handler);
-        return view.context().eventTrigger(node.getId(), event, rowScoped, payloadNodeId);
+        part.bind(node, event, handler);
+        return part.context().eventTrigger(node.getId(), event, rowScoped, payloadNodeId);
     }
 }

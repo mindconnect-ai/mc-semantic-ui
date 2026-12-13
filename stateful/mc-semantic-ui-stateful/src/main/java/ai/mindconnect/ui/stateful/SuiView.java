@@ -8,7 +8,6 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 
 /**
  * A server-side stateful view: state that lives between requests, a
@@ -53,8 +52,12 @@ import java.util.Objects;
  * <p><b>Dialogs.</b> An open dialog is state, not an event: decide in
  * {@code render} whether to call {@link #dialog(UiDialog)}, and the diff opens
  * or closes it on the client.
+ *
+ * <p><b>Components.</b> A part of the page with state and listeners of its
+ * own, used in several views or several times on one, is a
+ * {@link SuiComponent}, placed with {@link #child}.
  */
-public abstract class SuiView<S> {
+public abstract class SuiView<S> extends SuiStatefulPart<S> {
 
     // ── set by the engine ──────────────────────────────────────────────────
     private ViewContext context;
@@ -66,101 +69,20 @@ public abstract class SuiView<S> {
     private final List<UiToast> toasts = new ArrayList<>();
     private String navigateTo;
 
+    protected SuiView() {
+        becomePage(this);
+    }
+
     /**
      * The state a fresh instance starts with. {@code params} are the query
      * parameters of the {@code GET} that opened the view.
      */
     protected abstract S initialState(RouteParams params);
 
-    /** The tree for this state. Bind listeners with {@link #on(UiNode)} while building it. */
-    protected abstract UiNode render(S state);
-
-    // ── binding ────────────────────────────────────────────────────────────
-
-    /**
-     * Binds listeners to {@code node}. Each binder method sets the matching
-     * trigger on the node, registers the handler for this render, and hands
-     * the node back so the call slots into the existing builders:
-     *
-     * <pre>{@code
-     * form.action(on(UiAction.primary("save", "Save")).click(e -> save(s, e)));
-     * }</pre>
-     *
-     * <p>To listen for two events on one node, call {@code on(...)} twice.
-     */
-    protected final <N extends UiNode> Binder<N> on(N node) {
-        return new Binder<>(this, node, false);
-    }
-
-    /**
-     * Like {@link #on(UiNode)} for a {@code UiTable} row action: the trigger
-     * keeps the core's {@code {id}} placeholder, so the handler learns which
-     * row through {@link UiEvent#rowId()}.
-     */
-    protected final <N extends UiNode> Binder<N> onRow(N node) {
-        return new Binder<>(this, node, true);
-    }
-
-    // ── render-time declarations ───────────────────────────────────────────
-
-    /**
-     * Declares a dialog as open for this render. Call it from {@code render}
-     * whenever the state says the dialog is open; leave it out to close it.
-     */
-    protected final void dialog(UiDialog dialog) {
-        requireRendering();
-        Objects.requireNonNull(dialog.getId(), "a dialog needs an id");
-        dialogs.add(dialog);
-    }
-
     /** The browser title for this render; {@code null} keeps the default. */
     protected final void title(String title) {
         requireRendering();
         this.title = title;
-    }
-
-    // ── intents, from handlers ─────────────────────────────────────────────
-
-    /** Shows a toast with this response. */
-    protected final void toast(UiToast toast) {
-        toasts.add(toast);
-    }
-
-    /** {@link #toast(UiToast)} with an info toast. */
-    protected final void toast(String message) {
-        toasts.add(UiToast.info(message));
-    }
-
-    /**
-     * Leaves this view for {@code url} once the handler returns. The response
-     * becomes a page navigation instead of a patch; the instance stays in the
-     * store until it expires, so the back button still finds it.
-     */
-    protected final void navigate(String url) {
-        this.navigateTo = url;
-    }
-
-    /** {@link #navigate(String)} to another view's route. */
-    protected final void navigate(Class<? extends SuiView<?>> view) {
-        navigate(routeOf(view));
-    }
-
-    /** {@link #navigate(String)} to another view's route with query parameters. */
-    protected final void navigate(Class<? extends SuiView<?>> view, Map<String, String> params) {
-        var sb = new StringBuilder(routeOf(view));
-        char sep = '?';
-        for (var e : params.entrySet()) {
-            sb.append(sep).append(java.net.URLEncoder.encode(e.getKey(), java.nio.charset.StandardCharsets.UTF_8))
-              .append('=').append(java.net.URLEncoder.encode(e.getValue(), java.nio.charset.StandardCharsets.UTF_8));
-            sep = '&';
-        }
-        navigate(sb.toString());
-    }
-
-    /** Where this instance lives; available during render and in handlers. */
-    protected final ViewContext context() {
-        if (context == null) throw new IllegalStateException("view is not attached to an instance yet");
-        return context;
     }
 
     /** The route declared on a view class. */
@@ -181,13 +103,13 @@ public abstract class SuiView<S> {
         this.context = context;
     }
 
-    /** Runs {@link #render} and collects what it bound and declared. */
+    /** Runs {@link #render} and collects what it, and every component in it, bound and declared. */
     public final Rendered doRender(S state) {
         handlers = new LinkedHashMap<>();
         dialogs = new ArrayList<>();
         title = null;
         try {
-            UiNode node = render(state);
+            UiNode node = renderPart(state);
             return new Rendered(node, List.copyOf(dialogs), Map.copyOf(handlers), title);
         } finally {
             handlers = null;
@@ -219,22 +141,31 @@ public abstract class SuiView<S> {
         return nodeId + "/" + event;
     }
 
-    void bind(UiNode node, String event, UiEventHandler handler) {
-        requireRendering();
-        if (node.getId() == null || node.getId().isBlank()) {
-            throw new IllegalStateException("a node needs an id to receive events: " + node);
-        }
-        String key = key(node.getId(), event);
+    // ── the page's tables, filled by this view and its components ──────────
+
+    ViewContext attachedContext() {
+        if (context == null) throw new IllegalStateException("view is not attached to an instance yet");
+        return context;
+    }
+
+    void addHandler(String nodeId, String event, UiEventHandler handler) {
+        String key = key(nodeId, event);
         if (handlers.containsKey(key)) {
             throw new IllegalStateException("two handlers bound for " + key
                     + " — node ids must be unique within a view");
         }
-        handlers.put(key, Objects.requireNonNull(handler, "handler"));
+        handlers.put(key, handler);
     }
 
-    private void requireRendering() {
-        if (handlers == null) {
-            throw new IllegalStateException("only allowed while render() runs");
-        }
+    void declareDialog(UiDialog dialog) {
+        dialogs.add(dialog);
+    }
+
+    void addToast(UiToast toast) {
+        toasts.add(toast);
+    }
+
+    void navigateTo(String url) {
+        this.navigateTo = url;
     }
 }

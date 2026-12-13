@@ -114,6 +114,21 @@ public final class UiEvent {
         return principal;
     }
 
+    /**
+     * This event as a component sees it: values whose name starts with
+     * {@code scope} — the component's id prefix — under their local name.
+     */
+    UiEvent within(String scope) {
+        Map<String, Object> local = new LinkedHashMap<>();
+        payload.forEach((name, value) -> {
+            if (!name.startsWith(scope)) local.put(name, value);
+        });
+        payload.forEach((name, value) -> {
+            if (name.startsWith(scope)) local.put(name.substring(scope.length()), value);
+        });
+        return new UiEvent(nodeId, event, rowId, local, attachments, principal);
+    }
+
     @Override
     public String toString() {
         return "UiEvent[" + nodeId + "/" + event + (rowId != null ? " row=" + rowId : "") + "]";
