@@ -96,6 +96,12 @@ fresh empty one, so nothing has to be moved by hand at release time.
   — per field after the field's own rules, on the whole bean or record once
   written, and on the rendered field — attached with
   `FormBinding.validateWith(…)` or `TableBinding.validateWith(…)`.
+- **Bean Validation for stateful forms**, in the new add-on
+  `mc-semantic-ui-stateful-validation`: `BeanValidation.of(validator)
+  .bind(Customer.class, form)` checks fields with the constraints of the
+  property of the same name, the written bean or record with its class-level
+  constraints, and marks fields required / sets `min`/`max` from the
+  annotations. Works on forms and editable table rows; brings the API only.
 - **Stateful push.** A view calls `subscribe("products")` in `render`, and
   `views.publish("products")` from anywhere makes every open page subscribed
   to it fetch a fresh render — one SSE stream per page, served to its owner
