@@ -126,7 +126,11 @@ the overlay alone, and the answer's `REMOVE` closes it. Without JavaScript the
 × posts to the same URL. `UiDialog.withId(id, title, node).onClose(trigger)`
 builds one in a line.
 
-**Escape** closes a dialog the way its × does, while the focus is inside it.
+**Focus and Escape.** A dialog that opens takes the focus — its first field,
+else the dialog box — so typing and Escape reach it at once; a patch to a
+dialog that is open already leaves the focus where it is. Escape closes the
+dialog the focus is in, the way its × does, or the topmost one when the
+focus is outside every dialog; an open menu or drawer takes it first.
 
 **`closeHref` is the no-JS path.** With SSR and no JavaScript, the × has to go
 *somewhere*; `closeHref` is that destination, and the dialog is simply absent

@@ -1327,6 +1327,42 @@ export class SuiEventBus {
         this.renderer.removeAnimated(host);
     }
 
+    /**
+     * The topmost open dialog, for an Escape pressed with the focus outside
+     * every dialog — unless the key is meant for what the focus is in: an
+     * open menu, an open drawer's panel.
+     */
+    private escapableDialog(target: HTMLElement | null): HTMLElement | null {
+        if (document.querySelector?.("details.sui-menu-button[open]")) return null;
+        if (target?.closest?.(".sui-drawer--open .sui-drawer-panel, .sui-menu")) return null;
+        const hosts = this.dialogListenerHost?.querySelectorAll?.<HTMLElement>(".sui-dialog-host");
+        return hosts && hosts.length > 0 ? hosts[hosts.length - 1] : null;
+    }
+
+    /** Dialogs that were open at the last look, by id, so a re-render of one does not take the focus again. */
+    private dialogsOpen = new Set<string>();
+
+    /**
+     * Moves the focus into a dialog that has just opened — its first field,
+     * else the dialog box —, as a modal is expected to: Escape and typing
+     * then reach it. A dialog that was open already keeps its focus as it is,
+     * so a patch to it never makes the caret jump.
+     */
+    private focusOpenedDialogs(): void {
+        const hosts = Array.from(this.dialogListenerHost?.querySelectorAll?.<HTMLElement>(".sui-dialog-host") ?? []);
+        const isNew = (h: HTMLElement) => h.id ? !this.dialogsOpen.has(h.id) : !h.hasAttribute("data-sui-seen");
+        const opened = hosts.filter(isNew);
+        hosts.forEach(h => { if (!h.id) h.setAttribute("data-sui-seen", ""); });
+        this.dialogsOpen = new Set(hosts.map(h => h.id).filter(Boolean));
+        const top = opened[opened.length - 1];
+        if (!top || top.contains(document.activeElement)) return;
+        const field = Array.from(top.querySelectorAll<HTMLElement>(".sui-dialog-body input, .sui-dialog-body select, .sui-dialog-body textarea, .sui-dialog-body [contenteditable]"))
+            .find(el => el.getAttribute("type") !== "hidden" && !el.hasAttribute("disabled"));
+        const box = top.querySelector<HTMLElement>(".sui-dialog");
+        if (!field && box && !box.hasAttribute("tabindex")) box.setAttribute("tabindex", "-1");
+        (field ?? box)?.focus({ preventScroll: true });
+    }
+
     // ── Automatic progressive enhancement ─────────────────────────────────────
     //
     // Some node types need a touch of post-render wiring that can't live in the
@@ -1383,6 +1419,7 @@ export class SuiEventBus {
     /** Runs the idempotent post-render enhancers over the bus's root and its dialog host. */
     private enhance(): void {
         for (const target of this.enhanceTargets()) this.enhanceWithin(target);
+        try { this.focusOpenedDialogs(); } catch { /* ignore */ }
         // Drawers: handle, minimize, close, Escape, resize — and the user's
         // changes reported to the server through onStateChange / onClose.
         // Document-wide, so once.
@@ -1888,10 +1925,12 @@ export class SuiEventBus {
     }
 
     private handleKeydown(e: KeyboardEvent): void {
-        // Escape inside a dialog closes it, the way its × does — unless
-        // something inside (an open menu) took the key first.
+        // Escape closes a dialog, the way its × does: the one the focus is
+        // in, else the topmost open one — unless something took the key
+        // first (an open menu, a drawer the focus is in).
         if (e.key === "Escape" && !e.defaultPrevented) {
-            const host = (e.target as HTMLElement | null)?.closest?.<HTMLElement>(".sui-dialog-host");
+            const target = e.target as HTMLElement | null;
+            const host = target?.closest?.<HTMLElement>(".sui-dialog-host") ?? this.escapableDialog(target);
             if (host) {
                 e.preventDefault();
                 this.closeDialogAround(host);

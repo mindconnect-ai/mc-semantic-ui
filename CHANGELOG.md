@@ -106,8 +106,10 @@ fresh empty one, so nothing has to be moved by hand at release time.
   by the ×, a click on the backdrop and Escape instead of the client removing
   the overlay; the answer removes it. Without JavaScript the × is a form
   posting to the trigger. `UiDialog.withId(id, title, node)` builds a dialog
-  with an id. Escape now closes any dialog while the focus is inside it. In
-  stateful views: `on(dialog).close(e -> …)`; a dialog without a close
+  with an id. A dialog that opens takes the focus (its first field, else the
+  box; a patch to an open one leaves the focus alone), and Escape closes the
+  dialog the focus is in, else the topmost one — an open menu or drawer
+  takes it first. In stateful views: `on(dialog).close(e -> …)`; a dialog without a close
   listener cannot be closed by the user alone, so it never disagrees with the
   view's state (it used to vanish on the client and come back on reload).
 - **Stateful forms: a field's input and message by the field.**
