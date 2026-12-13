@@ -110,6 +110,8 @@ fresh empty one, so nothing has to be moved by hand at release time.
   (`?lastSeq=5&lastSeq=0`). The URL now carries exactly one: the last event
   id the client saw for that channel, otherwise the URL's own, otherwise 0.
 
+## [0.5.1] - 2026-12-12
+
 ## [0.5.0] - 2026-12-11
 
 ### Added
