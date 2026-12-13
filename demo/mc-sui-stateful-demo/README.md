@@ -23,6 +23,10 @@ Data lives in memory and is re-seeded on every start.
   fields, delete with confirm. Every button is an `on(node).click(e -> …)`
   next to the node it belongs to; the state is a small `State` class the
   framework keeps between requests as JSON — never the rows.
+- **Push** — `ProductsView` calls `subscribe("products")` in `render`, and
+  the repository's `onChange` publishes it on every save and delete. Open
+  the products in two tabs in SPA mode, save a product in one, and the other
+  shows it without a click. With `client` the other tab gets the whole page.
 - **`ProductEditor`** — the form in the edit dialog as a component: its
   state is the field `editor` of the view's state, its ids are namespaced
   (`editor.save`), and it tells the view through `onFinished` when to close.

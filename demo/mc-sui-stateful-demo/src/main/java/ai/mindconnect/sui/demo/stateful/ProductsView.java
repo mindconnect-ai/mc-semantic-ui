@@ -34,6 +34,9 @@ import java.util.UUID;
 @SuiRoute("/products")
 public class ProductsView extends SuiView<ProductsView.State> {
 
+    /** What a change to the products is published as. */
+    static final String TOPIC = "products";
+
     /** Editing in a row needs the SPA: a row's cells cannot be one form without JavaScript. */
     static final TableBinding<Product> EDITABLE_TABLE = productTable(true);
     static final TableBinding<Product> READ_ONLY_TABLE = productTable(false);
@@ -73,6 +76,8 @@ public class ProductsView extends SuiView<ProductsView.State> {
     @Override
     protected UiNode render(State s) {
         title("Products · stateful demo");
+        // Another tab saves a product: this page fetches itself again.
+        subscribe(TOPIC);
         if (s.editor != null) dialog(editDialog(s));
 
         UiForm search = UiForm.of("search", null)

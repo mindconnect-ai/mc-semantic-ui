@@ -52,6 +52,7 @@ public final class StatefulDemo {
         var views = new SuiViewEndpoint(settings, new InMemoryViewStateStore(), new ObjectMapper().findAndRegisterModules())
                 .register(CounterView::new)
                 .register(() -> new ProductsView(products));
+        products.onChange(() -> views.publish(ProductsView.TOPIC));
         var document = new SuiHtmlDocument(new SuiServerRenderer());
         var router = new UiRouter()
                 .add(views)

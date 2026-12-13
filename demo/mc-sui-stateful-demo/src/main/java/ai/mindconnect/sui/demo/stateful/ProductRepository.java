@@ -16,6 +16,7 @@ public class ProductRepository {
     public static final List<String> CATEGORIES = List.of("Shoes", "Shirts", "Hats", "Bags");
 
     private final Map<UUID, Product> products = new ConcurrentHashMap<>();
+    private volatile Runnable changed = () -> { };
 
     public ProductRepository() {
         String[] names = {"Runner", "Trail", "Court", "Classic", "Oxford", "Polo", "Tee", "Beanie",
@@ -52,13 +53,21 @@ public class ProductRepository {
         return Optional.ofNullable(products.get(id));
     }
 
+    /** Runs {@code listener} after every save and delete. */
+    public void onChange(Runnable listener) {
+        this.changed = listener;
+    }
+
     public Product save(Product product) {
         products.put(product.id(), product);
+        changed.run();
         return product;
     }
 
     public boolean delete(UUID id) {
-        return products.remove(id) != null;
+        boolean deleted = products.remove(id) != null;
+        if (deleted) changed.run();
+        return deleted;
     }
 
     private List<Product> matching(String query) {
