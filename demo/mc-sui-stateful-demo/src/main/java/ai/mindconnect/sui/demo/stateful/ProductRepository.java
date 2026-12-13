@@ -1,5 +1,7 @@
 package ai.mindconnect.sui.demo.stateful;
 
+import ai.mindconnect.ui.stateful.TableSort;
+
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -26,8 +28,20 @@ public class ProductRepository {
         }
     }
 
-    public List<Product> find(String query, int page, int size) {
-        return matching(query).stream().skip((long) (page - 1) * size).limit(size).toList();
+    /** Products matching {@code query} in the order {@code sort} asks for — by SKU when it is {@code null} —, from {@code offset}. */
+    public List<Product> find(String query, TableSort sort, int offset, int limit) {
+        Comparator<Product> order = Comparator.comparing(Product::sku);
+        if (sort != null) {
+            Comparator<Product> by = switch (sort.column()) {
+                case "name" -> Comparator.comparing(Product::name, String.CASE_INSENSITIVE_ORDER);
+                case "category" -> Comparator.comparing(Product::category);
+                case "price" -> Comparator.comparingLong(Product::priceCents);
+                case "active" -> Comparator.comparing(Product::active);
+                default -> Comparator.comparing(Product::sku);
+            };
+            order = (sort.descending() ? by.reversed() : by).thenComparing(Product::sku);
+        }
+        return matching(query).stream().sorted(order).skip(offset).limit(limit).toList();
     }
 
     public long count(String query) {
@@ -56,7 +70,6 @@ public class ProductRepository {
                 out.add(p);
             }
         }
-        out.sort(Comparator.comparing(Product::sku));
         return out;
     }
 }

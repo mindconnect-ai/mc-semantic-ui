@@ -75,8 +75,12 @@ public class ProductEditor extends SuiComponent<ProductEditor.State> {
                 .action(on(UiAction.secondary(id("cancel"), "Cancel")).click(e -> finished.run()));
     }
 
+    static long cents(BigDecimal price) {
+        return price.movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValueExact();
+    }
+
     private void save(State s, FormValues v) {
-        long cents = v.get(PRICE).movePointRight(2).setScale(0, RoundingMode.HALF_UP).longValueExact();
+        long cents = cents(v.get(PRICE));
         if (s.isNewProduct()) {
             products.save(new Product(UUID.randomUUID(), v.get(SKU), v.get(NAME), v.get(CATEGORY), cents, v.get(ACTIVE)));
             toast(UiToast.success("Product created."));
