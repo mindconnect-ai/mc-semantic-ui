@@ -418,6 +418,9 @@ private UiDialog editorDialog(State s) {
   render, so the parent sets `onSaved`/`onCancelled` right there. A callback
   that changes the parent's state shows in the same answer.
 
+[Components: wiring parent and child](./stateful-components.md) explains
+these wires one by one, with nested children and lists of children.
+
 :::warning In a component, every id goes through `id(...)`
 Node ids, dialog ids and `payload(...)` targets all go through `id(...)`.
 `form(...)` and `table(...)` do it for their fields and columns. A listener

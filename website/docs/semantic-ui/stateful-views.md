@@ -179,7 +179,8 @@ component calls plain callbacks its parent set while building it
 (`new ProductEditor(products).onFinished(() -> s.editor = null)`); a change
 to the parent's state shows in the same patch. **Lists**: one component per
 item, named after the data — `child("line-" + line.id(), …)` — with the
-states in a map or list of the parent's state.
+states in a map or list of the parent's state. Each wire, step by step with a
+running example, is in [Components: wiring parent and child](./stateful-components.md).
 
 ## Forms
 

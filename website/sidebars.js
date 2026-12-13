@@ -129,6 +129,7 @@ const sidebars = {
           items: [
             {type: 'doc', id: 'semantic-ui/stateful-views', label: 'Overview and reference'},
             {type: 'doc', id: 'semantic-ui/stateful-tutorial', label: 'Tutorial'},
+            {type: 'doc', id: 'semantic-ui/stateful-components', label: 'Components: wiring parent and child'},
             {type: 'doc', id: 'semantic-ui/stateful-architecture', label: 'How it works'},
             {type: 'doc', id: 'semantic-ui/stateful-compared', label: 'Compared with Vaadin and Swing'},
           ],
