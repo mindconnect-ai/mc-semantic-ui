@@ -72,6 +72,10 @@ fresh empty one, so nothing has to be moved by hand at release time.
 - **Stateful components.** `SuiComponent<S>` is a part of a page with its own
   state and listeners, placed with `child(name, state, component)` in a view
   or another component — reusable, several times on one page, in lists.
+- **Stateful forms.** `FormBinding` declares a form's fields once — kind,
+  label, how to read the value from an object, rules — and gives the rendered
+  fields with per-field messages, typed values on a valid submit and a small
+  `FormState` that keeps what the user typed.
 - **`UiPage.requestHeaders`.** Headers the browser client sends with every
   request a trigger on the page fires to its own origin; an answer carrying
   one replaces its value, the next page replaces the set. While a page carries

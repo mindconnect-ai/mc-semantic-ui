@@ -180,6 +180,38 @@ to the parent's state shows in the same patch. **Lists**: one component per
 item, named after the data — `child("line-" + line.id(), …)` — with the
 states in a map or list of the parent's state.
 
+## Forms
+
+A `FormBinding` declares a form's fields once — name, label, kind, how to read
+the value from an object, rules — and does the rest: the fields with the
+user's last input and a message each, reading and converting a submit,
+checking it.
+
+```java
+static final FormField<Product, String> NAME = FormField.text("name", "Name", Product::name).required();
+static final FormField<Product, BigDecimal> PRICE = FormField.decimal("price", "Price", Product::price)
+        .required().min(BigDecimal.ZERO, "Price must be ≥ 0.");
+static final FormBinding<Product> PRODUCT_FORM = FormBinding.of(NAME, PRICE);
+
+// State has `FormState form`, opened with PRODUCT_FORM.stateOf(product)
+return form("form", PRODUCT_FORM, s.form)
+    .action(on(UiAction.primary(id("save"), "Save")).click(e -> PRODUCT_FORM.submit(e, s.form)
+        .ifPresent(v -> products.save(product.with(v.get(NAME), v.get(PRICE))))));
+```
+
+The `FormState` in your state is plain JSON: the input as sent and the
+messages, so `abc` in a number field comes back as typed with *Enter a
+number.* beneath it. `submit` returns the typed values when every field and
+every cross-field rule (`PRODUCT_FORM.check(...)`) passes, and clears the
+messages; otherwise it leaves them in the state. The binding never writes
+into your object — build a record from `v.get(...)` or call a bean's setters.
+Kinds are text, textarea, password, richtext, hidden, integer, decimal,
+currency, percent, bool, date, time, dateTime, select and multiselect, read
+in the browser's own format; rules are `required`, `min`/`max`,
+`minLength`/`maxLength`, `pattern` and `check(predicate, message)`. Inside
+a component the ids are namespaced like any other, so the same form can sit
+on a page twice.
+
 ## Without JavaScript
 
 The SSR renderer turns the same trigger into a native `<form method="post">`.

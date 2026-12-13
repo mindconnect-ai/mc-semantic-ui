@@ -93,6 +93,7 @@ SSR on Spring, `UiHttpServer.Builder#html` or a `UiAppShell` on the JDK.
 | `toast(...)`, `navigate(url)`, `navigate(OtherView.class[, params])` | In a handler: feedback and leaving the view. |
 | `context()` | The instance's id, route and address, and `request()` — the call being answered, for a cookie or a host value. |
 | `child(name, state, component)` | In `render`: renders a `SuiComponent` here, returns its tree. |
+| `form(id, binding, formState)` | In `render`: a `UiForm` with the fields of a `FormBinding`, see [Forms](#forms). |
 | `id("save")` | The page-wide id for a local one; in a component `"editor.save"`. |
 
 `UiEvent` carries `nodeId()`, `event()`, `rowId()`, the harvested form as
@@ -142,6 +143,51 @@ s.lines.forEach((id, line) -> list.child(child("line-" + id, line, new LineEdito
 - **Upwards**, a component calls plain callbacks the parent set while
   building it — it is made fresh in every render. A callback that changes the
   parent's state shows in the same patch.
+
+## Forms
+
+Declare a form's fields once — name, label, kind, how to read the value from
+an object, rules — and let a `FormBinding` render them, read and convert a
+submit, check it and keep what the user typed:
+
+```java
+static final FormField<Product, String> NAME = FormField.text("name", "Name", Product::name).required();
+static final FormField<Product, BigDecimal> PRICE = FormField.decimal("price", "Price", Product::price)
+        .required().min(BigDecimal.ZERO, "Price must be ≥ 0.");
+static final FormBinding<Product> PRODUCT_FORM = FormBinding.of(NAME, PRICE);
+
+public static class State { UUID productId; FormState form; }   // opened with form = PRODUCT_FORM.stateOf(product)
+
+@Override protected UiNode render(State s) {
+    return form("form", PRODUCT_FORM, s.form)
+        .action(on(UiAction.primary(id("save"), "Save")).click(e -> PRODUCT_FORM.submit(e, s.form)
+            .ifPresent(v -> products.save(product.with(v.get(NAME), v.get(PRICE))))));
+}
+```
+
+- **`FormState`** is what lives in your state: the input as sent, per field
+  name, and the messages — `{"input":{"price":"abc"},"errors":{"price":"Enter a number."}}`.
+  A value that could not be read stays in the field as typed.
+- **`submit(e, state)`** reads the fields by their local names (so it works
+  in a component as in a view), converts, runs the rules and then the
+  cross-field rules (`binding.check(...)`). Valid: messages cleared, the
+  values returned. Otherwise: messages in the state, an empty result. For
+  what only you can tell afterwards, put a message yourself:
+  `s.form.fieldError("sku", "Already taken.")` or `s.form.formError(...)`.
+- **The object is never written.** `v.get(FIELD)` hands out typed values;
+  build a record from them or call a bean's setters.
+- **Kinds**: `text`, `textarea`, `password`, `richtext`, `hidden` (String),
+  `integer` (Integer), `decimal`, `currency`, `percent` (BigDecimal), `bool`,
+  `date`, `time`, `dateTime` (java.time), `select` (String, one of the
+  options), `multiselect` (List of String). Values are read in the browser's
+  wire format, the same in every locale (`1234.5`, `2026-03-01`, `08:30`).
+  Files come with an `upload` event, not with the form.
+- **Rules**: `required`, `min`/`max` (numbers, dates, times — also the
+  control's attributes), `minLength`/`maxLength`/`pattern` (text), `check(predicate, message)`.
+  Every rule but `required` lets an empty field pass. `customize(field -> …)`
+  sets what the binding does not, such as a placeholder or a step.
+- Two bound forms on one page need different field names; the same form
+  twice goes into a component each.
 
 ## Configuration
 

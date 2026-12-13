@@ -1,6 +1,7 @@
 package ai.mindconnect.ui.stateful;
 
 import ai.mindconnect.ui.model.UiDialog;
+import ai.mindconnect.ui.model.UiForm;
 import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiToast;
 
@@ -125,6 +126,24 @@ public abstract class SuiStatefulPart<S> {
         part.page = page;
         part.idPrefix = id(name);
         return part.renderPart(state);
+    }
+
+    // ── forms ──────────────────────────────────────────────────────────────
+
+    /**
+     * A form with the fields of {@code binding} as {@code state} has them:
+     * the user's last input, each field's message, the form's message above
+     * them. Ids go through {@link #id(String)} — the form's and every
+     * field's —, so the form works in a component as in a view. Add the
+     * buttons to the returned form; read the submit with
+     * {@link FormBinding#submit}.
+     */
+    protected final UiForm form(String localId, FormBinding<?> binding, FormState state) {
+        requireRendering();
+        Objects.requireNonNull(state, "a bound form needs its FormState — create it in the state before rendering");
+        UiForm form = UiForm.of(id(localId), null);
+        binding.fields(state, this::id).forEach(form::field);
+        return form.error(state.formError());
     }
 
     // ── render-time declarations ───────────────────────────────────────────
