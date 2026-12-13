@@ -193,9 +193,33 @@ merge single rows.
 
 ## Push
 
+```mermaid
+flowchart LR
+  app["Application<br/>something changed"]
+  subgraph server["Server"]
+    direction TB
+    broker["2 · Find the open pages<br/>that subscribed to the topic"]
+    event["5 · The normal event path:<br/>render, compare"]
+  end
+  page["Browser<br/>a page that called subscribe(topic)"]
+  app -- "1 · publish(topic)" --> broker
+  broker -- "3 · signal: refresh" --> page
+  page -- "4 · refresh event" --> event
+  event -- "6 · patch: what changed" --> page
+```
+
+The server never pushes content. It only tells the page that something it
+cares about changed; the page then asks, and gets a patch like after any
+click. The page keeps one open connection to the server for the signal.
+
+<details>
+<summary>The same path as a sequence diagram, with every class involved</summary>
+
 ![Push: notify, then fetch](/img/semantic-ui/stateful-push.svg)
 
 *Source: [stateful-push.puml](/img/semantic-ui/stateful-push.puml)*
+
+</details>
 
 `subscribe(topic)` in `render` declares a topic for this render, just as
 `dialog(...)` declares a dialog. A page with topics names one push stream
