@@ -59,9 +59,37 @@ sent**, which the next diff runs against. Everything else is made per call.
 
 ## An event, end to end
 
+```mermaid
+flowchart LR
+  before["Browser<br/>the user clicks"]
+  subgraph server["Server"]
+    direction TB
+    load["2 · Load the state"]
+    bind["3 · render(state)<br/>binds the listeners"]
+    listener["5 · Run the listener<br/>it changes the state"]
+    again["6 · render(state) again"]
+    keep["7 · Keep the new state"]
+    diff["8 · Compare old page and new page"]
+    load --> bind --> listener --> again --> keep --> diff
+  end
+  after["Browser<br/>9 · changes only those nodes"]
+  before -- "1 · event + form values" --> server
+  server -- "patch: what changed" --> after
+```
+
+A click goes to the server with the form's values. The server loads the
+state, renders once to find the listener, runs it, renders again and sends
+back only the difference. The numbers are the steps below; step 4 says
+where the old page for the comparison comes from.
+
+<details>
+<summary>The same path as a sequence diagram, with every class involved</summary>
+
 ![An event, end to end](/img/semantic-ui/stateful-event.svg)
 
 *Source: [stateful-event.puml](/img/semantic-ui/stateful-event.puml)*
+
+</details>
 
 1. **Trigger.** Every listener is an ordinary `UiTrigger` on the node:
    `POST /sui/s/{instance}/{node}/{event}`, with `?row={id}` for a row
@@ -165,9 +193,33 @@ merge single rows.
 
 ## Push
 
+```mermaid
+flowchart LR
+  app["Application<br/>something changed"]
+  subgraph server["Server"]
+    direction TB
+    broker["2 · Find the open pages<br/>that subscribed to the topic"]
+    event["5 · The normal event path:<br/>render, compare"]
+  end
+  page["Browser<br/>a page that called subscribe(topic)"]
+  app -- "1 · publish(topic)" --> broker
+  broker -- "3 · signal: refresh" --> page
+  page -- "4 · refresh event" --> event
+  event -- "6 · patch: what changed" --> page
+```
+
+The server never pushes content. It only tells the page that something it
+cares about changed; the page then asks, and gets a patch like after any
+click. The page keeps one open connection to the server for the signal.
+
+<details>
+<summary>The same path as a sequence diagram, with every class involved</summary>
+
 ![Push: notify, then fetch](/img/semantic-ui/stateful-push.svg)
 
 *Source: [stateful-push.puml](/img/semantic-ui/stateful-push.puml)*
+
+</details>
 
 `subscribe(topic)` in `render` declares a topic for this render, just as
 `dialog(...)` declares a dialog. A page with topics names one push stream

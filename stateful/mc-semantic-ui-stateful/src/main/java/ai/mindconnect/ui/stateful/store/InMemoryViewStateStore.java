@@ -33,7 +33,7 @@ public class InMemoryViewStateStore implements ViewStateStore {
     public void update(ViewInstance instance, long expectedVersion) {
         instances.compute(instance.getId(), (id, current) -> {
             long actual = current == null ? -1 : current.getVersion();
-            if (actual != expectedVersion) {
+            if (current == null || actual != expectedVersion) {
                 throw new VersionConflictException(id, expectedVersion, actual);
             }
             return instance.copy();

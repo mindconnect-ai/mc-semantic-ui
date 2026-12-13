@@ -179,7 +179,8 @@ component calls plain callbacks its parent set while building it
 (`new ProductEditor(products).onFinished(() -> s.editor = null)`); a change
 to the parent's state shows in the same patch. **Lists**: one component per
 item, named after the data — `child("line-" + line.id(), …)` — with the
-states in a map or list of the parent's state.
+states in a map or list of the parent's state. Each wire, step by step with a
+running example, is in [Components: wiring parent and child](./stateful-components.md).
 
 ## Forms
 
@@ -498,7 +499,8 @@ a view can `navigate("/admin/products")` to a controller page and a
 controller page can link to a route. Compared with Vaadin Flow, the state is
 a JSON document rather than a Java object graph on a sticky node, the
 listeners are re-bound rather than serialised, and the same view is also a
-no-JS site.
+no-JS site. The same screen written in Swing, in Vaadin Flow and as a view is
+in [Compared with Vaadin and Swing](./stateful-compared.md).
 
 Not in this version: a persistent store (JDBC is next) and loading table rows
 on scroll.
