@@ -89,6 +89,13 @@ class SuiFxStreamTest {
     }
 
     @Test
+    void aResumeUrlCarriesExactlyOneLastSeq() {
+        assertThat(SuiFxEventBus.withLastSeq("/s/1")).isEqualTo("/s/1?lastSeq=0");
+        assertThat(SuiFxEventBus.withLastSeq("/s/1?a=b")).isEqualTo("/s/1?a=b&lastSeq=0");
+        assertThat(SuiFxEventBus.withLastSeq("/s/1?lastSeq=5")).isEqualTo("/s/1?lastSeq=5");
+    }
+
+    @Test
     void everyPatchEventLandsAsItArrives() {
         serveSse("/agent", List.of("Sui-Stream-Channel", "run-7", "Sui-Stream-Label", "Import"),
                 patchEvent(1, "answer", "thinking"),

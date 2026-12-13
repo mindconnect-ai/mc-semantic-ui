@@ -36,7 +36,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  * alone: what a mock servlet cannot show — events arriving while the stream
  * is still open, and the server noticing that the client has gone.
  */
-@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT,
+        properties = "server.forward-headers-strategy=framework")
 @org.junit.jupiter.api.Timeout(30)
 class UiEndpointTomcatTest {
 
@@ -73,7 +74,16 @@ class UiEndpointTomcatTest {
         UiEndpoints endpoints() {
             return router -> router
                     .handle(WATCH, r -> UiResponse.stream("stock", "Stock", "/agents", SINKS::add))
-                    .handle(SAVE, r -> UiResponse.patch(UiPatch.of().toast(UiToast.success(r.body(Form.class).name()))));
+                    .handle(SAVE, r -> UiResponse.patch(UiPatch.of().toast(UiToast.success(r.body(Form.class).name()))))
+                    .handle(UiRoute.get("/items/{id}/"), r -> UiResponse.text("item " + r.path("id")))
+                    .handle(UiRoute.get("/screen"), r -> UiResponse.page(ai.mindconnect.ui.model.UiPage.show(
+                            new ai.mindconnect.ui.model.UiText())));
+        }
+
+        /** The application's shell, by the host the browser addressed. */
+        @Bean
+        ai.mindconnect.ui.endpoint.UiAppShell shell() {
+            return (request, page) -> UiResponse.html("<html>" + request.host() + "</html>");
         }
 
         @Bean
@@ -115,6 +125,16 @@ class UiEndpointTomcatTest {
         String old() {
             return "old";
         }
+
+        @org.springframework.web.bind.annotation.GetMapping("/old-screen")
+        ai.mindconnect.ui.model.UiPage oldScreen() {
+            return ai.mindconnect.ui.model.UiPage.show(new ai.mindconnect.ui.model.UiText());
+        }
+
+        @org.springframework.web.bind.annotation.GetMapping("/shop/home/")
+        String home() {
+            return "old";
+        }
     }
 
     @org.springframework.beans.factory.annotation.Autowired
@@ -122,9 +142,11 @@ class UiEndpointTomcatTest {
 
     @Test
     void saysWhichControllerMethodAnEndpointHasTakenThePlaceOf() {
-        assertEquals(java.util.List.of("POST /save is answered by a UI endpoint and by OldController#save;"
+        assertEquals(java.util.Set.of("POST /save is answered by a UI endpoint and by OldController#save;"
+                        + " the endpoint is asked first, the controller method is never called",
+                        "GET /shop/home/ is answered by a UI endpoint and by OldController#home;"
                         + " the endpoint is asked first, the controller method is never called"),
-                UiEndpointAutoConfiguration.shadowed(router, mappings));
+                java.util.Set.copyOf(UiEndpointAutoConfiguration.shadowed(router, mappings)));
     }
 
     @Test
@@ -155,12 +177,49 @@ class UiEndpointTomcatTest {
 
     @Test
     void theAutoConfigurationMountsTheEndpoints() throws Exception {
-        assertEquals(6, router.routes().size());
+        assertEquals(8, router.routes().size());
         assertEquals(404, client.send(to("/missing").build(), HttpResponse.BodyHandlers.discarding()).statusCode());
         var response = client.send(to("/save").header("Content-Type", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"ada\"}")).build(), HttpResponse.BodyHandlers.ofString());
         assertEquals(200, response.statusCode());
         assertTrue(response.body().contains("ada"), response.body());
+    }
+
+    @Test
+    void answersABrowserWithTheShellOfTheHostItAddressedAndTheAppWithThePage() throws Exception {
+        var shell = client.send(to("/screen").header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8").build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals("<html>127.0.0.1</html>", shell.body());
+        assertTrue(shell.headers().firstValue("Content-Type").orElseThrow().startsWith("text/html"));
+        var proxied = client.send(to("/screen").header("Accept", "text/html").header("X-Forwarded-Host", "brand.example:443")
+                .build(), HttpResponse.BodyHandlers.ofString());
+        assertEquals("<html>brand.example</html>", proxied.body());
+        var page = client.send(to("/screen").header("Accept", "application/json").build(), HttpResponse.BodyHandlers.ofString());
+        assertTrue(page.headers().firstValue("Content-Type").orElseThrow().startsWith("application/json"), page.body());
+    }
+
+    @Test
+    void answersABrowserWithTheShellWhereAControllerServesThePage() throws Exception {
+        var shell = client.send(to("/old-screen").header("Accept", "text/html,application/xhtml+xml,*/*;q=0.8").build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertEquals(200, shell.statusCode());
+        assertEquals("<html>127.0.0.1</html>", shell.body());
+        assertTrue(shell.headers().firstValue("Content-Type").orElseThrow().startsWith("text/html"));
+        var page = client.send(to("/old-screen").header("Accept", "application/json").build(), HttpResponse.BodyHandlers.ofString());
+        assertTrue(page.headers().firstValue("Content-Type").orElseThrow().startsWith("application/json"), page.body());
+        assertEquals("old", client.send(to("/old").header("Accept", "text/html,*/*;q=0.8").build(),
+                HttpResponse.BodyHandlers.ofString()).body());
+    }
+
+    @Test
+    void answersAPathWithAndWithoutATrailingSlash() throws Exception {
+        for (String path : java.util.List.of("/items/7", "/items/7/")) {
+            assertEquals("item 7", client.send(to(path).build(), HttpResponse.BodyHandlers.ofString()).body());
+        }
+        assertEquals("/shop/home", client.send(to("/shop/home/").build(), HttpResponse.BodyHandlers.ofString()).body());
+        var saved = client.send(to("/save/").header("Content-Type", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString("{\"name\":\"ada\"}")).build(), HttpResponse.BodyHandlers.ofString());
+        assertTrue(saved.body().contains("ada"), saved.body());
     }
 
     @Test

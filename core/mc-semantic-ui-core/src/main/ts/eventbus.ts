@@ -811,9 +811,10 @@ export class SuiEventBus {
      * For every server-listed active stream whose channelId we don't already
      * have a live {@link StreamHandle} for, open a GET to the server's resume
      * URL and feed the resulting SSE stream through the same
-     * {@link #consumeSse} path as a fresh POST stream. {@code lastSeq} is sent
-     * as 0 — the client had no prior knowledge of this stream, so the server
-     * replays whatever it still has in its ring buffer.
+     * {@link #consumeSse} path as a fresh POST stream. {@code lastSeq} is the
+     * last event id a finished handle for the channel saw, otherwise the value
+     * the resume URL came with, otherwise 0 — the server replays whatever it
+     * still has in its ring buffer after it.
      *
      * <p>A handle that has reached {@code completed} or {@code errored} does
      * not count as "already have": its connection is over, and it only sits in
@@ -832,11 +833,13 @@ export class SuiEventBus {
         for (const entry of entries) {
             if (!entry?.channelId || !entry.resumeUrl) continue;
             const existing = this.streams.get(entry.channelId);
+            let lastSeq = 0;
             if (existing) {
                 if (existing.state !== "completed" && existing.state !== "errored") continue;
+                lastSeq = existing.lastSeq;
                 this.discardStream(existing);
             }
-            void this.openReconnectStream(entry).catch(err => {
+            void this.openReconnectStream(entry, lastSeq).catch(err => {
                 console.warn(`SuiEventBus: reconnect ${entry.channelId} failed`, err);
             });
         }
@@ -845,9 +848,13 @@ export class SuiEventBus {
     /**
      * GET-side counterpart to {@link #streamBehavior}. Same lifecycle (handle
      * in the registry, pageAttached reconcile, dispatchStreamEvent) but
-     * issues a GET with {@code lastSeq=0} instead of a POST with a payload.
+     * issues a GET carrying exactly one {@code lastSeq} instead of a POST with
+     * a payload: the given last event id when there is one, otherwise the one
+     * the resume URL came with.
      */
-    private async openReconnectStream(entry: NonNullable<UiPage["activeStreams"]>[number]): Promise<void> {
+    private async openReconnectStream(entry: NonNullable<UiPage["activeStreams"]>[number],
+                                      knownLastSeq: number): Promise<void> {
+        const url = withLastSeq(entry.resumeUrl, knownLastSeq);
         const abortController = new AbortController();
         const handle: StreamHandle = {
             channelId: entry.channelId,
@@ -861,7 +868,7 @@ export class SuiEventBus {
             state: "idle",
             bufferedEvents: [],
             pageAttached: true,          // opened because the page named it
-            lastSeq: 0,
+            lastSeq: url.lastSeq,
             lastActivityAt: Date.now(),
             abort: () => abortController.abort(),
         };
@@ -873,12 +880,9 @@ export class SuiEventBus {
         this.streams.set(entry.channelId, handle);
         this.notifyStreamState();
 
-        const url = entry.resumeUrl.includes("?")
-            ? `${entry.resumeUrl}&lastSeq=0`
-            : `${entry.resumeUrl}?lastSeq=0`;
         let res: Response;
         try {
-            res = await this.fetcher(url, {
+            res = await this.fetcher(url.href, {
                 method: "GET",
                 headers: { "Accept": "text/event-stream" },
                 signal: abortController.signal,
@@ -2586,6 +2590,25 @@ function readInputValue(
  * identifiers — backslash-escaping double quotes is enough in practice and
  * keeps this file dependency-free.
  */
+/**
+ * The resume URL with exactly one {@code lastSeq}: the known last event id when
+ * there is one, otherwise the value the URL came with, otherwise 0. The URL
+ * stays as relative as it was given.
+ */
+export function withLastSeq(resumeUrl: string, knownLastSeq: number): { href: string; lastSeq: number } {
+    const hashAt = resumeUrl.indexOf("#");
+    const hash = hashAt >= 0 ? resumeUrl.slice(hashAt) : "";
+    const beforeHash = hashAt >= 0 ? resumeUrl.slice(0, hashAt) : resumeUrl;
+    const queryAt = beforeHash.indexOf("?");
+    const path = queryAt >= 0 ? beforeHash.slice(0, queryAt) : beforeHash;
+    const params = new URLSearchParams(queryAt >= 0 ? beforeHash.slice(queryAt + 1) : "");
+    const given = Number.parseInt(params.get("lastSeq") ?? "", 10);
+    const lastSeq = knownLastSeq > 0 ? knownLastSeq : (Number.isFinite(given) && given > 0 ? given : 0);
+    params.delete("lastSeq");
+    params.append("lastSeq", String(lastSeq));
+    return { href: `${path}?${params.toString()}${hash}`, lastSeq };
+}
+
 /** True for the rejection a fetch reader produces when its controller aborts. */
 function isAbort(err: unknown): boolean {
     return typeof err === "object" && err !== null && (err as { name?: string }).name === "AbortError";

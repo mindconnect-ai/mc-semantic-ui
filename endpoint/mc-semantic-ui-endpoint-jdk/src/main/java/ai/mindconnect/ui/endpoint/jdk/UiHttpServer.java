@@ -53,6 +53,10 @@ import java.util.function.Function;
 public final class UiHttpServer implements AutoCloseable {
 
     private static final String SESSION_COOKIE = "SUI_SESSION";
+    /** The exchange attribute under which the endpoint's own headers wait to be sent. */
+    private static final String HEADERS = UiHttpServer.class.getName() + ".headers";
+    /** The exchange attribute under which the endpoint's cookies wait to be sent. */
+    private static final String COOKIES = UiHttpServer.class.getName() + ".cookies";
     private static final ObjectMapper MAPPER = new ObjectMapper().findAndRegisterModules();
 
     private final UiRouter router;
@@ -61,6 +65,7 @@ public final class UiHttpServer implements AutoCloseable {
     private final SuiAssetRegistry assets;
     private final Map<String, StoredSession> sessions = new ConcurrentHashMap<>();
     private final long sessionTimeoutNanos;
+    private final long maxBodySize;
     private final HttpServer server;
     private final ExecutorService executor;
 
@@ -70,6 +75,7 @@ public final class UiHttpServer implements AutoCloseable {
         this.customizer = b.customizer;
         this.assets = b.assets;
         this.sessionTimeoutNanos = b.sessionTimeout.toNanos();
+        this.maxBodySize = b.maxBodySize;
         this.server = HttpServer.create(new InetSocketAddress(b.host, b.port), 0);
         this.executor = Executors.newVirtualThreadPerTaskExecutor();
         server.setExecutor(executor);
@@ -101,6 +107,7 @@ public final class UiHttpServer implements AutoCloseable {
         private BiConsumer<HttpExchange, UiRequest.Builder> customizer = (exchange, request) -> { };
         private SuiAssetRegistry assets;
         private Duration sessionTimeout = Duration.ofMinutes(30);
+        private long maxBodySize;
 
         private Builder(UiRouter router) {
             this.router = router;
@@ -147,6 +154,17 @@ public final class UiHttpServer implements AutoCloseable {
             return this;
         }
 
+        /**
+         * The most bytes a call may send; zero or less, the default, for no
+         * limit. A larger body is not read: an endpoint that reads it gets
+         * {@link UiRequest.TooLargeException}, which the router answers as
+         * {@link UiResponse#tooLarge} unless it maps it to something else.
+         */
+        public Builder maxBodySize(long bytes) {
+            this.maxBodySize = bytes;
+            return this;
+        }
+
         /** Adds what only this host knows to every request: a user, a tenant. */
         public Builder customize(BiConsumer<HttpExchange, UiRequest.Builder> customizer) {
             this.customizer = customizer;
@@ -174,10 +192,10 @@ public final class UiHttpServer implements AutoCloseable {
                     if (!staticFile(exchange, path)) status(exchange, 404);
                     return;
                 }
-                keepOpen = write(exchange, router.dispatch(read(exchange, route.get(), new Body(exchange))));
+                keepOpen = write(exchange, router.dispatch(read(exchange, route.get(), new Body(exchange, maxBodySize))));
                 return;
             }
-            var body = new Body(exchange);
+            var body = new Body(exchange, maxBodySize);
             var found = router.find(body.method(exchange.getRequestMethod()), path);
             if (found.isEmpty()) {
                 status(exchange, 404);
@@ -204,12 +222,32 @@ public final class UiHttpServer implements AutoCloseable {
         final String contentType;
         final String media;
         final byte[] bytes;
+        /** Why the body was not read, or null when it was. */
+        final String tooLarge;
         private Map<String, List<String>> fields;
 
-        Body(HttpExchange exchange) throws IOException {
+        Body(HttpExchange exchange, long limit) throws IOException {
             this.contentType = exchange.getRequestHeaders().getFirst("Content-Type");
             this.media = contentType == null ? "" : contentType.split(";")[0].trim().toLowerCase();
-            this.bytes = exchange.getRequestBody().readAllBytes();
+            byte[] read = limit <= 0 || announced(exchange) > limit ? null
+                    : exchange.getRequestBody().readNBytes((int) Math.min(limit + 1, Integer.MAX_VALUE));
+            if (limit > 0 && (read == null || read.length > limit)) {
+                this.bytes = new byte[0];
+                this.tooLarge = "The request is larger than the " + limit + " bytes the server takes";
+            } else {
+                this.bytes = read != null ? read : exchange.getRequestBody().readAllBytes();
+                this.tooLarge = null;
+            }
+        }
+
+        /** The length the client announced, or -1. */
+        private static long announced(HttpExchange exchange) {
+            try {
+                String length = exchange.getRequestHeaders().getFirst("Content-Length");
+                return length == null ? -1 : Long.parseLong(length.trim());
+            } catch (NumberFormatException unreadable) {
+                return -1;
+            }
         }
 
         Map<String, List<String>> fields() {
@@ -232,7 +270,10 @@ public final class UiHttpServer implements AutoCloseable {
     }
 
     private UiRequest read(HttpExchange exchange, UiRequest.Builder builder, Body sent) throws IOException {
+        // The Host header as it came: this server sits behind no proxy whose forwarded headers it could trust.
         builder.query(pairs(exchange.getRequestURI().getRawQuery()))
+                .headers(exchange.getRequestHeaders())
+                .host(exchange.getRequestHeaders().getFirst("Host"))
                 .session(session(exchange));
         String language = exchange.getRequestHeaders().getFirst("Accept-Language");
         if (language != null && !language.isBlank()) {
@@ -241,7 +282,9 @@ public final class UiHttpServer implements AutoCloseable {
 
         String media = sent.media;
         byte[] body = sent.bytes;
-        if (media.equals("application/x-www-form-urlencoded")) {
+        if (sent.tooLarge != null) {
+            builder.tooLarge(sent.tooLarge);
+        } else if (media.equals("application/x-www-form-urlencoded")) {
             var fields = new LinkedHashMap<>(sent.fields());
             fields.remove("_method");
             builder.fields(fields);
@@ -257,6 +300,17 @@ public final class UiHttpServer implements AutoCloseable {
     /** @return whether the exchange stays open after this call, as a stream's does */
     private boolean write(HttpExchange exchange, UiResponse response) throws IOException {
         switch (response) {
+            case UiResponse.WithHeaders with -> {
+                var headers = new java.util.TreeMap<String, String>(String.CASE_INSENSITIVE_ORDER);
+                headers.putAll(with.headers());
+                if (with.caching() != null && !headers.containsKey("Cache-Control")) {
+                    headers.put("Cache-Control", (with.caching().forEveryone() ? "public" : "private")
+                            + ", max-age=" + with.caching().duration().toSeconds());
+                }
+                exchange.setAttribute(HEADERS, headers);
+                exchange.setAttribute(COOKIES, with.cookies());
+                return write(exchange, with.response());
+            }
             case UiResponse.Page page -> {
                 if (html != null && wantsHtml(exchange)) {
                     text(exchange, 200, "text/html; charset=utf-8", html.apply(page.page()));
@@ -266,17 +320,21 @@ public final class UiHttpServer implements AutoCloseable {
             }
             case UiResponse.Patch patch -> text(exchange, 200, "application/json", MAPPER.writeValueAsString(patch.patch()));
             case UiResponse.Text text -> text(exchange, 200, textType(text.contentType()), text.text() == null ? "" : text.text());
-            case UiResponse.NotFound notFound -> reason(exchange, 404, notFound.message());
-            case UiResponse.TooLarge tooLarge -> reason(exchange, 413, tooLarge.message());
-            case UiResponse.Unavailable unavailable -> reason(exchange, 503, unavailable.message());
-            case UiResponse.Failed failed -> reason(exchange, 500, failed.message());
-            case UiResponse.Forbidden forbidden -> reason(exchange, 403, forbidden.message());
-            case UiResponse.Unauthorized unauthorized -> status(exchange, 401);
-            case UiResponse.Invalid invalid -> reason(exchange, 400, invalid.message());
+            case UiResponse.NotFound notFound -> reason(exchange, 404, notFound.message(), notFound.contentType());
+            case UiResponse.TooLarge tooLarge -> reason(exchange, 413, tooLarge.message(), tooLarge.contentType());
+            case UiResponse.Unavailable unavailable ->
+                    reason(exchange, 503, unavailable.message(), unavailable.contentType());
+            case UiResponse.Failed failed -> reason(exchange, 500, failed.message(), failed.contentType());
+            case UiResponse.Forbidden forbidden -> reason(exchange, 403, forbidden.message(), forbidden.contentType());
+            case UiResponse.Unauthorized unauthorized ->
+                    reason(exchange, 401, unauthorized.message(), unauthorized.contentType());
+            case UiResponse.Invalid invalid -> reason(exchange, 400, invalid.message(), invalid.contentType());
             case UiResponse.Navigate navigate -> {
                 exchange.getResponseHeaders().set("Location", navigate.url());
                 status(exchange, 303);
             }
+            case UiResponse.Done done -> status(exchange, 204);
+            case UiResponse.Json json -> text(exchange, 200, "application/json", MAPPER.writeValueAsString(json.value()));
             case UiResponse.File file -> {
                 var headers = exchange.getResponseHeaders();
                 headers.set("Content-Type", readable(file.contentType()) ? file.contentType() : "application/octet-stream");
@@ -285,7 +343,7 @@ public final class UiHttpServer implements AutoCloseable {
                 // The type is the one the endpoint named: a browser must not guess another from the bytes.
                 headers.set("X-Content-Type-Options", "nosniff");
                 // To this server 0 means "length unknown, send chunked" and -1 "no body at all".
-                exchange.sendResponseHeaders(200, file.size() > 0 ? file.size() : file.size() == 0 ? -1 : 0);
+                send(exchange, 200, file.size() > 0 ? file.size() : file.size() == 0 ? -1 : 0);
                 if (file.size() != 0) {
                     try (var out = exchange.getResponseBody()) {
                         file.content().writeTo(out);
@@ -299,7 +357,7 @@ public final class UiHttpServer implements AutoCloseable {
                 if (stream.channelId() != null) headers.set("Sui-Stream-Channel", stream.channelId());
                 if (stream.label() != null) headers.set("Sui-Stream-Label", stream.label());
                 if (stream.returnHref() != null) headers.set("Sui-Stream-Return-Href", stream.returnHref());
-                exchange.sendResponseHeaders(200, 0);
+                send(exchange, 200, 0);
                 exchange.getResponseBody().flush();
                 stream.open().accept(new ExchangeSink(exchange));
                 return true;
@@ -318,10 +376,32 @@ public final class UiHttpServer implements AutoCloseable {
     }
 
     private static void status(HttpExchange exchange, int status) throws IOException {
-        exchange.sendResponseHeaders(status, -1);
+        send(exchange, status, -1);
     }
 
-    /** A status with its reason as plain text; with no reason, a status and nothing else. */
+    /** Sends the status and the headers, the endpoint's own last so that they win. */
+    @SuppressWarnings("unchecked")
+    private static void send(HttpExchange exchange, int status, long length) throws IOException {
+        if (exchange.getAttribute(HEADERS) instanceof Map<?, ?> headers) {
+            ((Map<String, String>) headers).forEach(exchange.getResponseHeaders()::set);
+        }
+        if (exchange.getAttribute(COOKIES) instanceof List<?> cookies) {
+            for (Object cookie : cookies) exchange.getResponseHeaders().add("Set-Cookie", setCookie((UiResponse.Cookie) cookie));
+        }
+        exchange.sendResponseHeaders(status, length);
+    }
+
+    /** A cookie as its {@code Set-Cookie} header; this server speaks plain HTTP, so it is secure only when it says so. */
+    private static String setCookie(UiResponse.Cookie cookie) {
+        var header = new StringBuilder(cookie.name()).append('=').append(cookie.value())
+                .append("; Path=").append(cookie.path() == null ? "/" : cookie.path());
+        if (cookie.maxAge() != null) header.append("; Max-Age=").append(cookie.maxAge().toSeconds());
+        if (cookie.httpOnly()) header.append("; HttpOnly");
+        if (cookie.secure()) header.append("; Secure");
+        if (cookie.sameSite() != null) header.append("; SameSite=").append(cookie.sameSite());
+        return header.toString();
+    }
+
     /** Whether a content type reads as {@code type/subtype}, with or without parameters. */
     private static boolean readable(String contentType) {
         return contentType != null && contentType.matches("[\\w!#$&^.+-]+/[\\w!#$&^.+*-]+\\s*(;.*)?");
@@ -333,15 +413,16 @@ public final class UiHttpServer implements AutoCloseable {
         return type + "; charset=utf-8";
     }
 
-    private static void reason(HttpExchange exchange, int status, String message) throws IOException {
+    /** A status with its reason, plain text unless it names a type; with no reason, a status and nothing else. */
+    private static void reason(HttpExchange exchange, int status, String message, String contentType) throws IOException {
         if (message == null || message.isEmpty()) status(exchange, status);
-        else text(exchange, status, "text/plain; charset=utf-8", message);
+        else text(exchange, status, textType(contentType), message);
     }
 
     private static void text(HttpExchange exchange, int status, String contentType, String text) throws IOException {
         byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
         exchange.getResponseHeaders().set("Content-Type", contentType);
-        exchange.sendResponseHeaders(status, bytes.length == 0 ? -1 : bytes.length);
+        send(exchange, status, bytes.length == 0 ? -1 : bytes.length);
         if (bytes.length > 0) exchange.getResponseBody().write(bytes);
     }
 
@@ -447,8 +528,19 @@ public final class UiHttpServer implements AutoCloseable {
             }
 
             @Override
+            public synchronized <T> T get(String key) {
+                return created == null ? null : created.values.get(key);
+            }
+
+            @Override
             public synchronized void remove(String key) {
                 if (created != null) created.values.remove(key);
+            }
+
+            @Override
+            public void put(String key, Object value) {
+                if (value == null) remove(key);
+                else stored().values.put(key, value);
             }
         };
     }

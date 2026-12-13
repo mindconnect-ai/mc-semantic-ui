@@ -59,6 +59,15 @@ class UiRouteTest {
     }
 
     @Test
+    void takesAPathWithATrailingSlashAsThePathWithout() {
+        assertEquals(UiRoute.get("/agents"), UiRoute.get("/agents/"));
+        assertEquals("/", UiRoute.get("/").path());
+        assertEquals(Map.of("name", "billing"), UiRoute.get("/agents/{name}").match("/agents/billing/"));
+        assertEquals(Map.of(), UiRoute.get("/agents/").match("/agents"));
+        assertNull(UiRoute.get("/agents").match("/agents//"));
+    }
+
+    @Test
     void keepsInAPathValueWhatASegmentMayHoldAndEscapesTheRest() {
         var route = UiRoute.get("/skills/{ref}");
         assertEquals("/skills/acme:billing@2", route.url("acme:billing@2"));

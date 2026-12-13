@@ -11,6 +11,12 @@ package ai.mindconnect.ui.endpoint;
  * });
  * }</pre>
  *
+ * <p>The answer a filter gets from {@code next} never carries
+ * {@link UiResponse#withHeader headers}: the router holds them back and puts
+ * them around what the filter returns, so a page with an {@code ETag} is
+ * still a {@code Page} here, and the layout keeps the {@code ETag}. Headers
+ * the filter adds itself win over those.
+ *
  * <p>A filter that binds something for the duration of the call (a scope, a
  * thread-local) covers the handler only. A stream's events are sent later,
  * from the application's own threads, so whatever the producer needs it must

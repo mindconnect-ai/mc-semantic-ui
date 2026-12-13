@@ -1,5 +1,6 @@
 package ai.mindconnect.ui.endpoint.spring;
 
+import ai.mindconnect.ui.endpoint.UiAppShell;
 import ai.mindconnect.ui.endpoint.UiEndpointBinding;
 import ai.mindconnect.ui.endpoint.UiEndpoints;
 import ai.mindconnect.ui.endpoint.UiFilter;
@@ -17,8 +18,10 @@ import org.springframework.boot.autoconfigure.condition.ConditionalOnMissingBean
 import org.springframework.boot.autoconfigure.condition.ConditionalOnWebApplication;
 import org.springframework.context.annotation.Bean;
 import org.springframework.util.ClassUtils;
+import org.springframework.web.servlet.HandlerExceptionResolver;
 import org.springframework.web.servlet.function.RouterFunction;
 import org.springframework.web.servlet.function.ServerResponse;
+import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerAdapter;
 import org.springframework.web.servlet.mvc.method.annotation.RequestMappingHandlerMapping;
 
 import java.util.ArrayList;
@@ -29,7 +32,9 @@ import java.util.ServiceLoader;
 /**
  * Collects every {@link UiEndpoints} and {@link UiFilter} bean and every bean
  * of a class annotated with {@code @UiEndpoint} into one {@link UiRouter} — a
- * {@link UiEndpointFilter} bean goes around the classes it picks —, lets every {@link UiRouterCustomizer} bean finish it — to
+ * {@link UiEndpointFilter} bean goes around the classes it picks —, answers
+ * a browser loading a page with the {@link UiAppShell} bean where there is
+ * one, lets every {@link UiRouterCustomizer} bean finish it — to
  * map exceptions, say — and mounts it on Spring MVC. An application that
  * wants to build the router entirely by itself declares its own
  * {@code UiRouter} bean and this one steps aside.
@@ -45,8 +50,10 @@ public class UiEndpointAutoConfiguration {
     @ConditionalOnMissingBean
     public UiRouter uiRouter(ObjectProvider<UiFilter> filters, ObjectProvider<UiEndpoints> endpoints,
                              ObjectProvider<UiRouterCustomizer> customizers,
-                             ObjectProvider<UiEndpointFilter> groupFilters, ListableBeanFactory beans) {
+                             ObjectProvider<UiEndpointFilter> groupFilters, ObjectProvider<UiAppShell> shell,
+                             ListableBeanFactory beans) {
         var router = new UiRouter();
+        shell.ifAvailable(router::shell);
         filters.orderedStream().forEach(router::filter);
         endpoints.orderedStream().forEach(router::add);
         for (UiEndpointBinding<?> binding : ServiceLoader.load(UiEndpointBinding.class, ClassUtils.getDefaultClassLoader())) {
@@ -69,6 +76,24 @@ public class UiEndpointAutoConfiguration {
     public RouterFunction<ServerResponse> uiEndpointRouterFunction(
             UiRouter router, ObjectProvider<UiRequestCustomizer> customizers, ObjectProvider<ObjectMapper> mapper) {
         return UiEndpointRouterFunction.of(router, customizers.orderedStream().toList(), mapper.getIfUnique());
+    }
+
+    /** Answers an upload above the multipart limit on a route of the router through the router. */
+    @Bean
+    public HandlerExceptionResolver uiEndpointUploadLimit(
+            UiRouter router, ObjectProvider<UiRequestCustomizer> customizers, ObjectProvider<ObjectMapper> mapper,
+            ObjectProvider<RequestMappingHandlerAdapter> adapters) {
+        return UiEndpointRouterFunction.uploadLimit(router, customizers.orderedStream().toList(), mapper.getIfUnique(),
+                () -> adapters.getObject().getMessageConverters());
+    }
+
+    /** Answers a browser that loads a page an annotated controller serves with the {@link UiAppShell}, if there is one. */
+    @Bean
+    public UiAppShellAdvice uiAppShellAdvice(ObjectProvider<UiAppShell> shell, ObjectProvider<UiRequestCustomizer> customizers,
+                                             ObjectProvider<ObjectMapper> mapper,
+                                             ObjectProvider<RequestMappingHandlerAdapter> adapters) {
+        return new UiAppShellAdvice(shell::getIfAvailable, customizers.orderedStream().toList(), mapper.getIfUnique(),
+                () -> adapters.getObject().getMessageConverters());
     }
 
     /**
@@ -106,8 +131,12 @@ public class UiEndpointAutoConfiguration {
         return found;
     }
 
-    /** A path with the names of its values taken out, so that {@code /a/{id}} and {@code /a/{name}} are the same. */
+    /**
+     * A path with the names of its values and a trailing slash taken out, so
+     * that {@code /a/{id}}, {@code /a/{name}} and {@code /a/{id}/} are the same.
+     */
     private static String shape(String path) {
-        return path.replaceAll("\\{[^/}]*}", "{}");
+        String shape = path.replaceAll("\\{[^/}]*}", "{}");
+        return shape.length() > 1 && shape.endsWith("/") ? shape.substring(0, shape.length() - 1) : shape;
     }
 }

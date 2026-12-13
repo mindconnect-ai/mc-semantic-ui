@@ -298,6 +298,31 @@ describe("SuiEventBus stream lifecycle", () => {
         assert.deepEqual(handles(bus), [{ channelId: "msg-list-1", state: "idle" }]);
     });
 
+    test("a reopened stream asks for what came after the last event it saw, once", async () => {
+        bus.applyPage({ node: { targets: ["msg-list-1"] }, activeStreams: [{
+            channelId: "msg-list-1", resumeUrl: "/streams/msg-list-1?lastSeq=3&x=1", returnHref: "/page" }] });
+        await settle();
+        assert.equal(requests[0].url, "/streams/msg-list-1?x=1&lastSeq=3", "the URL's own value, not a second one");
+        requests[0].respond();
+        await settle();
+        requests[0].write("id: 9\nevent: patch\ndata: {}\n\n");
+        await settle();
+        requests[0].end();
+        await settle();
+        bus.applyPage({ node: { targets: ["msg-list-1"] }, activeStreams: [{
+            channelId: "msg-list-1", resumeUrl: "/streams/msg-list-1?lastSeq=3&x=1", returnHref: "/page" }] });
+        await settle();
+        assert.equal(requests[1].url, "/streams/msg-list-1?x=1&lastSeq=9", "the last event id wins");
+    });
+
+    test("withLastSeq keeps exactly one lastSeq", async () => {
+        const { withLastSeq } = await import(path.join(DIST, "eventbus.js"));
+        assert.deepEqual(withLastSeq("/s/1", 0), { href: "/s/1?lastSeq=0", lastSeq: 0 });
+        assert.deepEqual(withLastSeq("/s/1?lastSeq=5", 0), { href: "/s/1?lastSeq=5", lastSeq: 5 });
+        assert.deepEqual(withLastSeq("/s/1?lastSeq=5&lastSeq=0", 7), { href: "/s/1?lastSeq=7", lastSeq: 7 });
+        assert.deepEqual(withLastSeq("/s/1?a=b#f", 2), { href: "/s/1?a=b&lastSeq=2#f", lastSeq: 2 });
+    });
+
     test("a stream closed on purpose is not reported as lost", async () => {
         const seen = recordStates();
         bus.applyPage(page("msg-list-1"));

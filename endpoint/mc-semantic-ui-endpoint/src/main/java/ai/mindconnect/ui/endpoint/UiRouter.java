@@ -31,6 +31,8 @@ public final class UiRouter {
     private final List<UiFilter> filters = new ArrayList<>();
     private final Map<Class<?>, Function<Exception, UiResponse>> errors = new LinkedHashMap<>();
 
+    private UiAppShell shell;
+
     /** The filters of the group that is registering its routes right now. */
     private List<UiFilter> group = List.of();
 
@@ -62,7 +64,10 @@ public final class UiRouter {
         return this;
     }
 
-    /** Answers {@code route} with {@code handler}. A verb and path can be answered once only. */
+    /**
+     * Answers {@code route} with {@code handler}. A verb and path can be
+     * answered once only; {@code /agents} and {@code /agents/} are one path.
+     */
     public UiRouter handle(UiRoute route, UiHandler handler) {
         if (handlers.putIfAbsent(key(route), new Entry(route, handler, group)) != null) {
             throw new IllegalStateException(route.method() + " " + route.path() + " is already handled");
@@ -77,11 +82,22 @@ public final class UiRouter {
     }
 
     /**
+     * Answers a browser that loads the address of a page with the
+     * application's shell instead of the page; see {@link UiAppShell}.
+     */
+    public UiRouter shell(UiAppShell shell) {
+        this.shell = shell;
+        return this;
+    }
+
+    /**
      * Turns an exception of {@code type}, thrown by a handler or a filter,
      * into a response. The closest type wins; an exception nobody maps is
      * thrown on to the caller — except a request that could not be read
      * ({@link UiRequest.InvalidException}), which is answered with
-     * {@link UiResponse#invalid}.
+     * {@link UiResponse#invalid}, and one whose body was too large to be read
+     * ({@link UiRequest.TooLargeException}), answered with
+     * {@link UiResponse#tooLarge}.
      */
     @SuppressWarnings("unchecked")
     public <X extends Exception> UiRouter onError(Class<X> type, Function<? super X, UiResponse> mapping) {
@@ -98,7 +114,8 @@ public final class UiRouter {
      * The request for a call to {@code method} and {@code path}, with the
      * route and its path values filled in; empty when no route matches. A
      * route with fewer values in its path wins, so {@code /agents/new} is
-     * found before {@code /agents/{name}}.
+     * found before {@code /agents/{name}}. A trailing slash makes no
+     * difference: {@code /agents/} finds {@code /agents}.
      *
      * <p>For transports that have no router of their own.
      *
@@ -122,7 +139,10 @@ public final class UiRouter {
     /**
      * Answers {@code request}: through the filters, to the handler of its
      * route, and back. A route nobody handles is answered with
-     * {@link UiResponse#notFound()}.
+     * {@link UiResponse#notFound()}. A filter sees the handler's answer
+     * without its {@link UiResponse.WithHeaders headers}; they come back
+     * here, around what the filters answered. A page that a browser loads is
+     * answered by the {@link #shell} instead, where there is one.
      *
      * @throws Exception whatever a handler or filter threw and {@link #onError} does not map
      */
@@ -132,12 +152,15 @@ public final class UiRouter {
         var around = new ArrayList<>(filters);
         if (entry != null) around.addAll(entry.filters());
         for (int i = around.size() - 1; i >= 0; i--) {
-            UiFilter filter = around.get(i);
-            UiHandler next = chain;
-            chain = r -> filter.filter(r, next);
+            chain = withoutHeaders(around.get(i), chain);
         }
         try {
-            return chain.handle(request);
+            UiResponse answer = chain.handle(request);
+            if (shell != null && "GET".equals(request.route().method()) && request.prefersHtml()) {
+                UiResponse shown = answer instanceof UiResponse.WithHeaders with ? with.response() : answer;
+                if (shown instanceof UiResponse.Page page) return shell.answer(request, page.page());
+            }
+            return answer;
         } catch (Exception e) {
             for (Class<?> type = e.getClass(); type != null; type = type.getSuperclass()) {
                 var mapping = errors.get(type);
@@ -145,8 +168,33 @@ public final class UiRouter {
             }
             // A request that cannot be read is the caller's mistake, not a failure of the server.
             if (e instanceof UiRequest.InvalidException invalid) return UiResponse.invalid(invalid.getMessage());
+            if (e instanceof UiRequest.TooLargeException tooLarge) return UiResponse.tooLarge(tooLarge.getMessage());
             throw e;
         }
+    }
+
+    /**
+     * {@code filter} around {@code next}, seeing the answer without its
+     * headers: {@code instanceof UiResponse.Page} finds every page, and the
+     * headers go back around whatever the filter answers, its own winning.
+     */
+    private static UiHandler withoutHeaders(UiFilter filter, UiHandler next) {
+        return request -> {
+            var kept = new UiResponse.WithHeaders[1];
+            UiResponse answer = filter.filter(request, r -> {
+                UiResponse response = next.handle(r);
+                if (!(response instanceof UiResponse.WithHeaders with)) return response;
+                kept[0] = with;
+                return with.response();
+            });
+            if (kept[0] == null) return answer;
+            if (!(answer instanceof UiResponse.WithHeaders own)) {
+                return new UiResponse.WithHeaders(answer, kept[0].headers(), kept[0].cookies(), kept[0].caching());
+            }
+            var underneath = new UiResponse.WithHeaders(own.response(), kept[0].headers(), kept[0].cookies(),
+                    kept[0].caching());
+            return new UiResponse.WithHeaders(underneath, own.headers(), own.cookies(), own.caching());
+        };
     }
 
     private static String key(UiRoute route) {
