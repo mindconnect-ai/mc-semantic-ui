@@ -259,6 +259,21 @@ class UiRouterTest {
     }
 
     @Test
+    void sendsATriggerAsTheEventTheClientFires() {
+        var sent = new java.util.ArrayList<String>();
+        UiEventSink sink = new UiEventSink() {
+            public void send(String event, Object data) { sent.add(UiEventSink.frame(event, null, data)); }
+            public void send(String event, long id, Object data) { }
+            public void heartbeat() { }
+            public void close() { }
+            public void onClose(Runnable whenClosed) { }
+        };
+        sink.trigger(ai.mindconnect.ui.model.UiTrigger.api("POST", "/refresh"));
+        assertEquals(java.util.List.of(
+                "event: trigger\ndata: {\"url\":\"/refresh\",\"method\":\"POST\",\"behavior\":\"APPLY_RESPONSE\"}\n\n"), sent);
+    }
+
+    @Test
     void answersABrowserThatLoadsAPageWithTheShell() throws Exception {
         var shown = new ArrayList<UiResponse>();
         var router = new UiRouter()
