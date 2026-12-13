@@ -21,9 +21,13 @@ Data lives in memory and is re-seeded on every start.
   delete with confirm. Every button is an `on(node).click(e -> …)` next to
   the node it belongs to; the state is a small `State` class the framework
   keeps between requests as JSON.
+- **`ProductEditor`** — the form in the edit dialog as a component: its
+  state is the field `editor` of the view's state, its ids are namespaced
+  (`editor.save`), and it tells the view through `onFinished` when to close.
 - **`CounterView`** — the smallest possible view. Reload the page and the
   count survives; open the address in a second tab and it gets its own
-  instance.
+  instance. Below it, **`ClickCounter`** is one component used twice, each
+  with its own count.
 - **SSR ↔ SPA** — the page starts as plain server-rendered HTML with native
   forms; *Switch to SPA* sets a cookie, and the router's `UiAppShell` then
   adds the core's bootstrap script to every page, so the same listeners run

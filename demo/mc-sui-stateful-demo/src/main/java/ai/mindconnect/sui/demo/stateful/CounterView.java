@@ -9,12 +9,17 @@ import ai.mindconnect.ui.stateful.RouteParams;
 import ai.mindconnect.ui.stateful.SuiRoute;
 import ai.mindconnect.ui.stateful.SuiView;
 
-/** The smallest possible stateful view. Open two tabs: each has its own count. */
+/**
+ * The smallest possible stateful view. Open two tabs: each has its own count.
+ * Below it, one {@link ClickCounter} component used twice, each with its own state.
+ */
 @SuiRoute("/counter")
 public class CounterView extends SuiView<CounterView.State> {
 
     public static class State {
         int count;
+        ClickCounter.State apples = new ClickCounter.State();
+        ClickCounter.State pears = new ClickCounter.State();
     }
 
     @Override
@@ -36,6 +41,8 @@ public class CounterView extends SuiView<CounterView.State> {
                             s.count = 0;
                             toast("Reset.");
                         })))
+                .child(child("apples", s.apples, new ClickCounter("Apples")))
+                .child(child("pears", s.pears, new ClickCounter("Pears")))
                 .child(UiText.of("hint", "Reload the page: the count survives. Open the same address in a "
                         + "second tab: it gets its own instance."))
                 .child(UiLink.of("back", "/products", "← Products"));
