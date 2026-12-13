@@ -330,6 +330,8 @@ public final class SuiViewEngine {
             throw new StatefulException.HandlerFailed(nodeId, event, e);
         }
         SuiView.Intents intents = view.drainIntents();
+        // The screen holds what the user typed into the fields the handler read: the diff is against it.
+        oldPage = PageAsTyped.of(oldPage, uiEvent.readValues(), pageMapper);
 
         // Render #2 is what the client should see now.
         SuiView.Rendered after = view.doRender(loaded.state);

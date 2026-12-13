@@ -295,11 +295,9 @@ class SuiViewEngineTest {
                 SuiViewEngine.ToastDelivery.INLINE);
         UiPatch patch = ((SuiViewEngine.PatchResponse) r).patch();
         assertThat(patch.getToasts()).extracting(UiToast::getMessage).containsExactly("saved");
-        assertThat(patch.getPatches()).singleElement().satisfies(op -> {
-            assertThat(op.getOp()).isEqualTo(UiPatch.Op.MERGE);
-            assertThat(op.getTargetId()).isEqualTo("note");
-            assertThat(op.getAttributes()).containsEntry("value", "hello");
-        });
+        // The handler read "hello" and the render shows it: the screen already does, so nothing to patch.
+        // (Had the value not reached the state, the field would be patched back to "".)
+        assertThat(patch.getPatches()).isEmpty();
     }
 
     @ParameterizedTest

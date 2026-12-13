@@ -126,6 +126,12 @@ fresh empty one, so nothing has to be moved by hand at release time.
   Stateful pages set it: with the state on the server, a push refresh and a
   click could be answered in order and applied the other way round, leaving
   a stale or broken screen.
+- **Stateful views: a form the view clears is cleared on the screen.** The
+  answer is now the difference to the page as the user left it: the fields
+  whose input the handler read count with what was typed. A form reset after
+  a valid submit empties its fields (it used to keep the typed text, the
+  server believing they were empty already); input no handler read is still
+  left alone.
 - **Stateful push.** A view calls `subscribe("products")` in `render`, and
   `views.publish("products")` from anywhere makes every open page subscribed
   to it fetch a fresh render — one SSE stream per page, served to its owner

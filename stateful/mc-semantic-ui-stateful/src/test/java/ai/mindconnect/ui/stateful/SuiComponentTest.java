@@ -219,16 +219,11 @@ class SuiComponentTest {
         assertThat(ids).doesNotHaveDuplicates().contains("a.note", "b.note", "a.save", "b.save", "a.form", "b.form");
 
         // Each form sends its own fields; the handler reads them by the local name.
-        assertThat(ops(save(tab, "a.save", Map.of("a.note", "for a")))).singleElement().satisfies(op -> {
-            assertThat(op.getTargetId()).isEqualTo("a.note");
-            assertThat(op.getAttributes()).containsEntry("value", "for a");
-        });
-        // Even with the other instance's field in the payload, b reads its own.
-        assertThat(ops(save(tab, "b.save", Map.of("b.note", "for b", "a.note", "not for b")))).singleElement()
-                .satisfies(op -> {
-                    assertThat(op.getTargetId()).isEqualTo("b.note");
-                    assertThat(op.getAttributes()).containsEntry("value", "for b");
-                });
+        // The field shows what its handler read, as the screen does: nothing to patch. Had the value
+        // not reached a's state, a.note would be patched back to "".
+        assertThat(ops(save(tab, "a.save", Map.of("a.note", "for a")))).isEmpty();
+        // Even with the other instance's field in the payload, b reads its own; a's field is not b's business.
+        assertThat(ops(save(tab, "b.save", Map.of("b.note", "for b", "a.note", "not for b")))).isEmpty();
     }
 
     @ParameterizedTest
@@ -239,8 +234,7 @@ class SuiComponentTest {
             assertThat(op.getTargetId()).isEqualTo("pair.left.count");
             assertThat(op.getAttributes()).containsEntry("text", "L 1");
         });
-        assertThat(ops(save(tab, "pair.right.save", Map.of("pair.right.note", "deep")))).singleElement()
-                .satisfies(op -> assertThat(op.getTargetId()).isEqualTo("pair.right.note"));
+        assertThat(ops(save(tab, "pair.right.save", Map.of("pair.right.note", "deep")))).isEmpty();
     }
 
     @ParameterizedTest

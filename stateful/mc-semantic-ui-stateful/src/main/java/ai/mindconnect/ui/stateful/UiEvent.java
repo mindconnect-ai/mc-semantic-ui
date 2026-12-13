@@ -4,9 +4,12 @@ import ai.mindconnect.ui.endpoint.UiUploadedFile;
 import ai.mindconnect.ui.model.UiTable;
 
 import java.util.Collections;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /**
  * One user interaction, as the server sees it: which node, which event, what
@@ -30,15 +33,44 @@ public final class UiEvent {
     private final Map<String, Object> payload;
     private final List<UiUploadedFile> attachments;
     private final String principal;
+    /** Names (as sent) of the values a handler read, shared with the views {@link #within} makes. */
+    private final Set<String> read;
+    /** This event's name of a value → the name it was sent under. */
+    private final Map<String, String> sentNames;
 
     public UiEvent(String nodeId, String event, String rowId,
                    Map<String, Object> payload, List<UiUploadedFile> attachments, String principal) {
+        this(nodeId, event, rowId, payload, attachments, principal, new HashSet<>(), Map.of());
+    }
+
+    private UiEvent(String nodeId, String event, String rowId, Map<String, Object> payload,
+                    List<UiUploadedFile> attachments, String principal, Set<String> read, Map<String, String> sentNames) {
         this.nodeId = nodeId;
         this.event = event;
         this.rowId = rowId;
         this.payload = payload == null ? Map.of() : Collections.unmodifiableMap(new LinkedHashMap<>(payload));
         this.attachments = attachments == null ? List.of() : List.copyOf(attachments);
         this.principal = principal;
+        this.read = read;
+        this.sentNames = sentNames;
+    }
+
+    private Object get(String name) {
+        if (payload.containsKey(name)) read.add(sentNames.getOrDefault(name, name));
+        return payload.get(name);
+    }
+
+    /**
+     * The sent values a handler read, by the name they were sent under. The
+     * answer shows these fields as the render has them, so a form the view
+     * cleared is cleared on the screen; input nobody read stays as typed.
+     */
+    Map<String, Object> readValues() {
+        Map<String, Object> sent = new LinkedHashMap<>();
+        Map<String, String> localNames = new HashMap<>();
+        sentNames.forEach((local, sentName) -> localNames.put(sentName, local));
+        for (String name : read) sent.put(name, payload.get(localNames.getOrDefault(name, name)));
+        return sent;
     }
 
     /** Id of the node the listener was bound to. */
@@ -63,14 +95,15 @@ public final class UiEvent {
         return rowId;
     }
 
-    /** The harvested form values, raw. */
+    /** The harvested form values, raw. Counts as reading all of them. */
     public Map<String, Object> payload() {
+        payload.keySet().forEach(this::get);
         return payload;
     }
 
     /** A payload value as text; {@code null} when absent, the first entry when it is a list. */
     public String value(String name) {
-        Object v = payload.get(name);
+        Object v = get(name);
         if (v instanceof List<?> list) v = list.isEmpty() ? null : list.get(0);
         return v == null ? null : String.valueOf(v);
     }
@@ -94,7 +127,7 @@ public final class UiEvent {
 
     /** A payload value as a boolean: {@code true}, {@code "true"}, {@code "on"} and {@code "1"} count. */
     public boolean boolValue(String name) {
-        Object v = payload.get(name);
+        Object v = get(name);
         if (v instanceof Boolean b) return b;
         String s = value(name);
         return s != null && (s.equalsIgnoreCase("true") || s.equalsIgnoreCase("on") || s.equals("1"));
@@ -103,7 +136,7 @@ public final class UiEvent {
     /** All values of a multi-valued field; a single value becomes a one-element list. */
     @SuppressWarnings("unchecked")
     public List<String> values(String name) {
-        Object v = payload.get(name);
+        Object v = get(name);
         if (v == null) return List.of();
         if (v instanceof List<?> list) return ((List<Object>) list).stream().map(String::valueOf).toList();
         return List.of(String.valueOf(v));
@@ -140,13 +173,20 @@ public final class UiEvent {
      */
     UiEvent within(String scope) {
         Map<String, Object> local = new LinkedHashMap<>();
+        Map<String, String> names = new HashMap<>();
         payload.forEach((name, value) -> {
-            if (!name.startsWith(scope)) local.put(name, value);
+            if (!name.startsWith(scope)) {
+                local.put(name, value);
+                names.put(name, sentNames.getOrDefault(name, name));
+            }
         });
         payload.forEach((name, value) -> {
-            if (name.startsWith(scope)) local.put(name.substring(scope.length()), value);
+            if (name.startsWith(scope)) {
+                local.put(name.substring(scope.length()), value);
+                names.put(name.substring(scope.length()), sentNames.getOrDefault(name, name));
+            }
         });
-        return new UiEvent(nodeId, event, rowId, local, attachments, principal);
+        return new UiEvent(nodeId, event, rowId, local, attachments, principal, read, names);
     }
 
     @Override

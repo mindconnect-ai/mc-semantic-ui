@@ -224,7 +224,8 @@ class SuiViewWebTest {
                 .header("Content-Type", "application/json").header("Accept", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"note\":\"from json\"}")));
         assertThat(json(r).at("/toasts/0/message").asText()).isEqualTo("saved");
-        assertThat(json(r).at("/patches/0/attributes/value").asText()).isEqualTo("from json");
+        // Read and shown as typed: no patch (it would set the field back to "" had the value not arrived).
+        assertThat(json(r).get("patches")).isEmpty();
     }
 
     @ParameterizedTest

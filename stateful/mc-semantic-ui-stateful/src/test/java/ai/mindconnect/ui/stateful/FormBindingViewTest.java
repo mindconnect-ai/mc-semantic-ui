@@ -122,17 +122,17 @@ class FormBindingViewTest {
         var tab = opened(location);
 
         var invalid = submit(tab, "save-person", Map.of("name", " ", "age", "abc"));
-        assertThat(merged(invalid, "name")).containsEntry("validationError", "Required.").containsEntry("value", " ");
-        assertThat(merged(invalid, "age")).containsEntry("validationError", "Enter a whole number.").containsEntry("value", "abc");
+        assertThat(merged(invalid, "name")).containsEntry("validationError", "Required.").doesNotContainKey("value");
+        assertThat(merged(invalid, "age")).containsEntry("validationError", "Enter a whole number.").doesNotContainKey("value");
         assertThat(people).isEmpty();
 
         var ruleBroken = submit(tab, "save-person", Map.of("name", "Bea", "age", "-5"));
         assertThat(merged(ruleBroken, "name")).containsEntry("validationError", null);
-        assertThat(merged(ruleBroken, "age")).containsEntry("validationError", "Must be at least 0.").containsEntry("value", "-5");
+        assertThat(merged(ruleBroken, "age")).containsEntry("validationError", "Must be at least 0.").doesNotContainKey("value");
 
         var valid = submit(tab, "save-person", Map.of("name", "Bea", "age", "31"));
         assertThat(people).containsExactly(new Person("Bea", 31));
-        assertThat(merged(valid, "age")).containsEntry("validationError", null).containsEntry("value", "31");
+        assertThat(merged(valid, "age")).containsEntry("validationError", null).doesNotContainKey("value");
         assertThat(targets(valid)).containsExactly("age");
     }
 
@@ -161,12 +161,12 @@ class FormBindingViewTest {
         var tab = opened(location);
 
         var first = submit(tab, "first.save", Map.of("first.name", "Cid", "first.age", "-1", "second.name", "x"));
-        assertThat(targets(first)).containsExactlyInAnyOrder("first.name", "first.age");
+        assertThat(targets(first)).containsExactly("first.age");
         assertThat(merged(first, "first.age")).containsEntry("validationError", "Must be at least 0.");
 
         var second = submit(tab, "second.save", Map.of("second.name", "Dee", "second.age", "40"));
         assertThat(people).containsExactly(new Person("Dee", 40));
-        assertThat(targets(second)).containsExactlyInAnyOrder("second.name", "second.age");
-        assertThat(merged(second, "second.name")).containsEntry("value", "Dee").doesNotContainKey("validationError");
+        // The fields show what was typed, as the screen does: nothing to patch.
+        assertThat(targets(second)).isEmpty();
     }
 }

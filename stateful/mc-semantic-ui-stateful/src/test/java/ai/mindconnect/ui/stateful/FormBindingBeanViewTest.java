@@ -170,7 +170,7 @@ class FormBindingBeanViewTest {
         var tab = opened(location);
 
         var invalid = click(tab, "save", Map.of("name", "Bee", "age", "-1", "email", "bea@example.com"));
-        assertThat(merged(invalid, "age")).containsEntry("validationError", "Must be at least 0.").containsEntry("value", "-1");
+        assertThat(merged(invalid, "age")).containsEntry("validationError", "Must be at least 0.").doesNotContainKey("value");
         assertThat(targets(invalid)).doesNotContain("heading");
         assertThat(saved).isEmpty();
 
@@ -179,7 +179,7 @@ class FormBindingBeanViewTest {
         assertThat(merged(valid, "heading")).containsEntry("text", "Editing Bea/31/bea@example.com");
         // " Bea " was sent; the field now shows the bean, trimmed.
         assertThat(merged(valid, "name")).containsEntry("value", "Bea");
-        assertThat(merged(valid, "age")).containsEntry("validationError", null).containsEntry("value", "31");
+        assertThat(merged(valid, "age")).containsEntry("validationError", null).doesNotContainKey("value");
     }
 
     @ParameterizedTest
@@ -240,11 +240,11 @@ class FormBindingBeanViewTest {
         var bad = event(tab, "live.age", "change", null, Map.of("live.age", "abc"));
         // The other fields are not touched: whatever the user typed there and has not sent stays.
         assertThat(targets(bad)).containsExactly("live.age");
-        assertThat(merged(bad, "live.age")).containsEntry("validationError", "Enter a whole number.").containsEntry("value", "abc");
+        assertThat(merged(bad, "live.age")).containsEntry("validationError", "Enter a whole number.").doesNotContainKey("value");
 
         var fixed = event(tab, "live.age", "change", null, Map.of("live.age", "44"));
         assertThat(targets(fixed)).containsExactlyInAnyOrder("live.age", "live.heading");
-        assertThat(merged(fixed, "live.age")).containsEntry("validationError", null).containsEntry("value", "44");
+        assertThat(merged(fixed, "live.age")).containsEntry("validationError", null).doesNotContainKey("value");
         assertThat(merged(fixed, "live.heading")).containsEntry("text", "Live: Zed/44/lee@example.com");
     }
 
