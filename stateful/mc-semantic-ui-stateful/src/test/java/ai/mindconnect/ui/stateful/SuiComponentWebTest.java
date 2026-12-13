@@ -93,11 +93,10 @@ class SuiComponentWebTest {
         var tab = new Tab(location);
         assertThat(find(tab.page.get("node"), "a.form").at("/fields/0/id").asText()).isEqualTo("a.note");
         JsonNode a = tab.click("a.save", "{\"a.note\":\"for a\"}");
-        assertThat(a.at("/patches/0/targetId").asText()).isEqualTo("a.note");
-        assertThat(a.at("/patches/0/attributes/value").asText()).isEqualTo("for a");
+        // Read and shown as typed: no patch (a.note would go back to "" had the value not arrived).
+        assertThat(a.get("patches")).isEmpty();
         JsonNode b = tab.click("b.save", "{\"b.note\":\"for b\"}");
-        assertThat(b.get("patches")).hasSize(1);
-        assertThat(b.at("/patches/0/targetId").asText()).isEqualTo("b.note");
+        assertThat(b.get("patches")).isEmpty();
     }
 
     @ParameterizedTest

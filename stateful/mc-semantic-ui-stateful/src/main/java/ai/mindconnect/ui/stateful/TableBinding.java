@@ -53,7 +53,7 @@ public final class TableBinding<T> {
     private final Function<T, String> rowId;
     private final List<TableColumn<T, ?>> columns;
     /** The editable columns' fields as one form; {@code null} when no column is editable. */
-    private final FormBinding<T> rowForm;
+    private FormBinding<T> rowForm;
     private int pageSize = 20;
     private boolean loadMore;
 
@@ -77,6 +77,31 @@ public final class TableBinding<T> {
         FormField<T, ?>[] fields = List.of(columns).stream().map(TableColumn::field).filter(Objects::nonNull)
                 .toArray(FormField[]::new);
         return new TableBinding<>(rowId, List.of(columns), fields.length == 0 ? null : FormBinding.of(fields));
+    }
+
+    /**
+     * Edits rows with the rules of {@code form} — the form the same fields are
+     * declared in: its rules across fields and its validator (Bean Validation,
+     * say) apply to a row as to the form. Every editable column's field must be
+     * a field of {@code form}, checked now. A row has only its editable
+     * columns, so a rule whose message goes on another field, or that reads
+     * another field, does not apply to a row; a rule above the whole form
+     * shows as the message of the row's first editable cell.
+     */
+    public TableBinding<T> editWith(FormBinding<T> form) {
+        if (rowForm == null) throw new IllegalStateException("editWith needs a table with editable columns");
+        rowForm = form.part(rowForm.fields());
+        return this;
+    }
+
+    /**
+     * Checks an edited row beyond its fields' own rules, as
+     * {@link FormBinding#validateWith} does a form; needs editable columns.
+     */
+    public TableBinding<T> validateWith(FormValidator<T> validator) {
+        if (rowForm == null) throw new IllegalStateException("validateWith needs a table with editable columns");
+        rowForm.validateWith(validator);
+        return this;
     }
 
     /** Rows per page, or per "load more"; 20 by default. */
@@ -172,9 +197,18 @@ public final class TableBinding<T> {
     private void editing(SuiStatefulPart<?> part, String localId, String tableId, TableState state, UiRow row,
                          BoundTable bound) {
         String scope = localId + SuiStatefulPart.ID_SEPARATOR;
+        // A row has no place above its fields: a message on the whole row goes on its first editable cell.
+        String rowMessage = state.rowForm().formError();
         for (TableColumn<T, ?> column : columns) {
             if (column.field() == null) continue;
-            row.cell(column.name(), column.field().render(part.id(scope + column.field().name()), state.rowForm()));
+            FormField<T, ?> field = column.field();
+            String message = state.rowForm().fieldError(field.name());
+            if (rowMessage != null) {
+                message = message == null ? rowMessage : rowMessage + " " + message;
+                rowMessage = null;
+            }
+            row.cell(column.name(), rowForm.renderField(field, part.id(scope + field.name()),
+                    state.rowForm().input(field.name()), message));
         }
         UiAction save = part.on(UiAction.primary(tableId + "-save", "Save")).payload(tableId).click(e -> {
             var values = rowForm.submit(e.within(scope), state.rowForm());

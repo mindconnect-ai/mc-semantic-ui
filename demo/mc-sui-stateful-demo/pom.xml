@@ -39,6 +39,16 @@
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
         </dependency>
+        <!-- The supplier editor checks its bean with Bean Validation; Hibernate
+             Validator runs with the ParameterMessageInterpolator, so no EL. -->
+        <dependency>
+            <groupId>ai.mindconnect</groupId>
+            <artifactId>mc-semantic-ui-stateful-validation</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>org.hibernate.validator</groupId>
+            <artifactId>hibernate-validator</artifactId>
+        </dependency>
         <!-- Handlebars is optional in core; the server-rendered HTML needs it. -->
         <dependency>
             <groupId>com.github.jknack</groupId>

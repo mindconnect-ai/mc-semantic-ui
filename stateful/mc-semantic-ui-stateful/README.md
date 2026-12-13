@@ -73,7 +73,8 @@ SSR on Spring, `UiHttpServer.Builder#html` or a `UiAppShell` on the JDK.
    ids should be unique on the page and stable across renders — derived from
    your data, never from a counter.
 4. **An open dialog is state.** Decide in `render` whether to call
-   `dialog(...)`; the diff opens or closes it on the client.
+   `dialog(...)`; the diff opens or closes it on the client. The user closing
+   it (×, backdrop, Escape) is an event: `on(dialog).close(e -> …)`.
 5. **One instance per tab.** The instance id travels in the URL (`?_v=…`),
    so a reload keeps the state and two tabs never share one — or, with the
    state in the client, the tab holds the instance itself.
@@ -87,6 +88,7 @@ SSR on Spring, `UiHttpServer.Builder#html` or a `UiAppShell` on the JDK.
 | `on(table).page(h)` | For a paginated table; `e.intValue("page", 1)` is the target page. |
 | `on(table).sort(h)` | For a table with sortable columns; `e.sortColumn()` and `e.sortDirection()` are what the header asks for. |
 | `on(upload).upload(h)` | For a `UiUpload` or a `FILE` field; files arrive as `e.attachments()`. |
+| `on(dialog).close(h)` | The user closed a `UiDialog`; without a close listener the dialog stays open. |
 | `on(drawer).close(h)` / `.stateChange(h)`, `on(drawerGroup).activeChange(h)` | Drawer events; `e.value("state")` is the new state, `e.value("drawer")` the drawer brought to the front. |
 | `on(node).payload("form-id").click(h)` | Sends another node's form values instead of the enclosing form's. |
 | `dialog(UiDialog)` | In `render`: this dialog is open. |
@@ -176,9 +178,13 @@ public static class State { UUID productId; FormState form; }   // opened with f
   cross-field rules (`binding.check(...)`). Valid: messages cleared, the
   values returned. Otherwise: messages in the state, an empty result. For
   what only you can tell afterwards, put a message yourself:
-  `s.form.fieldError("sku", "Already taken.")` or `s.form.formError(...)`.
-- **The object is never written.** `v.get(FIELD)` hands out typed values;
-  build a record from them or call a bean's setters.
+  `s.form.fieldError(SKU, "Already taken.")` or `s.form.formError(...)`;
+  `s.form.input(FIELD, value)` pre-fills one field. The string variants by
+  name stay for adapters. A parent reads a child component's form with
+  `e.child("address")`.
+- **`submit` never writes the object.** `v.get(FIELD)` hands out typed values;
+  build a record from them or call a bean's setters — or let the binding
+  write, see *Two-way binding*.
 - **Kinds**: `text`, `textarea`, `password`, `richtext`, `hidden` (String),
   `integer` (Integer), `decimal`, `currency`, `percent` (BigDecimal), `bool`,
   `date`, `time`, `dateTime` (java.time), `select` (String, one of the
@@ -191,6 +197,116 @@ public static class State { UUID productId; FormState form; }   // opened with f
   sets what the binding does not, such as a placeholder or a step.
 - Two bound forms on one page need different field names; the same form
   twice goes into a component each.
+
+## Two-way binding
+
+`submit` hands back values and leaves the object alone. To have the binding
+write them, as Vaadin's `Binder` does, give every field a setter after its
+getter — each kind has that overload — and write into a bean:
+
+```java
+static final FormField<Supplier, String> NAME =
+        FormField.text("name", "Name", Supplier::getName, Supplier::setName).required();
+static final FormField<Supplier, Integer> LEAD_DAYS =
+        FormField.integer("leadDays", "Lead time", Supplier::getLeadDays, Supplier::setLeadDays).min(1);
+static final FormBinding<Supplier> SUPPLIER_FORM = FormBinding.of(NAME, LEAD_DAYS);
+
+// click: writes only if every check passed; on any message the bean is untouched
+if (SUPPLIER_FORM.writeBeanIfValid(e, s.form, supplier)) suppliers.save(supplier);
+```
+
+`writeBean(values, bean)` writes without asking; `hasChanges(formState, bean)`
+says whether the input means other values than the bean holds. A field
+without a setter is read-only for the bean.
+
+**Records.** Declare the binding with the record's class; fields are matched
+to components by name and checked when the binding is declared — a name
+that matches no component, a `BigDecimal` for a `long`, a field that can be
+empty for a primitive (mark it `required()`) fail at once:
+
+```java
+static final FormBinding<Product> PRODUCT_FORM = FormBinding.ofRecord(Product.class, SKU, NAME, PRICE);
+
+PRODUCT_FORM.writeRecordIfValid(e, s.form, existing).ifPresent(products::save);  // a copy with changes
+```
+
+Components without a field are copied from `existing`; without one (`null`)
+they are `null`, `0` or `false`.
+
+**The bean in the state.** A view may keep the bean it edits in its own
+state, next to the form state, and show it:
+
+```java
+public static class State {
+    public Supplier supplier = new Supplier();   // a plain bean: Jackson keeps it by getters and setters
+    public FormState form = new FormState();
+}
+
+form("supplier", SUPPLIER_FORM, s.form, s.supplier)
+        .action(on(UiAction.primary("save", "Save")).click(e -> SUPPLIER_FORM.writeBeanIfValid(e, s.form, s.supplier)));
+```
+
+The fields show the bean — a change a handler makes to it shows too —,
+except while the form state has messages: then they show the input as
+typed, so nothing is lost. Invalid input lives only in the `FormState`,
+never in the bean.
+
+**Validate on change.** `FormBinding.of(...).validateOnChange()` gives every
+field a change listener whose payload is that field alone: leaving a field
+sends one small request, the field's message appears or goes, and in a form
+shown with a bean a valid value is written into it. Only that field (and what
+renders from the bean) is patched; what the user typed in other fields and
+has not sent stays as it is. Rules across fields wait for the submit. Needs
+the SPA; off by default.
+
+**In a row.** `onRowSave` hands over the row's values;
+`writeBeanIfValid(values, table.rowForm(), bean)` writes them into the row's
+bean (only the editable columns), `writeRecordIfValid(values, …, existing)`
+builds the changed record.
+
+## Bean Validation
+
+The add-on `mc-semantic-ui-stateful-validation` checks forms and editable
+rows with the Bean Validation constraints of the bound class, like Vaadin's
+`BeanValidationBinder`. It brings `jakarta.validation-api` only; add a
+provider.
+
+```xml
+<dependency>
+  <groupId>ai.mindconnect</groupId>
+  <artifactId>mc-semantic-ui-stateful-validation</artifactId>
+</dependency>
+<dependency>
+  <groupId>org.hibernate.validator</groupId>
+  <artifactId>hibernate-validator</artifactId>
+</dependency>
+```
+
+```java
+static final FormBinding<Supplier> SUPPLIER_FORM = BeanValidation.of(validator)
+        .bind(Supplier.class, FormBinding.of(NAME, EMAIL, LEAD_DAYS).validateOnChange());
+```
+
+- **Per field**: the constraints of the property named like the field, on
+  the converted value (`Validator.validateValue`), also on a plain `submit`.
+  An empty text field is checked as `null`, so `@Size`/`@Email` let it pass.
+- **Whole object**: class-level and cross-property constraints on the
+  written bean or built record, a violation on the field its path names,
+  otherwise above the form; a bean is set back.
+- **Derived**: `@NotNull`/`@NotEmpty`/`@NotBlank`/`@Size(min ≥ 1)` mark a
+  field required, `@Min`/`@Max`/`@DecimalMin`/`@DecimalMax` set `min`/`max`.
+- **Order**: conversion → the field's rules → property constraints → the
+  binding's cross-field rules → object constraints; a field the form already
+  calls "Required." gets no second message.
+- **Limits**: messages in the validator's locale (the event carries no
+  request locale); `@Size(max)` gives no `maxlength` (the core field has
+  none); Hibernate Validator's default interpolator needs an EL
+  implementation, or configure `ParameterMessageInterpolator`.
+
+The hook underneath is `FormValidator<T>` in the stateful module — per
+field, whole object, rendered field —, attached with `validateWith(...)` on
+a `FormBinding` or `TableBinding`; any other validation library can plug in
+there.
 
 ## Tables
 
@@ -246,7 +362,9 @@ public static class State { String query = ""; TableState table = new TableState
   `FormBinding` — with *Save* and *Cancel*. Errors show under the field in
   the cell and the input stays; a valid save calls `onRowSave(rowId, values)`
   and the row leaves edit mode, unless the handler put a message into
-  `s.table.rowForm()` (`fieldError("name", "Taken.")`). *Cancel* restores
+  `s.table.rowForm()` (`fieldError(NAME, "Taken.")`). `editWith(FORM)`
+  applies the form's cross-field rules and validator to a row; a rule
+  reading a field the row does not edit is skipped there. *Cancel* restores
   the row. One row at a time: *Edit* on another row drops what was typed in
   the first, and so do sorting and paging. Entering and leaving edit mode is
   a `MERGE` of that row only. Several rows at once would need one `FormState`

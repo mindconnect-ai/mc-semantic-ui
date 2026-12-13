@@ -69,7 +69,8 @@ public final class SuiHtmlDocument {
         // The body always wraps the rendered HTML in #sui-root so a SPA
         // bootstrap (if loaded) can attach to it. The wrapper is harmless
         // in pure SSR — it's a single div around the content.
-        String body = "<div id=\"sui-root\">" + html + "</div>";
+        String body = (Boolean.TRUE.equals(page.getSequentialTriggers()) && bootstrapUrl != null
+                ? "<div id=\"sui-root\" data-sui-sequential-triggers>" : "<div id=\"sui-root\">") + html + "</div>";
         String scriptTag = bootstrapUrl == null
                 ? SSR_AUTO_WIRING_SCRIPT
                 : "<script type=\"module\" src=\"" + escapeAttr(bootstrapUrl) + "\"></script>";

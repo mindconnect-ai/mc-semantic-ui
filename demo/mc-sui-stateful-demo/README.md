@@ -42,6 +42,12 @@ the restart.
   (`editor.save`), and it tells the view through `onFinished` when to close.
   Its fields, rules and per-field messages come from one `FormBinding`
   declared at the top.
+- **`SupplierView`** (`/supplier`) — two-way binding with a mutable bean:
+  the `Supplier` lives in the view's state, its Bean Validation annotations
+  (via `mc-semantic-ui-stateful-validation`) check the form, mark fields
+  required and set `min`/`max`. In SPA mode each field is checked as you
+  leave it and a valid value goes straight into the bean — the summary line
+  follows. `ProductEditor` stays the record / one-way example.
 - **`CounterView`** — the smallest possible view. Reload the page and the
   count survives; open the address in a second tab and it gets its own
   instance. Below it, **`ClickCounter`** is one component used twice, each

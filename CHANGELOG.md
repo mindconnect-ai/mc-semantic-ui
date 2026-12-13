@@ -83,6 +83,58 @@ fresh empty one, so nothing has to be moved by hand at release time.
   more" button, sorting bound and page and sort in a small `TableState`.
   A column made with `TableColumn.editable(formField)` makes rows editable in
   place, with the field's kind, rules and per-field errors (needs the SPA).
+- **Stateful forms, two-way.** Every `FormField` kind takes a setter after the
+  getter; `FormBinding.writeBeanIfValid(e, formState, bean)` checks a submit
+  and writes it into the bean only if all is valid, `writeBean`,
+  `hasChanges` as in Vaadin's `Binder`. `FormBinding.ofRecord(Type.class, …)`
+  checks fields against the record's components when declared and
+  `writeRecord(values, existing)` builds a copy with changes. A view can keep
+  the bean in its state and show it with `form(id, binding, formState, bean)`;
+  `validateOnChange()` checks each field as the user leaves it and writes a
+  valid value through. A row edit writes with `writeBeanIfValid(values, …)`.
+- **Stateful forms: a hook for validation libraries.** `FormValidator<T>`
+  — per field after the field's own rules, on the whole bean or record once
+  written, and on the rendered field — attached with
+  `FormBinding.validateWith(…)` or `TableBinding.validateWith(…)`.
+- **Bean Validation for stateful forms**, in the new add-on
+  `mc-semantic-ui-stateful-validation`: `BeanValidation.of(validator)
+  .bind(Customer.class, form)` checks fields with the constraints of the
+  property of the same name, the written bean or record with its class-level
+  constraints, and marks fields required / sets `min`/`max` from the
+  annotations. Works on forms and editable table rows; brings the API only.
+- **A dialog can tell the server it was closed.** `UiDialog.onClose` is fired
+  by the ×, a click on the backdrop and Escape instead of the client removing
+  the overlay; the answer removes it. Without JavaScript the × is a form
+  posting to the trigger. `UiDialog.withId(id, title, node)` builds a dialog
+  with an id. Escape now closes any dialog while the focus is inside it. In
+  stateful views: `on(dialog).close(e -> …)`; a dialog without a close
+  listener cannot be closed by the user alone, so it never disagrees with the
+  view's state (it used to vanish on the client and come back on reload).
+- **Stateful forms: a field's input and message by the field.**
+  `FormState.input(FIELD, value)` pre-fills one field spelled as the field
+  spells it, `fieldError(FIELD, message)` / `fieldError(FIELD)` beside the
+  string variants — on a form's state and a row's alike.
+- **Stateful forms: rules apply to an edited row.**
+  `TableBinding.editWith(form)` edits rows with a form's cross-field rules and
+  validator (Bean Validation included); a rule reading a field that is not an
+  editable column is skipped, and a message on the whole row shows on its
+  first editable cell. Before, `FormBinding.check(...)` never ran in a row.
+- **`UiSection.section(entry)`** adds a ready-made `UiSectionEntry` — with an
+  icon or a click listener (`on(entry).click(...)`) — in the same chain.
+- **`UiPage.sequentialTriggers`** makes the bus fire a page's triggers one
+  after the other, so answers that build on each other are applied in order.
+  Stateful pages set it: with the state on the server, a push refresh and a
+  click could be answered in order and applied the other way round, leaving
+  a stale or broken screen.
+- **Stateful views: a form the view clears is cleared on the screen.** The
+  answer is now the difference to the page as the user left it: the fields
+  whose input the handler read count with what was typed. A form reset after
+  a valid submit empties its fields (it used to keep the typed text, the
+  server believing they were empty already); input no handler read is still
+  left alone.
+- **Stateful components: `UiEvent.child(name)`** is the event as a child
+  component sees it, so a parent's Save can submit a child's form:
+  `FORM.submit(e.child("address"), s.address.form)`; nested children chain.
 - **Stateful push.** A view calls `subscribe("products")` in `render`, and
   `views.publish("products")` from anywhere makes every open page subscribed
   to it fetch a fresh render — one SSE stream per page, served to its owner

@@ -37,7 +37,9 @@ import java.util.function.Supplier;
  * }</pre>
  *
  * <p>Two clients speak to it. The SPA asks for JSON and gets {@code UiPage} /
- * {@code UiPatch} bodies with the instance version in {@value #VERSION_HEADER}.
+ * {@code UiPatch} bodies; with the state on the server the answer also names
+ * the instance version in {@value #VERSION_HEADER}, for logs and tests — no
+ * client reads it or sends it back.
  * A browser without JavaScript prefers HTML: the event is applied all the
  * same and answered with a navigation back to the instance (Post/Redirect/Get),
  * whose page the host renders; toasts from such an event wait in the store
@@ -58,7 +60,12 @@ import java.util.function.Supplier;
  */
 public final class SuiViewEndpoint implements UiEndpoints {
 
-    /** Response header carrying the instance version after this call. */
+    /**
+     * Response header naming the instance version after this call, with the
+     * state on the server. Informational — for logs, tests, a proxy —: no
+     * client sends it back, and concurrent events are kept apart by the
+     * store's own version check, not by it.
+     */
     public static final String VERSION_HEADER = "Sui-State-Version";
     /** Request and response header carrying the instance, when the client keeps the state. */
     public static final String STATE_HEADER = "Sui-View-State";

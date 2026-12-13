@@ -124,10 +124,9 @@ public class ProductsView extends SuiView<ProductsView.State> {
 
     private UiDialog editDialog(State s) {
         UiNode form = child("editor", s.editor, new ProductEditor(products).onFinished(() -> s.editor = null));
-        UiDialog dialog = UiDialog.of(s.editor.isNewProduct() ? "New product" : "Edit product",
-                context().instanceUrl(), form);
-        dialog.setId("edit-dialog");
-        return dialog;
+        // The × (backdrop, Escape) is an event like any other: the state closes the dialog.
+        return on(UiDialog.withId("edit-dialog", s.editor.isNewProduct() ? "New product" : "Edit product", form))
+                .close(e -> s.editor = null);
     }
 
     // ── SSR / SPA switch ───────────────────────────────────────────────────
@@ -147,6 +146,7 @@ public class ProductsView extends SuiView<ProductsView.State> {
             bar.child(UiLink.of("to-spa", "/mode?mode=spa", "Switch to SPA"));
         }
         bar.child(UiLink.of("to-counter", "/counter", "Counter demo →"));
+        bar.child(UiLink.of("to-supplier", "/supplier", "Supplier editor →"));
         return bar;
     }
 }

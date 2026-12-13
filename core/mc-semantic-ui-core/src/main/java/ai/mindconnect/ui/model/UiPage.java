@@ -73,6 +73,17 @@ public class UiPage extends UiNode {
     private Map<String, String> requestHeaders;
 
     /**
+     * {@code true}: the browser client fires this page's triggers one after
+     * the other — a trigger waits for the answer to the one before it — so
+     * answers are applied in the order the server gave them. For a server
+     * whose answers build on each other, such as patches against the page as
+     * the previous answer left it. A page with {@link #requestHeaders} is
+     * sequential anyway. {@code null} = triggers run side by side (the common
+     * case).
+     */
+    private Boolean sequentialTriggers;
+
+    /**
      * One SSE stream the SPA should re-attach to. Identified by
      * {@code channelId} — the same value the server emits in the
      * {@code Sui-Stream-Channel} header on the original POST response.

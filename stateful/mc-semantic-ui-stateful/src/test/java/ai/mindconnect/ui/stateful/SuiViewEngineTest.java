@@ -295,11 +295,9 @@ class SuiViewEngineTest {
                 SuiViewEngine.ToastDelivery.INLINE);
         UiPatch patch = ((SuiViewEngine.PatchResponse) r).patch();
         assertThat(patch.getToasts()).extracting(UiToast::getMessage).containsExactly("saved");
-        assertThat(patch.getPatches()).singleElement().satisfies(op -> {
-            assertThat(op.getOp()).isEqualTo(UiPatch.Op.MERGE);
-            assertThat(op.getTargetId()).isEqualTo("note");
-            assertThat(op.getAttributes()).containsEntry("value", "hello");
-        });
+        // The handler read "hello" and the render shows it: the screen already does, so nothing to patch.
+        // (Had the value not reached the state, the field would be patched back to "".)
+        assertThat(patch.getPatches()).isEmpty();
     }
 
     @ParameterizedTest
@@ -424,6 +422,14 @@ class SuiViewEngineTest {
             clock.advance(Duration.ofMinutes(20));
             assertThat(textOf((SuiViewEngine.PatchResponse) tab.click("inc"))).isEqualTo("Clicked " + i + " times");
         }
+    }
+
+    /** Every patch is computed against the page the answer before it left: the client must apply them in order. */
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void everyPageAsksTheClientToFireItsTriggersOneAfterTheOther(StateLocation location) {
+        var tab = new Tab(engine(location), "alice");
+        assertThat(tab.open("/counter").page().getSequentialTriggers()).isTrue();
     }
 
     @ParameterizedTest

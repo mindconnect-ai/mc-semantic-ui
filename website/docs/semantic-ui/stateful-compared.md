@@ -246,16 +246,16 @@ public class ContactsView extends SuiView<ContactsView.State> {
                             s.form = null;
                         })))
                 .action(on(UiAction.secondary("cancel", "Cancel")).click(e -> s.form = null));
-        UiDialog dialog = UiDialog.of(s.editing == null ? "New contact" : "Edit contact", null, form);
-        dialog.setId("contact-dialog");
-        return dialog;
+        return on(UiDialog.withId("contact-dialog", s.editing == null ? "New contact" : "Edit contact", form))
+                .close(e -> s.form = null);
     }
 }
 ```
 
 `Contact` is a record. What survives between clicks is `State`: a table
 state, a form state and an id, about a hundred bytes of JSON. The dialog is
-open because `s.form` is not `null`. A valid *Save* comes back as two patch
+open because `s.form` is not `null`; its ×, the backdrop and Escape are an
+event like *Cancel*, and `close(...)` clears it. A valid *Save* comes back as two patch
 operations: one `APPEND` of the new row, one `REMOVE` of the dialog.
 
 ## Side by side
@@ -267,7 +267,7 @@ operations: one `APPEND` of the new row, one `REMOVE` of the dialog.
 | Changing a text | `label.setText(...)` | `span.setText(...)` | Change a state field; `render` shows it |
 | Opening a dialog | `dialog.setVisible(true)` | `dialog.open()` | Set a state field; `render` calls `dialog(...)` |
 | Listeners | `addActionListener(e -> …)` | `addClickListener(e -> …)` or a constructor lambda | `on(node).click(e -> …)`, rebuilt on every render |
-| Form binding and validation | None built in (`InputVerifier`, or a library) | `Binder`: converters, validators, Bean Validation, reads and writes beans | `FormBinding`: kinds, rules, cross-field rules, input kept on error; reads typed values, you build the object |
+| Form binding and validation | None built in (`InputVerifier`, or a library) | `Binder`: converters, validators, Bean Validation, reads and writes beans | `FormBinding`: kinds, rules, cross-field rules, input kept on error; writes beans through setters or builds records (`writeBeanIfValid`, `writeRecordIfValid`); Bean Validation in its own module |
 | Tables | `JTable` + `TableModel`, all rows in memory; `TableRowSorter` | `Grid`: lazy loading, sorting, editor, selection, drag and drop, column features | `TableBinding`: one page per render, sorting, pages or *Load more*, editing in the row |
 | Reusable parts | Subclass a component | Subclass `Composite` or a layout | `SuiComponent<State>`, placed with `child(...)` |
 | Ids | Object references | Generated, `setId` optional | Required on every node with a listener; stable, from your data |
@@ -328,9 +328,14 @@ server to run the view.
 | `@Route` view class | `@SuiRoute` on a `SuiView`, registered with a factory |
 | Component fields of the view | Fields of `State` (values, not components) |
 | `Binder` | `FormBinding` + `FormState` in the state |
+| `binder.forField(name).bind(getter, setter)` | `FormField.text("name", "Name", getter, setter)` |
+| `binder.writeBeanIfValid(bean)` | `FORM.writeBeanIfValid(e, s.form, bean)`; records: `writeRecordIfValid` |
+| `binder.setBean(bean)` | The bean in the state, `form(id, FORM, s.form, s.bean)`; `validateOnChange()` |
+| `BeanValidationBinder` | `BeanValidation.of(validator).bind(Customer.class, FORM)` |
 | `Grid` + `DataProvider` / `setItems(query -> …)` | `TableBinding` + `TableDataSource` |
 | `Grid` editor | `TableColumn.editable(field)` |
 | `dialog.open()` / `close()` | Set or clear a state field |
+| `dialog.addDialogCloseActionListener(...)` | `on(dialog).close(e -> …)` |
 | `@Push` + `UI.access(...)` | `subscribe(topic)` + `publish(topic)` |
 | Session-scoped UI state | The page state: in a server store or a client packet, one per browser tab |
 | `Composite<T>` / custom component | `SuiComponent<State>` with `child(...)` |
@@ -339,14 +344,12 @@ server to run the view.
 
 What has no counterpart yet:
 
-<!-- update when two-way binding and bean validation land -->
-- **Writing into beans and Bean Validation.** `Binder` reads a bean, writes
-  it back with `writeBeanIfValid`, and can run Jakarta Bean Validation
-  annotations. `FormBinding` hands out typed values and leaves building the
-  object to you; there is no annotation-based validation yet.
 - **Converters per field.** `FormField` kinds convert to fixed types (text,
   numbers, dates, select). Vaadin's `withConverter(...)` has no general
-  equivalent.
+  equivalent; a getter/setter pair can convert what cannot fail.
+- **The rest of `Binder`.** Status labels, `setReadOnly` for the whole form,
+  a validation status listener. Bean Validation runs class-level
+  constraints on writes only, and `@Size(max)` is not passed to the browser.
 - **Grid features.** Column resizing and reordering, drag and drop, tree
   grid, loading on scroll (`TableBinding` loads more with a button).
 - **Theming tools and design system.** Lumo/Material and Vaadin's
@@ -354,8 +357,6 @@ What has no counterpart yet:
 - **A persistent state store.** The shipped store is in memory; JDBC is
   next. Vaadin keeps everything in the session and has the same restart
   problem without session replication.
-- **Closing a dialog by its ×.** The × closes the overlay in the browser
-  only; give every dialog a *Cancel* that clears the state.
 
 ## Where each is the better choice
 
@@ -363,9 +364,7 @@ What has no counterpart yet:
 
 - you need the component catalogue: an advanced grid, charts, rich text,
   upload, drag and drop, dashboards, a maintained design system;
-<!-- update when two-way binding and bean validation land -->
-- you want form binding with Bean Validation and write-back into beans
-  today;
+- your forms need converters per field and the rest of `Binder`'s surface;
 - the application is large and long-lived, and commercial support, tooling
   and a big community matter;
 - sticky sessions and some memory per user are fine.

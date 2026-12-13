@@ -1,5 +1,6 @@
 package ai.mindconnect.ui.stateful;
 
+import ai.mindconnect.ui.model.UiDialog;
 import ai.mindconnect.ui.model.UiDrawer;
 import ai.mindconnect.ui.model.UiDrawerGroup;
 import ai.mindconnect.ui.model.UiField;
@@ -132,9 +133,21 @@ public final class Binder<N extends UiNode> {
         return node;
     }
 
-    /** The X of a closable {@link UiDrawer} closed it. */
+    /**
+     * The user closed a {@link UiDialog} — its ×, the backdrop, Escape; without
+     * JavaScript the × posts here too —, or the X of a closable
+     * {@link UiDrawer}. For a dialog the client does not remove it itself:
+     * the handler changes the state, and the render that follows leaves the
+     * dialog out (or keeps it, if the handler says so).
+     */
     public N close(UiEventHandler handler) {
-        drawer("close()").setOnClose(bind("close", handler));
+        if (node instanceof UiDialog dialog) {
+            dialog.setOnClose(bind("close", handler));
+        } else if (node instanceof UiDrawer drawer) {
+            drawer.setOnClose(bind("close", handler));
+        } else {
+            throw new IllegalArgumentException("close() needs a UiDialog or a UiDrawer, got " + node.getClass().getSimpleName());
+        }
         return node;
     }
 

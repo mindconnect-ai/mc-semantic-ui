@@ -35,6 +35,27 @@ public final class FormState {
         return this;
     }
 
+    /**
+     * Shows {@code value} in {@code field}, spelled as the field spells it —
+     * to pre-fill one field: {@code s.form.input(COUNTRY, "DE")}.
+     */
+    public <V> FormState input(FormField<?, V> field, V value) {
+        return input(field.name(), field.inputFor(value));
+    }
+
+    /** The message on {@code field}; {@code null} when it is fine. */
+    public String fieldError(FormField<?, ?> field) {
+        return fieldError(field.name());
+    }
+
+    /**
+     * Puts a message on {@code field} — {@code s.form.fieldError(EMAIL, "Already taken.")}.
+     * The string variants are there for code that only has a name.
+     */
+    public FormState fieldError(FormField<?, ?> field, String message) {
+        return fieldError(field.name(), message);
+    }
+
     /** The message on field {@code name}; {@code null} when it is fine. */
     public String fieldError(String name) {
         return errors.get(name);
@@ -62,6 +83,10 @@ public final class FormState {
 
     public boolean hasErrors() {
         return formError != null || !errors.isEmpty();
+    }
+
+    void clearFieldError(String name) {
+        errors.remove(name);
     }
 
     void clearErrors() {

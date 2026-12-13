@@ -91,7 +91,8 @@ class FormBindingWebTest {
 
         JsonNode invalid = click("first.save", "{\"first.name\":\"\",\"first.age\":\"abc\"}");
         assertThat(merged(invalid, "first.age").path("validationError").asText()).isEqualTo("Enter a whole number.");
-        assertThat(merged(invalid, "first.age").path("value").asText()).isEqualTo("abc");
+        // "abc" is on the screen already: the answer leaves the value alone.
+        assertThat(merged(invalid, "first.age").has("value")).isFalse();
         assertThat(merged(invalid, "first.name").path("validationError").asText()).isEqualTo("Required.");
 
         JsonNode valid = click("first.save", "{\"first.name\":\"Eve\",\"first.age\":\"22\"}");
