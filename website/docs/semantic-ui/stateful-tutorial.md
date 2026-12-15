@@ -378,14 +378,14 @@ simply the `Customer`:
 
 ```java
 /** The customer form as a component: shows the customer it is given, tells its page when it was saved or cancelled. */
-public class CustomerEditor extends SuiComponent<Customer> {
+public class CustomerEditComponent extends SuiComponent<Customer> {
 
     final Event<Customer> saved = event();
     final Event<Customer> cancelled = event();
 
     private final CustomerRepository customers;
 
-    public CustomerEditor(CustomerRepository customers) {
+    public CustomerEditComponent(CustomerRepository customers) {
         this.customers = customers;
     }
 
@@ -411,7 +411,7 @@ The page creates the component in `render`, where it is used, listens to
 its events right there, and declares the dialog that shows it:
 
 ```java
-var editor = new CustomerEditor(customers);
+var editor = new CustomerEditComponent(customers);
 on(editor.saved, customer -> {
     save(customer.id() == null ? customer.withId(UUID.randomUUID()) : customer);
     closeDialog(editor);
@@ -441,13 +441,16 @@ and *New customer* opens it with a blank customer:
   `on(editor.saved, …)`, in the same event. The listener is a lambda in
   `render`, so it sees `model` directly, and a change it makes shows in the
   same answer.
-- **Ids from the dialog.** The dialog is named after its title, so its id is
-  `customer-dialog` and the component's ids get the prefix `customer`: the
-  form is `customer.form`, the fields `customer.name`, `customer.email`, …,
-  the buttons `customer.create-action` and `customer.cancel-action`. The
+- **Ids from the dialog.** The dialog is named after its component's class,
+  `CustomerEditComponent` without `Component`, so its id is
+  `customer-edit-dialog` and the component's ids get the prefix
+  `customer-edit`: the form is `customer-edit.form`, the fields
+  `customer-edit.name`, `customer-edit.email`, …, the buttons
+  `customer-edit.create-action` and `customer-edit.cancel-action`. The
   component's listeners still read the fields by their own names, so
-  `FORM.writeRecordIfValid(e, customer)` works unchanged. Two dialogs with
-  one title need a name each: `dialog("other", "Customer", other)`.
+  `FORM.writeRecordIfValid(e, customer)` works unchanged. Two dialogs
+  showing one component class need a name each: `dialog("other", "Customer", other)`.
+  The title may follow the model: `dialog(c -> c.id() == null ? "New customer" : "Edit customer", editor)`.
 
 The component is created anew on every render. That costs nothing and is
 the point: it has no state of its own, only collaborators (here the
@@ -515,7 +518,7 @@ its own listeners, and a handler for a row's *Save*. `render` passes the
 editor of step 5 along, so the buttons can open its dialog:
 
 ```java
-private UiNode customerTable(Model model, CustomerEditor editor) {
+private UiNode customerTable(Model model, CustomerEditComponent editor) {
     return table(CUSTOMER_TABLE, model.table, model.customers, () -> reload(model), this::saveRow)
             .title("Customers (" + model.customers.total() + ")")
             .action(on(UiAction.primary("New customer")).click(e -> openDialog(editor, Customer.blank())))
@@ -915,7 +918,7 @@ public final class CustomerFields {
 }
 ```
 
-`CustomerEditor.java` is the class from [step 5](#5-turning-the-form-into-a-component), unchanged.
+`CustomerEditComponent.java` is the class from [step 5](#5-turning-the-form-into-a-component), unchanged.
 
 `CustomersPage.java`
 
@@ -965,7 +968,7 @@ public class CustomersPage extends SuiView<CustomersPage.Model> {
     protected UiNode render(Model model) {
         title("Customers");
         on(CUSTOMERS, () -> reload(model));
-        var editor = new CustomerEditor(customers);
+        var editor = new CustomerEditComponent(customers);
         on(editor.saved, customer -> {
             save(customer.id() == null ? customer.withId(UUID.randomUUID()) : customer);
             closeDialog(editor);
@@ -980,7 +983,7 @@ public class CustomersPage extends SuiView<CustomersPage.Model> {
         return UiStack.of(tabs, dialog("Customer", editor));
     }
 
-    private UiNode customerTable(Model model, CustomerEditor editor) {
+    private UiNode customerTable(Model model, CustomerEditComponent editor) {
         return table(CUSTOMER_TABLE, model.table, model.customers, () -> reload(model), this::saveRow)
                 .title("Customers (" + model.customers.total() + ")")
                 .action(on(UiAction.primary("New customer")).click(e -> openDialog(editor, Customer.blank())))
@@ -1143,7 +1146,7 @@ Imports are left out above. Everything comes from `ai.mindconnect.ui.model`,
   The rows, the sort, the page, the row being edited and the selected tab
   are fields of `Model`; the open dialog with its customer, and input that
   did not pass its checks yet, are kept for you.
-- No ids to keep apart. A dialog's ids follow its title, and buttons are
+- No ids to keep apart. A dialog's ids follow its component's class, and buttons are
   named by their labels.
 - No validation plumbing. The same `FormField`s and rules check the dialog
   and the row, and keep what the user typed.

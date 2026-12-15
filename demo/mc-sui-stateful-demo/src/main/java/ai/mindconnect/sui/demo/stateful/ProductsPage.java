@@ -41,10 +41,10 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
     private static TableBinding<Product> productTable(boolean editable) {
         return TableBinding.of(product -> product.id().toString(),
                 TableColumn.of("sku", "SKU", Product::sku).sortable(),
-                (editable ? TableColumn.editable(ProductEditor.NAME) : TableColumn.of("name", "Name", Product::name)).sortable(),
+                (editable ? TableColumn.editable(ProductEditComponent.NAME) : TableColumn.of("name", "Name", Product::name)).sortable(),
                 TableColumn.of("category", "Category", Product::category).sortable(),
-                (editable ? TableColumn.editable(ProductEditor.PRICE) : TableColumn.of("price", "Price", Product::price)).sortable(),
-                (editable ? TableColumn.editable(ProductEditor.ACTIVE) : TableColumn.of("active", "Active", Product::active))
+                (editable ? TableColumn.editable(ProductEditComponent.PRICE) : TableColumn.of("price", "Price", Product::price)).sortable(),
+                (editable ? TableColumn.editable(ProductEditComponent.ACTIVE) : TableColumn.of("active", "Active", Product::active))
                         .format(active -> active ? "yes" : "no"))
                 .pageSize(8).loadMore();
     }
@@ -78,7 +78,7 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
     protected UiNode render(Model model) {
         title("Products · stateful demo");
         on(PRODUCTS, () -> reload(model));
-        var editor = new ProductEditor();
+        var editor = new ProductEditComponent();
         on(editor.saved, product -> {
             save(product.id() == null ? product.withId(UUID.randomUUID()) : product, product.id() == null);
             closeDialog(editor);
@@ -98,7 +98,7 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
                 search,
                 table(spa ? EDITABLE_TABLE : READ_ONLY_TABLE, model.table, model.products, () -> reload(model),
                         (row, values) -> products.byId(UUID.fromString(row.id())).ifPresent(product ->
-                                save(ProductEditor.PRODUCT_FORM.writeRecord(values, product), false)))
+                                save(ProductEditComponent.PRODUCT_FORM.writeRecord(values, product), false)))
                         .title("Products (" + model.products.total() + ")")
                         .action(on(UiAction.primary("New product")).click(e -> openDialog(editor,
                                 new Product(null, "", "", ProductRepository.CATEGORIES.get(0), BigDecimal.ZERO, true))))
@@ -109,7 +109,7 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
                             toast(gone ? UiToast.success("Product deleted.") : UiToast.warn("Already gone."));
                             reload(model);
                         })),
-                dialog("Product", editor));
+                dialog(product -> product.id() == null ? "New product" : "Edit product", editor));
     }
 
     private void search(Model model, String query) {

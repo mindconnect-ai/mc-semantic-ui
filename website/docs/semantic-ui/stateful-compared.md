@@ -228,7 +228,7 @@ public class ContactsView extends SuiView<ContactsView.Model> {
 
     @Override
     protected UiNode render(Model model) {
-        var editor = new ContactEditor();
+        var editor = new ContactEditComponent();
         on(editor.saved, contact -> {
             contacts.save(contact.id() == null ? contact.withId(UUID.randomUUID()) : contact);
             closeDialog(editor);
@@ -240,7 +240,7 @@ public class ContactsView extends SuiView<ContactsView.Model> {
                         .action(on(UiAction.primary("New")).click(e -> openDialog(editor, new Contact(null, "", ""))))
                         .rowAction(onRow(UiAction.secondary("Edit")).click(e ->
                                 openDialog(editor, contacts.get(UUID.fromString(e.rowId()))))),
-                dialog("Contact", editor));
+                dialog(contact -> contact.id() == null ? "New contact" : "Edit contact", editor));
     }
 }
 ```
@@ -248,7 +248,7 @@ public class ContactsView extends SuiView<ContactsView.Model> {
 The form sits in a small component, so the dialog has a model of its own:
 
 ```java
-public class ContactEditor extends SuiComponent<Contact> {
+public class ContactEditComponent extends SuiComponent<Contact> {
 
     final Event<Contact> saved = event();
     final Event<Contact> cancelled = event();
@@ -267,12 +267,12 @@ public class ContactEditor extends SuiComponent<Contact> {
 contact being edited is the dialog's model: `openDialog(editor, contact)`
 opens the dialog with it, as `dialog.open()` does in Vaadin, and
 `closeDialog(editor)` closes it. `render` only declares the dialog, with
-`dialog("Contact", editor)`, next to the listeners of the editor it
+`dialog(contact -> … "New contact" : "Edit contact", editor)`, next to the listeners of the editor it
 creates. Model, open dialog and any input the form keeps while it is
 invalid survive between clicks, as JSON. No node has an id written by
 hand: the buttons are `new-action` and `edit-action`, the table is `table`
-after its `TableState`, and the dialog's name `contact` prefixes everything
-in it: `contact-dialog`, `contact.save-action`, `contact.name`. Its ×, the
+after its `TableState`, and the dialog's name `contact-edit`, after `ContactEditComponent`, prefixes everything
+in it: `contact-edit-dialog`, `contact-edit.save-action`, `contact-edit.name`. Its ×, the
 backdrop and Escape close it without any code. A valid *Save* fires
 `saved`; the page stores the record, closes the dialog and loads the rows
 again, and the answer brings the new row and removes the dialog.
@@ -309,12 +309,12 @@ engine.register(() -> new ContactsView(repository));
 String address = engine.open("/contacts", RouteParams.empty(), "tester", null).page().getNavigate();
 String id = address.substring(address.indexOf("_v=") + 3);
 engine.event(id, "new-action", "click", null, Map.of(), List.of(), "tester", SuiViewEngine.ToastDelivery.INLINE, null);
-var answer = (SuiViewEngine.PatchResponse) engine.event(id, "contact.save-action", "click", null,
-        Map.of("contact.name", "A", "contact.email", "nope"), List.of(), "tester", SuiViewEngine.ToastDelivery.INLINE, null);
+var answer = (SuiViewEngine.PatchResponse) engine.event(id, "contact-edit.save-action", "click", null,
+        Map.of("contact-edit.name", "A", "contact-edit.email", "nope"), List.of(), "tester", SuiViewEngine.ToastDelivery.INLINE, null);
 ```
 
-The answer is two `MERGE`s: *At least 2 characters.* on `contact.name`,
-*Enter an e-mail address.* on `contact.email`.
+The answer is two `MERGE`s: *At least 2 characters.* on `contact-edit.name`,
+*Enter an e-mail address.* on `contact-edit.email`.
 
 ## Coming from Swing
 

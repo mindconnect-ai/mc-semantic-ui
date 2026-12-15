@@ -39,8 +39,8 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
 
     static final TableBinding<Product> PRODUCT_TABLE = TableBinding.of(product -> product.id().toString(),
             TableColumn.of("sku", "SKU", Product::sku).sortable(),
-            TableColumn.editable(ProductEditor.NAME).sortable(),     // a FormField: edited in the row
-            TableColumn.editable(ProductEditor.PRICE).sortable())
+            TableColumn.editable(ProductEditComponent.NAME).sortable(),     // a FormField: edited in the row
+            TableColumn.editable(ProductEditComponent.PRICE).sortable())
         .pageSize(8).loadMore();                                     // leave loadMore() out for pages
 
     /** What the page shows. Stored between requests; a plain JSON-able class. */
@@ -72,7 +72,7 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
     @Override
     protected UiNode render(Model model) {
         on(PRODUCTS, () -> reload(model));     // published anywhere; also runs when the page is shown again
-        var editor = new ProductEditor(products);
+        var editor = new ProductEditComponent(products);
         on(editor.saved, product -> {
             products.save(product.id() == null ? product.withId(UUID.randomUUID()) : product);
             toast(UiToast.success("Saved."));
@@ -91,7 +91,7 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
                 search,
                 table(PRODUCT_TABLE, model.table, model.products, () -> reload(model),
                         (row, values) -> products.byId(UUID.fromString(row.id())).ifPresent(product ->
-                                products.save(ProductEditor.PRODUCT_FORM.writeRecord(values, product))))
+                                products.save(ProductEditComponent.PRODUCT_FORM.writeRecord(values, product))))
                         .title("Products (" + model.products.total() + ")")
                         .action(on(UiAction.primary("New product")).click(e ->
                                 openDialog(editor, new Product(null, "", "", BigDecimal.ZERO))))
@@ -102,12 +102,12 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
                             toast(UiToast.success("Deleted."));
                             reload(model);
                         })),
-                dialog("Product", editor));           // declared here; opened by the listeners above
+                dialog(product -> product.id() == null ? "New product" : "Edit product", editor)); // declared here; opened above
     }
 }
 ```
 
-`ProductEditor` is the form in the dialog, a [component](#components) with
+`ProductEditComponent` is the form in the dialog, a [component](#components) with
 two events. `render` declares everything that reacts — the topic, the
 component and its events, the buttons, the dialog —; the listeners only
 change the model and open or close the dialog.
@@ -144,7 +144,7 @@ request.
 
 **What is stored** is the model, the input of forms that did not reach their
 object yet, and the open dialogs with the models they show:
-`{"model":…,"forms":…,"dialogs":{"product":{…}}}`. The product being edited
+`{"model":…,"forms":…,"dialogs":{"product-edit":{…}}}`. The product being edited
 is not a field of `Model`: `openDialog(editor, product)` hands it to the
 dialog, which keeps it until it is closed.
 
@@ -264,12 +264,14 @@ none have to be written:
   row ids.
 - **In a component** every id gets the component's prefix: its part's path
   in the parent's model (`apples.plus-1-action`, `baskets.0.plus-1-action`),
-  or in a dialog the dialog's name (`product.form`, `product.create-action`).
+  or in a dialog the dialog's name (`product-edit.form`, `product-edit.create-action`).
   The component's root, without an id, is the prefix itself (`apples`). Data
   ids keep theirs.
-- **Dialogs** are named after their title: *Product* is `product-dialog`,
-  *Edit customer* `edit-customer-dialog`. The ids are the same whether the
-  dialog is open or closed.
+- **Dialogs** are named after their component's class, never after the
+  title: `ProductEditComponent` is `product-edit-dialog`,
+  `CustomerEditComponent` `customer-edit-dialog`; a plain dialog without a
+  component after its title, *Notice* `notice-dialog`. The ids are the same
+  whether the dialog is open or closed.
 
 An id you set yourself is kept (prefixed in a component). Two nodes with the
 same id fail the render with a message naming it. Ids derived from labels and
@@ -366,7 +368,7 @@ final Event<Product> cancelled = event();
 ```
 
 ```java
-var editor = new ProductEditor(products);
+var editor = new ProductEditComponent(products);
 on(editor.saved, product -> {
     products.save(product.id() == null ? product.withId(UUID.randomUUID()) : product);
     toast(UiToast.success("Saved."));
@@ -395,7 +397,8 @@ which dialogs the page has; a call says which one is open:
 | Call | Where | Meaning |
 |---|---|---|
 | `dialog(title, component)` | `render` | Declares a dialog showing a component. Returns the `UiDialog` to place in the tree; shows nothing until opened. |
-| `dialog(name, title, component)` | `render` | The same under a name of your choice — for two dialogs with one title. |
+| `dialog(model -> title, component)` | `render` | The same with a title made from the model it was opened with — *New product* or *Edit product*. |
+| `dialog(name, title, component)` | `render` | Either of the above under a name of your choice — for two dialogs showing one component class. |
 | `dialog(title, content)` | `render` | A dialog with plain content, a notice or a confirmation. |
 | `openDialog(component, model)` | listener | Opens the component's dialog with `model` as the component's model. |
 | `openDialog(dialog)` | listener | Opens a plain dialog. |
@@ -403,7 +406,7 @@ which dialogs the page has; a call says which one is open:
 | `closeDialog()` | listener | Closes the dialog the clicked control sits in — a *Cancel* or *OK* inside it. |
 | `on(dialog(...)).close(h)` | `render` | Runs `h` when the user closes it — ×, backdrop, Escape. |
 
-The products page above is the usual case: `dialog("Product", editor)` in
+The products page above is the usual case: `dialog(product -> …, editor)` in
 `render`, `openDialog(editor, product)` in *New product* and *Edit*,
 `closeDialog(editor)` in the editor's `saved` and `cancelled`. A plain
 dialog needs no component; if its content needs a value, use one:
@@ -427,12 +430,15 @@ return UiStack.of(
   render no longer declares is closed. Opening an open dialog shows the new
   model; closing a closed one changes nothing, and a late × on it answers
   with an empty patch.
-- **Ids** come from the name, which comes from the title: *Product* is
-  `product-dialog`, the component in it `product.form`, `product.sku`,
-  `product.create-action`. They are the same whether the dialog is open or
-  closed. A dialog declared inside a component gets that component's prefix.
+- **Ids** come from the name, which comes from the component's class —
+  `ProductEditComponent` without its `Component`: `product-edit-dialog`, the
+  component in it `product-edit.form`, `product-edit.sku`,
+  `product-edit.create-action`. The title plays no part, so it may change
+  while the dialog is open — the client gets a merge of the new title. They
+  are the same whether the dialog is open or closed. A dialog declared
+  inside a component gets that component's prefix.
 - **What is stored**: the open dialogs, by name, with the component's model,
-  next to the page's model — `"dialogs":{"product":{"id":null,"sku":"",…}}`;
+  next to the page's model — `"dialogs":{"product-edit":{"id":null,"sku":"",…}}`;
   a plain dialog stores `null`. The model is read back as the component's
   `M`. A reload shows an open dialog again with its model and what was
   typed into it. On the products page the dialog adds about 40 bytes to the
@@ -602,8 +608,8 @@ only for the rows on screen:
 ```java
 static final TableBinding<Product> PRODUCT_TABLE = TableBinding.of(product -> product.id().toString(),
         TableColumn.of("sku", "SKU", Product::sku).sortable(),
-        TableColumn.editable(ProductEditor.NAME).sortable(),     // a FormField: edited in the row
-        TableColumn.editable(ProductEditor.PRICE).sortable())
+        TableColumn.editable(ProductEditComponent.NAME).sortable(),     // a FormField: edited in the row
+        TableColumn.editable(ProductEditComponent.PRICE).sortable())
     .pageSize(8).loadMore();                                     // leave loadMore() out for pages
 
 private void reload(Model model) {
@@ -613,7 +619,7 @@ private void reload(Model model) {
 // …
 table(PRODUCT_TABLE, model.table, model.products, () -> reload(model),
         (row, values) -> products.byId(UUID.fromString(row.id())).ifPresent(product ->
-                products.save(ProductEditor.PRODUCT_FORM.writeRecord(values, product))))
+                products.save(ProductEditComponent.PRODUCT_FORM.writeRecord(values, product))))
 ```
 
 `table(...)` returns the `UiTable` — add a title, actions and row actions to
@@ -914,7 +920,7 @@ protected UiNode render(Model model) {
 ```
 
 The constructor only keeps the two beans. The dialog's ids are
-`edit-customer-dialog`, `edit-customer.name`, `edit-customer.save-action`.
+`customer-edit-dialog`, `customer-edit.name`, `customer-edit.save-action`.
 
 ```java
 public CustomerEditComponent(BeanValidation beanValidation) {

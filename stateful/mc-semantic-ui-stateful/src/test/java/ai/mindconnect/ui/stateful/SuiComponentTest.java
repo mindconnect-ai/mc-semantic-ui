@@ -349,7 +349,7 @@ class SuiComponentTest {
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void aDialogShowingAComponentIsNamedAfterItsTitle_andShowsNothingUntilOpened(StateLocation location) {
+    void aDialogShowingAComponentIsNamedAfterItsComponentClass_andShowsNothingUntilOpened(StateLocation location) {
         var tab = new Tab(engine(location), "alice");
         var page = tab.open("/components").page();
         assertThat(page.getDialogs()).isNullOrEmpty();
@@ -357,17 +357,17 @@ class SuiComponentTest {
 
         assertThat(ops(tab.click("edit-action"))).singleElement().satisfies(op -> {
             assertThat(op.getOp()).isEqualTo(UiPatch.Op.APPEND);
-            assertThat(op.getNode().getId()).isEqualTo("edit-dialog");
-            assertThat(idsOf(op.getNode())).contains("edit", "edit.count", "edit.plus-1-action");
+            assertThat(op.getNode().getId()).isEqualTo("tally-dialog");
+            assertThat(idsOf(op.getNode())).contains("tally", "tally.count", "tally.plus-1-action");
         });
         // The dialog's tally tells the view, which listens where it created it.
-        assertThat(ops(tab.click("edit.plus-1-action"))).extracting(UiPatch.Operation::getTargetId)
-                .containsExactlyInAnyOrder("edit.count", "changes");
+        assertThat(ops(tab.click("tally.plus-1-action"))).extracting(UiPatch.Operation::getTargetId)
+                .containsExactlyInAnyOrder("tally.count", "changes");
         // The × closes it by itself.
-        assertThat(ops(tab.event("edit-dialog", "close", null, Map.of(), SuiViewEngine.ToastDelivery.INLINE)))
+        assertThat(ops(tab.event("tally-dialog", "close", null, Map.of(), SuiViewEngine.ToastDelivery.INLINE)))
                 .singleElement().satisfies(op -> {
                     assertThat(op.getOp()).isEqualTo(UiPatch.Op.REMOVE);
-                    assertThat(op.getTargetId()).isEqualTo("edit-dialog");
+                    assertThat(op.getTargetId()).isEqualTo("tally-dialog");
                 });
     }
 

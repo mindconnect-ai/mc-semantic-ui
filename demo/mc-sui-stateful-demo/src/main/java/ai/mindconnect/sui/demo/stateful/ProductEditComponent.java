@@ -16,7 +16,7 @@ import java.math.BigDecimal;
  * fields, their rules and how they read a product are declared once in
  * {@link #PRODUCT_FORM}; the table edits its rows with the same fields.
  */
-public class ProductEditor extends SuiComponent<Product> {
+public class ProductEditComponent extends SuiComponent<Product> {
 
     static final FormField<Product, String> SKU = FormField.text("sku", "SKU", Product::sku).required();
     static final FormField<Product, String> NAME = FormField.text("name", "Name", Product::name).required();

@@ -12,6 +12,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.lang.reflect.Type;
 import java.util.function.Consumer;
+import java.util.function.Function;
 
 /**
  * What a {@link SuiView} and a {@link SuiComponent} have in common: a
@@ -215,37 +216,71 @@ public abstract class SuiStatefulPart<M> {
     // ── render-time declarations ───────────────────────────────────────────
 
     /**
-     * Declares a dialog showing {@code component}; it shows nothing until a
-     * listener opens it, {@code openDialog(component, model)}, with the model
-     * the component works on. The framework keeps whether it is open and that
-     * model; the ×, the backdrop and Escape close it, and so does
-     * {@code closeDialog(component)}. Place it anywhere in the tree. Its name
-     * is made from the title ({@code "Edit customer"} → ids
-     * {@code edit-customer-dialog}, {@code edit-customer.save-action});
-     * {@link #dialog(String, String, SuiComponent)} names it.
+     * Declares a dialog showing {@code component} under {@code title}; it
+     * shows nothing until a listener opens it, {@code openDialog(component, model)},
+     * with the model the component works on. The framework keeps whether it
+     * is open and that model; the ×, the backdrop and Escape close it, and so
+     * does {@code closeDialog(component)}. Place it anywhere in the tree.
+     *
+     * <p>It is named after the component's class, never after its title:
+     * {@code ProductEditComponent} is {@code product-edit}, its ids
+     * {@code product-edit-dialog} and {@code product-edit.save-action}.
+     * Two dialogs showing one component class need a name each:
+     * {@link #dialog(String, String, SuiComponent)}.
      */
     protected final <T> UiDialog dialog(String title, SuiComponent<T> component) {
-        return dialog(Mount.slug(title), title, component);
+        Objects.requireNonNull(title, "title");
+        return dialog(nameOf(component), title, component);
     }
 
-    /** {@link #dialog(String, SuiComponent)} under a name of the caller's choosing — for two dialogs with one title. */
+    /**
+     * {@link #dialog(String, SuiComponent)} with a title made from the model
+     * the dialog was opened with, every render:
+     * {@code dialog(product -> product.id() == null ? "New product" : "Edit product", editor)}.
+     */
+    protected final <T> UiDialog dialog(Function<? super T, String> title, SuiComponent<T> component) {
+        return dialog(nameOf(component), title, component);
+    }
+
+    /** {@link #dialog(String, SuiComponent)} under a name of the caller's choosing — for two dialogs showing one component class. */
     protected final <T> UiDialog dialog(String name, String title, SuiComponent<T> component) {
+        Objects.requireNonNull(title, "title");
+        return dialog(name, model -> title, component);
+    }
+
+    /** {@link #dialog(Function, SuiComponent)} under a name of the caller's choosing. */
+    @SuppressWarnings("unchecked")
+    protected final <T> UiDialog dialog(String name, Function<? super T, String> title, SuiComponent<T> component) {
+        Objects.requireNonNull(title, "title");
         Mount mount = currentMount();
         String pageWide = mount.id(requireName(name));
         Type modelType = StateTypes.resolve(component.getClass(), SuiComponent.class);
         Object model = page.dialogs().declare(pageWide, modelType, component);
         UiNode content = model == null ? null : component.mountInDialog(mount, pageWide, model);
-        UiDialog dialog = UiDialog.withId(pageWide + "-dialog", title, content);
+        UiDialog dialog = UiDialog.withId(pageWide + "-dialog", model == null ? null : title.apply((T) model), content);
         page.dialogs().alias(dialog, pageWide);
         declare(mount, dialog, pageWide, model != null);
         return dialog;
     }
 
+    /** {@code ProductEditComponent} → {@code product-edit}: a component dialog's name. */
+    private static String nameOf(SuiComponent<?> component) {
+        String simple = component.getClass().getSimpleName();
+        if (simple.isEmpty()) {
+            throw new IllegalArgumentException("a dialog is named after its component's class, and this one has no name "
+                    + "— give the dialog one: dialog(\"name\", title, component)");
+        }
+        String base = simple.endsWith("Component") && simple.length() > "Component".length()
+                ? simple.substring(0, simple.length() - "Component".length()) : simple;
+        return Mount.slug(base.replaceAll("([a-z0-9])([A-Z])", "$1 $2").replaceAll("([A-Z])([A-Z][a-z])", "$1 $2"));
+    }
+
     /**
      * Declares a dialog showing {@code content} — a confirmation, say; it
      * shows nothing until a listener opens it, {@code openDialog(dialog)}.
-     * A value the content needs comes from a component: then use
-     * {@link #dialog(String, SuiComponent)}.
+     * Having no component, it is named after its title ({@code "Notice"} →
+     * {@code notice-dialog}). A value the content needs comes from a
+     * component: then use {@link #dialog(String, SuiComponent)}.
      */
     protected final UiDialog dialog(String title, UiNode content) {
         Mount mount = currentMount();

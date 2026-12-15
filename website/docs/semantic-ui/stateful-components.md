@@ -14,7 +14,7 @@ one idea. The example is one page, `/customers`, with:
 
 - a **counter** mounted twice (`ClickCounter`);
 - a **card per customer** (`CustomerCard`): a list of children;
-- a **customer editor** in a dialog (`CustomerEditor`), whose model is the
+- a **customer editor** in a dialog (`CustomerEditComponent`), whose model is the
   application's own `Customer` bean;
 - inside the editor, a **tag picker** (`TagPicker`): a child of a child.
 
@@ -26,10 +26,10 @@ All of it is compiled and running code. The full classes are
 ```mermaid
 flowchart LR
   parent["Parent<br/>CustomersPage"]
-  child["Child<br/>CustomerEditor"]
+  child["Child<br/>CustomerEditComponent"]
   parent -- "the model part goes down<br/>counter.of(model.calls), openDialog(editor, customer)" --> child
   child -- "events go up<br/>saved.fire(customer)" --> parent
-  ids["The model path or dialog name is the id prefix<br/>save-action becomes edit-customer.save-action"]
+  ids["The model path or dialog name is the id prefix<br/>save-action becomes customer-edit.save-action"]
   child -.- ids
 ```
 
@@ -40,7 +40,7 @@ flowchart LR
   `render`, right where it creates the child.
 - **The model path or dialog name is the id prefix.** The calls counter sits
   at `calls`, so its ids start with `calls.`; the editor's dialog is called
-  `edit-customer`, so its ids start with `edit-customer.`. Two mounts never
+  `customer-edit`, so its ids start with `customer-edit.`. Two mounts never
   clash, and you rarely write a name for them.
 
 That is all the wiring there is. The rule behind it: **`render` declares
@@ -52,7 +52,7 @@ A component is created in `render`, where it is used, and its events are
 listened to right next to it:
 
 ```java
-var editor = new CustomerEditor();
+var editor = new CustomerEditComponent();
 on(editor.saved, customer -> {
     customers.save(customer);
     closeDialog(editor);
@@ -168,11 +168,11 @@ parent's model, joined with `.`. The open `/customers` page has these ids:
 | Calls counter | `calls` |
 | Its *+1* button | `calls.plus-1-action` |
 | Mails counter's *+1* | `mails.plus-1-action` |
-| The editor's dialog | `edit-customer-dialog` |
-| The editor | `edit-customer` |
-| Its form, its fields | `edit-customer.form`, `edit-customer.name`, `edit-customer.email` |
-| Its *Save* | `edit-customer.save-action` |
-| The tag picker's *VIP* | `edit-customer.tags.vip-action` |
+| The editor's dialog | `customer-edit-dialog` |
+| The editor | `customer-edit` |
+| Its form, its fields | `customer-edit.form`, `customer-edit.name`, `customer-edit.email` |
+| Its *Save* | `customer-edit.save-action` |
+| The tag picker's *VIP* | `customer-edit.tags.vip-action` |
 
 The editor's ids exist while its dialog is open; they are the same each
 time it opens. Three rules make these:
@@ -189,7 +189,7 @@ node without an id is numbered on the page (`calls~0` is the counter's
 text), and an id used twice on one page is an error that names it.
 
 A listener reads the form values under their **local** names. The editor's
-form reads `name`, not `edit-customer.name`, so the same `FormBinding` works in a
+form reads `name`, not `customer-edit.name`, so the same `FormBinding` works in a
 view and in a component.
 
 ## 6. Two mounts of one component
@@ -221,8 +221,8 @@ tagPicker.of(customer.getTags()));
 ```
 
 The prefixes chain: the list sits at `tags` in the customer, the customer
-in the dialog `edit-customer`, so the picker's button is
-`edit-customer.tags.vip-action`. The picker's model is the list itself:
+in the dialog `customer-edit`, so the picker's button is
+`customer-edit.tags.vip-action`. The picker's model is the list itself:
 
 ```java
 public class TagPicker extends SuiComponent<List<String>> {
@@ -302,7 +302,7 @@ A component's model need not be a class written for it. The editor shows
 the application's `Customer` bean directly:
 
 ```java
-public class CustomerEditor extends SuiComponent<Customer> {
+public class CustomerEditComponent extends SuiComponent<Customer> {
 ```
 
 The form binds the bean's getters and setters:
@@ -355,11 +355,15 @@ own, `on(dialog(...)).close(e -> ...)`, runs first if you need one.
   is not a field of the page's model; it is stored next to it, under the
   dialog's name, as the editor's `M`. A reload shows the open dialog with
   that customer and with what was typed.
-- **The name comes from the title.** "Edit customer" is `edit-customer`:
-  the dialog is `edit-customer-dialog`, everything in it starts with
-  `edit-customer.`. Two dialogs with one title, or one component in two
-  dialogs, need a name of their own: `dialog("other", "Edit customer", other)`.
-  The title cannot depend on the dialog's model.
+- **The name comes from the component's class**, never from the title:
+  `CustomerEditComponent` is `customer-edit`, the dialog is
+  `customer-edit-dialog`, everything in it starts with `customer-edit.`.
+  Two dialogs showing one component class need a name of their own:
+  `dialog("other", "Edit customer", other)`.
+- **The title may depend on the dialog's model**:
+  `dialog(customer -> customer.id() == null ? "New customer" : "Edit customer", editor)`.
+  It is made at every render; a title that changes while the dialog is open
+  reaches the browser as a `MERGE` on the dialog.
 - **Only declared dialogs open.** `openDialog` for a dialog the last render
   did not declare fails at once. A dialog that a render no longer declares
   is closed. Opening an open dialog replaces its model; closing a closed one
@@ -369,7 +373,7 @@ own, `on(dialog(...)).close(e -> ...)`, runs first if you need one.
   `openDialog(notice)`. A button inside it closes it with `closeDialog()`,
   which closes the dialog that holds the clicked control.
 
-Clicking *Edit* answers with an `APPEND` of `edit-customer-dialog`. A
+Clicking *Edit* answers with an `APPEND` of `customer-edit-dialog`. A
 valid *Save* answers with a `MERGE` of the changed card and a `REMOVE` of
 the dialog. A second close of a closed dialog answers with an empty patch.
 
@@ -537,7 +541,7 @@ public class TagPicker extends SuiComponent<List<String>> {
 ```
 
 ```java
-public class CustomerEditor extends SuiComponent<Customer> {
+public class CustomerEditComponent extends SuiComponent<Customer> {
 
     static final FormField<Customer, String> NAME = FormField.text("name", "Name", Customer::getName, Customer::setName)
             .required().minLength(2);
@@ -606,7 +610,7 @@ public class CustomersPage extends SuiView<CustomersPage.Model> {
     protected UiNode render(Model model) {
         on(CUSTOMERS, () -> model.customers = customers.findAll());
 
-        var editor = new CustomerEditor();
+        var editor = new CustomerEditComponent();
         on(editor.saved, customer -> {
             customers.save(customer);
             closeDialog(editor);

@@ -39,10 +39,11 @@ the restart.
   publishes it on every save and delete. Open the products in two tabs in SPA
   mode, save a product in one, and the other reloads its rows and shows the
   change without a click.
-- **`ProductEditor`** — the form in the edit dialog as a component: created
-  in the page's render, declared as a dialog, `dialog("Product", editor)`,
+- **`ProductEditComponent`** — the form in the edit dialog as a component: created
+  in the page's render, declared as a dialog whose title follows the product,
+  `dialog(product -> product.id() == null ? "New product" : "Edit product", editor)`,
   and opened by *New product* and *All fields* with
-  `openDialog(editor, product)` (its ids are `product.…`); it fires `saved`
+  `openDialog(editor, product)` (its ids are `product-edit.…`, after the class); it fires `saved`
   and `cancelled`, which close it. Its fields, rules and per-field messages come from one
   `FormBinding` declared at the top.
 - **`SupplierPage`** (`/supplier`) — two-way binding with a mutable bean:
@@ -50,7 +51,7 @@ the restart.
   (via `mc-semantic-ui-stateful-validation`) check the form, mark fields
   required and set `min`/`max`. In SPA mode each field is checked as you
   leave it and a valid value goes straight into the bean — the summary line
-  follows. `ProductEditor` stays the record / one-way example.
+  follows. `ProductEditComponent` stays the record / one-way example.
 - **`CounterPage`** — the smallest possible page. Reload the page and the
   count survives; open the address in a second tab and it gets its own
   instance. Below it, **`Counter`** is one component mounted twice, each

@@ -16,7 +16,7 @@ import java.util.regex.Pattern;
  * static final TableColumn<Product, String> NAME = TableColumn.of("name", "Name", Product::name).sortable();
  * static final TableColumn<Product, Boolean> ACTIVE = TableColumn.of("active", "Active", Product::active)
  *         .format(active -> active ? "yes" : "no");
- * static final TableColumn<Product, BigDecimal> PRICE = TableColumn.editable(ProductEditor.PRICE).sortable();
+ * static final TableColumn<Product, BigDecimal> PRICE = TableColumn.editable(ProductEditComponent.PRICE).sortable();
  * }</pre>
  *
  * <p>A cell shows its value as text: empty for {@code null}, a

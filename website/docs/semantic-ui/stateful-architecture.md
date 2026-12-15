@@ -26,9 +26,9 @@ dialogs** with their models:
 
 ```json
 {"model": {"customers": […], "calls": {"label": "Calls", "count": 10}, "mails": {…}},
- "forms": {"edit-customer.form": {"input": {"name": "A", "email": "ada@example.com"},
+ "forms": {"customer-edit.form": {"input": {"name": "A", "email": "ada@example.com"},
                                   "errors": {"name": "At least 2 characters."}, "basis": "c7005ef1"}},
- "dialogs": {"edit-customer": {"id": "c1", "name": "Ada Lovelace", "email": "ada@example.com", "tags": ["vip"]}}}
+ "dialogs": {"customer-edit": {"id": "c1", "name": "Ada Lovelace", "email": "ada@example.com", "tags": ["vip"]}}}
 ```
 
 `forms` is keyed by form id, `dialogs` by dialog name; each is left out
@@ -132,7 +132,7 @@ where the old page for the comparison comes from.
 3. **Render #1.** A fresh view reads the stored model, the kept form
    input and the open dialogs, runs `beforeRender` and renders. This is how the listener table for
    the click is rebuilt: handlers are never stored, so the only way to find
-   the one for `edit-customer.save-action/click` is to render the page the client
+   the one for `customer-edit.save-action/click` is to render the page the client
    was looking at. No handler under that key means the control is gone — a
    second click on a dialog's backdrop or on a Save that closed it — and the
    event changes nothing: the answer is the (empty) difference, not an error.
@@ -261,14 +261,14 @@ parent's render, into the same page:
 - **Ids** get a prefix: the path of the part in the parent's model, found
   by identity (field name, list index, map key), the name given to
   `of("name", part)`, or the dialog's name; prefixes chain with `.`
-  (`edit-customer`, `edit-customer.tags`). Every id in the component's tree
+  (`customer-edit`, `customer-edit.tags`). Every id in the component's tree
   gets it; rows, list items and tree nodes keep their data's ids. A
   listener node without an id is named after its label and kind
   (`save-action`), so most nodes need no id at all.
 - **Listeners** go into the **one listener table** of the page, under their
   full ids. A component's handler runs with the event as the component sees
   it (`UiEvent.child(prefix)`), which presents form values named
-  `edit-customer.name` as `name`. That is why the same `FormBinding.submit`
+  `customer-edit.name` as `name`. That is why the same `FormBinding.submit`
   works in a view and in a component.
 - **Events** go up. The parent listens with `on(editor.saved, ...)` in
   `render`, next to where it created the editor; the listener remembers

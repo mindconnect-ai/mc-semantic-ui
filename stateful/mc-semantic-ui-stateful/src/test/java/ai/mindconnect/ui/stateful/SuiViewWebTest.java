@@ -336,10 +336,10 @@ class SuiViewWebTest {
         var tab = new Tab(location);
         tab.open("/edit");
         tab.click("edit-action");
-        HttpResponse<String> first = tab.send(json(tab.event("edit-dialog", "close")));
+        HttpResponse<String> first = tab.send(json(tab.event("editor-dialog", "close")));
         assertThat(json(first).at("/patches/0/op").asText()).isEqualTo("REMOVE");
         for (int i = 0; i < 2; i++) {
-            HttpResponse<String> again = tab.send(json(tab.event("edit-dialog", "close")));
+            HttpResponse<String> again = tab.send(json(tab.event("editor-dialog", "close")));
             assertThat(again.statusCode()).isEqualTo(200);
             assertThat(json(again).get("patches")).isEmpty();
             assertThat(json(again).path("toasts")).isEmpty();
@@ -352,8 +352,8 @@ class SuiViewWebTest {
         var tab = new Tab(location);
         tab.open("/edit");
         tab.click("edit-action");
-        assertThat(tab.click("edit.save-action").body()).contains("Saved 1 times");
-        HttpResponse<String> again = tab.click("edit.save-action");
+        assertThat(tab.click("editor.save-action").body()).contains("Saved 1 times");
+        HttpResponse<String> again = tab.click("editor.save-action");
         assertThat(again.statusCode()).isEqualTo(200);
         assertThat(json(again).get("patches")).isEmpty();
         assertThat(json(again).path("toasts")).isEmpty();

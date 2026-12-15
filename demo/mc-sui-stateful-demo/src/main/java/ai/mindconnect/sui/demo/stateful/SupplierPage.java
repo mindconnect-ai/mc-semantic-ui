@@ -21,7 +21,7 @@ import org.hibernate.validator.messageinterpolation.ParameterMessageInterpolator
  * it, each field is checked by the bean's annotations as the user leaves it
  * (in SPA mode) and a valid value is written straight into the bean — the
  * summary above the form follows. "Save" checks the whole form once more.
- * {@link ProductEditor} is the record based counterpart.
+ * {@link ProductEditComponent} is the record based counterpart.
  */
 @SuiRoute("/supplier")
 public class SupplierPage extends SuiView<SupplierPage.Model> {

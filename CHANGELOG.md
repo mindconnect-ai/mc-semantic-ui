@@ -113,6 +113,11 @@ fresh empty one, so nothing has to be moved by hand at release time.
   A double click on the backdrop closes it once and shows nothing more: an
   event for a control the page no longer has changes nothing (it was a 400
   and an error toast).
+- **Stateful dialogs: the title can follow the model.**
+  `dialog(product -> product.id() == null ? "New product" : "Edit product", editor)`;
+  a title that changes while the dialog is open is merged. A dialog showing a
+  component is named after the component's class, no longer after its title
+  (`ProductEditComponent` → `product-edit-dialog`, `product-edit.save-action`).
 - **Stateful forms: rules apply to an edited row.**
   `TableBinding.editWith(form)` edits rows with a form's cross-field rules and
   validator (Bean Validation included); a rule reading a field that is not an

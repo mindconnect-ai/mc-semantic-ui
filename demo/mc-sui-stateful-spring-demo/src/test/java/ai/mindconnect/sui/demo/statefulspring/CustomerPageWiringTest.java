@@ -45,11 +45,11 @@ class CustomerPageWiringTest {
         JsonNode opened = alice.post(edit.replace("{id}", "c2"), "{}");
         assertThat(opened.toString()).contains("Edit customer").contains("Grace Hopper");
 
-        String save = find(opened, "edit-customer.save-action").at("/onClick/url").asText();
-        JsonNode invalid = alice.post(save, "{\"edit-customer.name\":\"Grace\",\"edit-customer.email\":\"not-an-address\"}");
+        String save = find(opened, "customer-edit.save-action").at("/onClick/url").asText();
+        JsonNode invalid = alice.post(save, "{\"customer-edit.name\":\"Grace\",\"customer-edit.email\":\"not-an-address\"}");
         assertThat(invalid.toString()).contains("must be a well-formed email address");
 
-        JsonNode saved = alice.post(save, "{\"edit-customer.name\":\"Grace B. Hopper\",\"edit-customer.email\":\"grace@navy.example\"}");
+        JsonNode saved = alice.post(save, "{\"customer-edit.name\":\"Grace B. Hopper\",\"customer-edit.email\":\"grace@navy.example\"}");
         assertThat(saved.toString()).contains("Grace B. Hopper").contains("Customer saved.");
 
         String refresh = nextTrigger(bobsStream);

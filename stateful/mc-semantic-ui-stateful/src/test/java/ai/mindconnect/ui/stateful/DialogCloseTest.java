@@ -52,7 +52,7 @@ class DialogCloseTest {
             (c, v) -> c.name = v).required();
     static final FormBinding<Customer> FORM = FormBinding.of(NAME);
 
-    public static class Editor extends SuiComponent<Customer> {
+    public static class CustomerEditComponent extends SuiComponent<Customer> {
         final Event<Customer> saved = event();
 
         @Override
@@ -80,8 +80,8 @@ class DialogCloseTest {
 
         @Override
         protected UiNode render(Model model) {
-            var editor = new Editor();
-            var other = new Editor();
+            var editor = new CustomerEditComponent();
+            var other = new CustomerEditComponent();
             on(editor.saved, customer -> {
                 model.saved = customer.name;
                 closeDialog(editor);
@@ -92,7 +92,7 @@ class DialogCloseTest {
                     on(UiAction.primary("Edit")).click(e -> openDialog(editor, new Customer("Ada " + ++model.opens))),
                     on(UiAction.secondary("Edit other")).click(e -> openDialog(other, new Customer("Bob"))),
                     on(UiAction.secondary("Notice")).click(e -> openDialog(notice)),
-                    on(UiAction.secondary("Stray")).click(e -> openDialog(new Editor(), new Customer())),
+                    on(UiAction.secondary("Stray")).click(e -> openDialog(new CustomerEditComponent(), new Customer())),
                     on(dialog("Edit customer", editor)).close(e -> model.closes++),
                     dialog("other", "Edit customer", other),
                     notice);
@@ -132,11 +132,11 @@ class DialogCloseTest {
 
         assertThat(event(tab, "edit-action", "click")).anySatisfy(op -> {
             assertThat(op.getOp()).isEqualTo(UiPatch.Op.APPEND);
-            assertThat(op.getNode().getId()).isEqualTo("edit-customer-dialog");
-            assertThat(op.getNode().toString()).contains("Ada 1").contains("edit-customer.save-action");
+            assertThat(op.getNode().getId()).isEqualTo("customer-edit-dialog");
+            assertThat(op.getNode().toString()).contains("Ada 1").contains("customer-edit.save-action");
         });
         assertThat(((UiDialog) tab.reload().page().getDialogs().get(0)).getOnClose().getUrl())
-                .endsWith("/edit-customer-dialog/close");
+                .endsWith("/customer-edit-dialog/close");
     }
 
     @ParameterizedTest
@@ -145,10 +145,10 @@ class DialogCloseTest {
         var tab = opened(location);
         event(tab, "edit-action", "click");
 
-        var closed = event(tab, "edit-customer-dialog", "close");
+        var closed = event(tab, "customer-edit-dialog", "close");
         assertThat(closed).anySatisfy(op -> {
             assertThat(op.getOp()).isEqualTo(UiPatch.Op.REMOVE);
-            assertThat(op.getTargetId()).isEqualTo("edit-customer-dialog");
+            assertThat(op.getTargetId()).isEqualTo("customer-edit-dialog");
         });
         assertThat(closed).anySatisfy(op -> assertThat(op.getAttributes()).containsEntry("text", "closed 1, saved -"));
         assertThat(dialogIds(tab)).isEmpty();
@@ -169,9 +169,9 @@ class DialogCloseTest {
     void closingTwice_orClosingADialogThatIsNotOpen_changesNothing(StateLocation location) {
         var tab = opened(location);
         event(tab, "edit-action", "click");
-        event(tab, "edit-customer-dialog", "close");
+        event(tab, "customer-edit-dialog", "close");
 
-        assertThat(event(tab, "edit-customer-dialog", "close")).isEmpty();
+        assertThat(event(tab, "customer-edit-dialog", "close")).isEmpty();
         assertThat(event(tab, "notice-dialog", "close")).isEmpty();
     }
 
@@ -181,8 +181,8 @@ class DialogCloseTest {
         var tab = opened(location);
         event(tab, "edit-action", "click");
 
-        var saved = event(tab, "edit-customer.save-action", "click", Map.of("edit-customer.name", "Grace"));
-        assertThat(saved).anySatisfy(op -> assertThat(op.getTargetId()).isEqualTo("edit-customer-dialog"));
+        var saved = event(tab, "customer-edit.save-action", "click", Map.of("customer-edit.name", "Grace"));
+        assertThat(saved).anySatisfy(op -> assertThat(op.getTargetId()).isEqualTo("customer-edit-dialog"));
         assertThat(saved).anySatisfy(op -> assertThat(op.getAttributes()).containsEntry("text", "closed 0, saved Grace"));
         assertThat(dialogIds(tab)).isEmpty();
     }
@@ -194,9 +194,9 @@ class DialogCloseTest {
         event(tab, "edit-action", "click");
         event(tab, "edit-other-action", "click");
 
-        assertThat(event(tab, "edit-customer.cancel-action", "click")).singleElement().satisfies(op -> {
+        assertThat(event(tab, "customer-edit.cancel-action", "click")).singleElement().satisfies(op -> {
             assertThat(op.getOp()).isEqualTo(UiPatch.Op.REMOVE);
-            assertThat(op.getTargetId()).isEqualTo("edit-customer-dialog");
+            assertThat(op.getTargetId()).isEqualTo("customer-edit-dialog");
         });
         assertThat(dialogIds(tab)).containsExactly("other-dialog");
     }
@@ -206,11 +206,11 @@ class DialogCloseTest {
     void aReloadKeepsAnOpenDialog_withItsModelAndWhatWasTyped(StateLocation location) {
         var tab = opened(location);
         event(tab, "edit-action", "click");
-        var invalid = event(tab, "edit-customer.save-action", "click", Map.of("edit-customer.name", ""));
+        var invalid = event(tab, "customer-edit.save-action", "click", Map.of("customer-edit.name", ""));
         assertThat(invalid.toString()).contains("validationError");
 
         String page = new ObjectMapper().valueToTree(tab.reload().page()).toString();
-        assertThat(page).contains("edit-customer-dialog").contains("\"validationError\"").contains("\"value\":\"\"");
+        assertThat(page).contains("customer-edit-dialog").contains("\"validationError\"").contains("\"value\":\"\"");
     }
 
     @ParameterizedTest
@@ -220,10 +220,10 @@ class DialogCloseTest {
         event(tab, "edit-action", "click");
         event(tab, "edit-other-action", "click");
 
-        assertThat(dialogIds(tab)).containsExactly("edit-customer-dialog", "other-dialog");
+        assertThat(dialogIds(tab)).containsExactly("customer-edit-dialog", "other-dialog");
         assertThat(event(tab, "other-dialog", "close")).singleElement()
                 .satisfies(op -> assertThat(op.getTargetId()).isEqualTo("other-dialog"));
-        assertThat(dialogIds(tab)).containsExactly("edit-customer-dialog");
+        assertThat(dialogIds(tab)).containsExactly("customer-edit-dialog");
     }
 
     @ParameterizedTest
@@ -231,10 +231,10 @@ class DialogCloseTest {
     void openingAnOpenDialogAgainShowsTheNewModel_notWhatWasTypedBefore(StateLocation location) {
         var tab = opened(location);
         event(tab, "edit-action", "click");
-        event(tab, "edit-customer.save-action", "click", Map.of("edit-customer.name", ""));
+        event(tab, "customer-edit.save-action", "click", Map.of("customer-edit.name", ""));
 
         assertThat(event(tab, "edit-action", "click").toString()).contains("Ada 2").contains("validationError=null");
-        assertThat(dialogIds(tab)).containsExactly("edit-customer-dialog");
+        assertThat(dialogIds(tab)).containsExactly("customer-edit-dialog");
 
         // Opened again with an equal model: what was typed goes too.
         event(tab, "edit-other-action", "click");
@@ -264,7 +264,7 @@ class DialogCloseTest {
                 location.name().toLowerCase(), closed, open.length());
         assertThat(open.length()).isGreaterThan(closed);
         if (location == StateLocation.SERVER) {
-            assertThat(open).contains("\"dialogs\":{\"edit-customer\":{\"name\":\"Ada 1\"}}");
+            assertThat(open).contains("\"dialogs\":{\"customer-edit\":{\"name\":\"Ada 1\"}}");
             assertThat(open).doesNotContain("\"model\":{\"closes\":0,\"opens\":1,\"saved\":\"-\",");
         }
     }
@@ -288,14 +288,14 @@ class DialogCloseTest {
             HttpResponse<String> opened = formPost(http, base + open);
             assertThat(opened.statusCode()).isEqualTo(303);
             JsonNode shown = get(http, mapper, base + opened.headers().firstValue("Location").orElseThrow());
-            assertThat(shown.at("/dialogs/0/id").asText()).isEqualTo("edit-customer-dialog");
+            assertThat(shown.at("/dialogs/0/id").asText()).isEqualTo("customer-edit-dialog");
             assertThat(shown.get("dialogs")).hasSize(1);
 
             HttpResponse<String> closed = formPost(http, base + shown.at("/dialogs/0/onClose/url").asText());
             assertThat(closed.statusCode()).isEqualTo(303);
             JsonNode reloaded = get(http, mapper, base + closed.headers().firstValue("Location").orElseThrow());
             assertThat(reloaded.path("dialogs").findValuesAsText("id")).isEmpty();
-            assertThat(reloaded.at("/node").findValuesAsText("id")).doesNotContain("edit-customer-dialog", "notice-dialog");
+            assertThat(reloaded.at("/node").findValuesAsText("id")).doesNotContain("customer-edit-dialog", "notice-dialog");
         }
     }
 

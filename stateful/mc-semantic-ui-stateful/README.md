@@ -103,7 +103,7 @@ finds the listener), runs the listener — for a push, the topic's listeners —
 | `on(upload).upload(h)` | For a `UiUpload` or a `FILE` field; files arrive as `e.attachments()`. |
 | `on(drawer).close(h)` / `.stateChange(h)`, `on(drawerGroup).activeChange(h)` | Drawer events; `e.value("state")` is the new state, `e.value("drawer")` the drawer brought to the front. |
 | `on(node).payload("form-id").click(h)` | Sends another node's form values instead of the enclosing form's. |
-| `dialog(title, component)`, `dialog(name, title, component)` | In `render`: declares a dialog showing a component; shows nothing until opened. Named after the title (`edit-customer-dialog`), or `name` for two dialogs with one title. |
+| `dialog(title, component)`, `dialog(name, title, component)` | In `render`: declares a dialog showing a component; shows nothing until opened. Named after the component's class (`CustomerEditComponent` → `customer-edit-dialog`), or `name` for two dialogs of one class. `dialog(model -> title, component)` makes the title from the opened model. |
 | `dialog(title, content)` | In `render`: a dialog with plain content, a notice or a confirmation. |
 | `openDialog(component, model)`, `openDialog(dialog)` | In a listener: opens a dialog the last render declared; an undeclared one fails at once. |
 | `closeDialog(component)`, `closeDialog(dialog)`, `closeDialog()` | In a listener: closes it; the last form closes the dialog the clicked control sits in. Closing a closed one changes nothing. |
@@ -131,7 +131,7 @@ finds the listener), runs the listener — for a push, the topic's listeners —
 - Rows, columns, list items and tree nodes keep the ids you give them.
 - In a component every id gets the mount's prefix (`apples.plus-1-action`);
   its root without an id is the prefix. In a dialog the prefix is the
-  dialog's name: `product-dialog`, `product.form`, `product.create-action`.
+  dialog's name: `product-edit-dialog`, `product-edit.form`, `product-edit.create-action`.
 - Two nodes with the same id fail the render, naming the id.
 
 ## Components
@@ -191,7 +191,7 @@ public class Counter extends SuiComponent<Counter.Model> {
   runs as the mount that registered it:
 
 ```java
-var editor = new ProductEditor(products);
+var editor = new ProductEditComponent(products);
 on(editor.saved, product -> {
     products.save(product.id() == null ? product.withId(UUID.randomUUID()) : product);
     toast(UiToast.success("Saved."));
@@ -200,7 +200,7 @@ on(editor.saved, product -> {
 });
 on(editor.cancelled, product -> closeDialog(editor));
 // …
-                dialog("Product", editor));           // declared here; opened by the listeners above
+                dialog(product -> product.id() == null ? "New product" : "Edit product", editor)); // declared here; opened above
 ```
 
 *New product* opens it with `openDialog(editor, new Product(null, "", "",
@@ -366,8 +366,8 @@ shown and the total), which `load` fills from a data source asked for
 ```java
 static final TableBinding<Product> PRODUCT_TABLE = TableBinding.of(product -> product.id().toString(),
         TableColumn.of("sku", "SKU", Product::sku).sortable(),
-        TableColumn.editable(ProductEditor.NAME).sortable(),     // a FormField: edited in the row
-        TableColumn.editable(ProductEditor.PRICE).sortable())
+        TableColumn.editable(ProductEditComponent.NAME).sortable(),     // a FormField: edited in the row
+        TableColumn.editable(ProductEditComponent.PRICE).sortable())
     .pageSize(8).loadMore();                                     // leave loadMore() out for pages
 
 public static class Model {
@@ -383,7 +383,7 @@ private void reload(Model model) {
 // … in render
 table(PRODUCT_TABLE, model.table, model.products, () -> reload(model),
         (row, values) -> products.byId(UUID.fromString(row.id())).ifPresent(product ->
-                products.save(ProductEditor.PRODUCT_FORM.writeRecord(values, product))))
+                products.save(ProductEditComponent.PRODUCT_FORM.writeRecord(values, product))))
         .title("Products (" + model.products.total() + ")")
 ```
 
