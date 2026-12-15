@@ -228,7 +228,18 @@ private UiResponse importAgents(UiRequest request) throws Exception {
 }
 ```
 
-Ordinary fields sent along with the files are in `form()`.
+Ordinary fields sent along with the files — the values of an upload trigger's
+payload node, `IMPORT.triggerFrom("import-options")` — are in `form()`, and
+`body(type)` reads them into a record the way it reads a posted form:
+
+```java
+record ImportOptions(boolean replace, String note) { }
+
+ImportOptions options = request.body(ImportOptions.class);   // replace=true, note=…
+```
+
+With [annotations](./endpoint-annotations.md) that is a second parameter beside
+the file: `UiPatch importCsv(UiUploadedFile file, ImportOptions options)`.
 
 An upload above the host's limit is not read. The adapter still calls the
 route, with a request whose body, form and uploads are missing; reading any of

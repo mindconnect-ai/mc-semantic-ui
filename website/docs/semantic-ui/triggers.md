@@ -643,6 +643,32 @@ The server receives a normal multipart request and returns the next tree —
 e.g. a `UiPatch` that swaps in the uploaded image or a success toast. The
 [file explorer demo](./file-explorer-demo.md) wires this up end to end.
 
+### Sending values along with the files
+
+An upload trigger names a `payload` node like any other trigger: the values of
+that node's fields go out in the same request, as form fields beside the files.
+A checkbox next to the drop zone that says what to do with the file is the
+typical case.
+
+```java
+UiForm.of("upload-options", "Options")
+        .field(UiField.bool("index", "Add to the knowledge base", false).asEditable())
+        .field(UiField.text("note", "Note", null).asEditable());
+
+UiUpload.of("chat-file", "Attach a file")
+        .onUpload(UiTrigger.upload("POST", "/api/chat/files", "upload-options"));
+```
+
+```json
+{ "behavior": "UPLOAD", "method": "POST", "url": "/api/chat/files", "payload": "upload-options" }
+```
+
+The values are written the way a `GET` writes a payload into the query string:
+a checkbox is `true` or `false`, a list is one field per entry, an empty field
+is not sent. A field named like the files' own part is left out. Without a
+`payload` the request holds the files and nothing else. On the server they are
+ordinary form fields — see [reading an upload](./endpoints.md#reading-the-request).
+
 :::tip Client-only uploads
 Point the upload at an **`INVOKE`** handler instead, and the bus hands it the
 raw `File` objects via `ctx.files` — no network. Handy for an in-browser image
@@ -915,7 +941,7 @@ built-in `INVOKE` dispatcher.
 | `OPEN_IN_TAB`    | `openInTab` / `openBlob`              | fetch blob → open in new tab           | yes      |
 | `INVOKE`         | `invoke(handler[, payload])`          | call a registered JS handler           | **no**   |
 | `PATCH`          | `patch(op… / list / uiPatch)`         | apply the inline patch (1+ operations) | **no**   |
-| `UPLOAD`         | `upload([method,] url)`               | POST files as multipart/form-data      | yes\*    |
+| `UPLOAD`         | `upload([method,] url[, payload])`    | POST files as multipart/form-data      | yes\*    |
 
 \* `UPLOAD` needs a backend to receive the files; point the upload's trigger at
 an `INVOKE` handler instead to process the `File` objects client-side.
