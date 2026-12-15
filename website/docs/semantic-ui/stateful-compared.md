@@ -276,7 +276,7 @@ the answer brings the new row and removes the dialog.
 | Reusable parts | Subclass a component | Subclass `Composite` or a layout | `SuiComponent<M>` as a field, mounted with `of(part)`; tells its parent through `Event`s |
 | Ids | Object references | Generated, `setId` optional | Generated and stable: from the model path, the label, the data's row ids; your own where you want one |
 | Where the model lives | The desktop process | The server session; a restart loses it, a cluster needs sticky sessions or session replication | A `ViewStateStore` (in memory, in files or in PostgreSQL) or a signed packet in the client; any node can serve any event |
-| Push | Not needed (same process) | `@Push` + `ui.access(...)`, a websocket per UI | `subscribe(topic)` in `render`, `publish(topic)` anywhere; the page fetches its patch over SSE |
+| Push | Not needed (same process) | `@Push` + `ui.access(...)`, a websocket per UI | `on(CUSTOMERS, model -> ...)` once in the constructor, `views.publish(CUSTOMERS)` anywhere; the page fetches its patch over SSE |
 | Without JavaScript | Not applicable | No | Yes, by form post and redirect (with the state on the server) |
 | Threading | Single EDT; `SwingUtilities.invokeLater` from other threads | Session lock; `ui.access(...)` from other threads | None to manage: one request at a time per instance, views made per request |
 | Testing a screen | Robot-style tools, or test the model | Browser tests (TestBench), or UI unit tests (TestBench, Karibu) | Drive the engine and assert on the tree or patch; no browser |
@@ -310,7 +310,7 @@ e-mail address.* on `email`.
 | `JDialog.setVisible(true)` | A model field, and `dialog(...)` in `render` with what it shows |
 | `TableModel` | `TableDataSource`: one page per call, never all rows; the page goes into the model |
 | `fireTableRowsInserted(...)` | Nothing: the diff finds the new row |
-| `SwingUtilities.invokeLater` from a worker | `publish(topic)` from any thread; subscribed pages refresh |
+| `SwingUtilities.invokeLater` from a worker | `views.publish(TOPIC)` from any thread; the pages listening run `on(TOPIC, ...)` |
 | Model/view separation | The model holds your objects; `render` is the view |
 
 The biggest change is that there is no object to hold on to. A field that
@@ -340,7 +340,7 @@ server to run the view.
 | `Grid` editor | `TableColumn.editable(field)` |
 | `dialog.open()` / `close()` | Set or clear a model field |
 | `dialog.addDialogCloseActionListener(...)` | `on(dialog).close(e -> …)` |
-| `@Push` + `UI.access(...)` | `subscribe(topic)` + `publish(topic)` |
+| `@Push` + `UI.access(...)` | `on(TOPIC, model -> ...)` + `views.publish(TOPIC)` |
 | Session-scoped UI state | The page's model: in a server store or a client packet, one per browser tab |
 | `Composite<T>` / custom component | `SuiComponent<M>` as a field, `of(part)` in `render` |
 | `ComponentEvent` + `addListener` | `final Event<T> saved = event();` and `on(editor.saved, ...)` in the parent's constructor |
@@ -398,10 +398,10 @@ And its limits, from the [reference](./stateful-views.md):
   the user (the demo's product table: 823 bytes with 8 rows, 1625 with 25);
   for more, keep the state on the server, or read the rows in
   `beforeRender` into a `transient` field.
-- **The data can be older than the database** until a listener or
-  `refresh` loads it again. A page that subscribes to a topic gets that
-  refresh pushed; without one, a change made elsewhere shows on the next
-  reload or the next event that loads.
+- **The data can be older than the database** until a listener loads it
+  again. A page that listens to a topic, `on(TOPIC, model -> ...)`, gets
+  that listener run by a push and by a reload; data no topic covers shows
+  a change made elsewhere on the next event that loads it.
 - **Mounts are found by identity.** A value (a string, a number) or an
   object held at two places of the same depth needs a name:
   `of("name", part)`.

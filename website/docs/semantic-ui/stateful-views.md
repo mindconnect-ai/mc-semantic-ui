@@ -35,6 +35,8 @@ an ordinary patch. A view even works without JavaScript.
 @SuiRoute("/products")
 public class ProductsPage extends SuiView<ProductsPage.Model> {
 
+    public static final Topic PRODUCTS = Topic.of("products");   // what a change to the products is published as
+
     static final TableBinding<Product> PRODUCT_TABLE = TableBinding.of(product -> product.id().toString(),
             TableColumn.of("sku", "SKU", Product::sku).sortable(),
             TableColumn.editable(ProductEditor.NAME).sortable(),     // a FormField: edited in the row
@@ -62,6 +64,7 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
             reload(model);
         });
         on(editor.cancelled, (model, product) -> model.editing = null);
+        on(PRODUCTS, this::reload);            // published anywhere; also runs when the page is shown again
     }
 
     @Override
@@ -72,11 +75,6 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
         return model;
     }
 
-    @Override
-    protected void refresh(Model model) {      // on a reload, the back button and a push
-        reload(model);
-    }
-
     private void reload(Model model) {
         model.products = PRODUCT_TABLE.load(model.table, (offset, limit, sort) ->
                 new TablePage<>(products.find(model.query, sort, offset, limit), products.count(model.query)));
@@ -84,7 +82,6 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
 
     @Override
     protected UiNode render(Model model) {
-        subscribe("products");
         UiForm search = UiForm.of("search", null)
                 .field(UiField.text("q", "Search", model.query).asEditable())
                 .action(on(UiAction.primary("Search")).click(e -> {
@@ -149,10 +146,12 @@ Listeners never have to survive between requests: `render` binds them anew
 every time, and they are ordinary lambdas. Records, beans, lists and maps of
 them are fine; a `BigDecimal` keeps its scale.
 
-**`refresh(model)`** runs when the page is shown again — a reload, the back
-button — and when a [push](#push) says the data changed: load what may have
-changed elsewhere. It does nothing by default, which is right for a model
-that holds nothing loaded.
+**Topics** say what the rest of the application changes:
+`on(PRODUCTS, this::reload)` in the constructor runs when anybody calls
+`views.publish(ProductsPage.PRODUCTS)` while the page is open (see
+[Push](#push)), and when the page is shown again — a reload, the back
+button —, since it may have missed a publish meanwhile. Data no topic covers
+is as old as the last listener that loaded it.
 
 **Listeners change the model and return nothing.** Toasts, navigation and
 dialogs are not return values: `toast(...)` and `navigate(...)` are intents
@@ -184,7 +183,7 @@ route and says so in a toast.
 1. Load the stored model.
 2. `beforeRender(model)`, then render #1 — it finds the listener; with the
    state in the client it is also the page the client shows.
-3. Run the listener; a push runs `refresh(model)` instead.
+3. Run the listener — for a push, the listeners of the topic that was published.
 4. `beforeRender(model)`, then render #2.
 5. Diff the two trees, store the model, answer with the patch.
 
@@ -212,7 +211,14 @@ protected UiNode render(Model model) {
 }
 ```
 
-No listener and no `refresh` has to load anything, and the stored model
+A page in this style that should be pushed to still listens to the topic,
+with nothing to load:
+
+```java
+on(ProductsPage.PRODUCTS, model -> { });   // pushed to; nothing to load, beforeRender reads
+```
+
+No listener has to load anything, and the stored model
 stays small. The price is the data source, asked twice per event because an
 event renders twice:
 
@@ -639,49 +645,50 @@ seen, must survive a reload, or no-JS browsers matter. The limits:
 ## Push
 
 A change made elsewhere reaches the open pages that show it, without a click.
-The view declares its interest in `render` and loads in `refresh`; the
-application announces the change:
+A `Topic` names the change, declared once and used by both sides: the page
+listens in its constructor, the application announces it.
 
 ```java
-@Override
-protected UiNode render(Model model) {
-    subscribe("products");
-    …
-}
+public static final Topic PRODUCTS = Topic.of("products");   // what a change to the products is published as
 
-@Override
-protected void refresh(Model model) {      // on a reload, the back button and a push
-    reload(model);
-}
+on(PRODUCTS, this::reload);            // published anywhere; also runs when the page is shown again
 
-products.onChange(() -> views.publish("products"));   // any thread; returns at once
+products.onChange(() -> views.publish(ProductsPage.PRODUCTS));   // any thread; returns at once
 ```
 
-A topic is a plain string — `"order-" + id` for one order — matched exactly,
-and declared again by every render. Components call `subscribe` the same way.
+`on(topic, listener)` both subscribes the page and says what to do — the same
+verb as for an [event from a component](#components), but from anywhere. A
+topic name is letters, digits and `_ . : -`, matched exactly; it carries no
+data. A component listens the same way, `on(NOTES, notes -> …)` in its
+constructor, and its listener gets its part of the model; it runs only while
+the component is mounted. The page listens to the topics of itself and of
+the components its last render mounted — a listener with nothing to do in
+some state simply does nothing.
 
 **Notify, then fetch.** `publish` renders nothing on its own. It tells every
-subscribed page to refresh, over one SSE stream per page (a `trigger`
-event); the page fires its refresh event like a click, and the normal path
-runs `refresh(model)`, renders, diffs and answers with the patch — an empty
-one when nothing on the page changed. This works the same in both state
-locations (with the state in the client the server has nothing to render
-from until the page sends its packet), goes through the client's trigger
-queue so it cannot race a click, and keeps the version check meaningful. It
-costs one round trip per push. Publishes in a burst before the page
-refreshed are one refresh.
+listening page over one SSE stream per page (a `trigger` event naming the
+topic, `POST <base>/{instance}/sui-topic/products`); the page fires it like a
+click, and the normal path runs the topic's listeners — only those —,
+renders, diffs and answers with the patch, an empty one when nothing on the
+page changed. This works the same in both state locations (with the state in
+the client the server has nothing to render from until the page sends its
+packet), goes through the client's trigger queue so it cannot race a click,
+and keeps the version check meaningful. It costs one round trip per push.
+Per topic, publishes in a burst before the page fired it are one more
+trigger; two topics published together are two.
 
 **The stream** is named in the page's `activeStreams`, so the SPA opens it,
-and follows on the server when a later render declares other topics; a page
-that subscribes for the first time is answered with the whole page. It is
-served to the page's owner only and only for the topics its render declared:
+and follows on the server when a later render mounts components with other
+topics; a page that listens to a topic for the first time is answered with
+the whole page. It is served to the page's owner only and only for the topics
+its last render listened to:
 on the server by rendering the stored model when the stream is opened, in the
 client through a token in its address signed with the packet's key. A
 heartbeat every 20 seconds keeps it open and frees the connection of a page
 that has gone. A stream lost to sleep or the network is opened again by the
 next page the client applies (a navigation, a reload).
 
-**What a refresh shows.** With the state on the server, the patch is diffed
+**What a push shows.** With the state on the server, the patch is diffed
 against the page the client has: only what changed — a field, an open
 dialog, a row being edited keep what the user typed unless the push changed
 them (a change to one row of a table redraws that row alone). With the state
@@ -795,7 +802,7 @@ public class StatefulViewConfiguration {
 
     @Bean
     ApplicationListener<PayloadApplicationEvent<CustomerChangedEvent>> pushCustomerChanges(SuiViewEndpoint views) {
-        return ApplicationListener.forPayload(changed -> views.publish(CustomerPage.TOPIC));
+        return ApplicationListener.forPayload(changed -> views.publish(CustomerPage.CUSTOMERS));
     }
 
     @Bean
@@ -823,11 +830,7 @@ public CustomerPage(CustomerService customers, BeanValidation beanValidation) {
         model.customers = customers.findAll();
     });
     on(editor.cancelled, (model, customer) -> model.editing = null);
-}
-
-@Override
-protected void refresh(Model model) {
-    model.customers = customers.findAll();
+    on(CUSTOMERS, model -> model.customers = customers.findAll());
 }
 ```
 
@@ -852,8 +855,8 @@ protected UiNode render(Customer customer) {
   Spring matches by the declared type, and whoever calls `publish` needs it.
 - **Push without a cycle**: the service publishes a Spring event, a listener
   bean forwards it to `views.publish(...)`; the service never sees the views.
-  The page subscribes to `CustomerPage.TOPIC` and loads the list again in
-  `refresh`.
+  The page listens to `CustomerPage.CUSTOMERS` and loads the list again in
+  that listener.
 - **HTML for a browser** needs Handlebars and
   `mindconnect.sui.ssr.enabled=true`, which gives the `SuiServerRenderer`
   bean. Without a `UiAppShell` the page is plain server-rendered HTML — the

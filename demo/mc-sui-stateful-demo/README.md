@@ -34,10 +34,11 @@ the restart.
   next to the node it belongs to. The model holds what the page shows — the
   query, the rows, the product being edited —; the listeners change it and
   load the rows anew, the framework keeps it between requests as JSON.
-- **Push** — `ProductsPage` calls `subscribe("products")` in `render`, and
-  the repository's `onChange` publishes it on every save and delete. Open
-  the products in two tabs in SPA mode, save a product in one, and the other
-  runs `refresh(model)` and shows it without a click.
+- **Push** — `ProductsPage` declares `PRODUCTS = Topic.of("products")` and
+  listens with `on(PRODUCTS, this::reload)`; the repository's `onChange`
+  publishes it on every save and delete. Open the products in two tabs in SPA
+  mode, save a product in one, and the other reloads its rows and shows the
+  change without a click.
 - **`ProductEditor`** — the form in the edit dialog as a component: a field
   of the page, mounted with the product being edited
   (`editor.of(model.editing)`, so its ids are `editing.…`), it fires `saved`

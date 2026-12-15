@@ -366,7 +366,70 @@ Write each valid record into the model right away, as above, even when the
 other form is invalid. A valid submit drops the kept input of its form, so a
 form whose values are not written shows its old object again.
 
-## 13. Common mistakes
+## 13. Events from children vs. topics from elsewhere
+
+An `Event` is how a child tells its parent. A `Topic` is how the rest of the
+application tells open pages: a save in another tab, a job, a message from
+another system. Both are listened to the same way, once, in the
+constructor:
+
+```java
+public static final Topic CUSTOMERS = Topic.of("customers");
+```
+
+```java
+on(editor.saved, (model, customer) -> {
+```
+
+```java
+on(CUSTOMERS, model -> model.customers = customers.findAll());
+```
+
+Whoever changes the customers says so with `views.publish(CustomersPage.CUSTOMERS)`,
+from any thread. Every open page that listens to the topic runs its
+listener and shows the difference.
+
+| | `Event` | `Topic` |
+|---|---|---|
+| Between whom | A child and the part that mounts it, in one request | Any code in the application and every open page that listens |
+| Carries data | Yes, the value fired (`saved.fire(customer)`) | No: it only says something changed; the listener loads it |
+| When it runs | Right away, inside the child's listener that fired it | When the browser fetches after a push, and when the page is shown again |
+| Where you react | `on(child.saved, (model, value) -> ...)` | `on(TOPIC, model -> ...)` |
+
+A component can listen to a topic too. Its listener gets the component's own
+part of the model:
+
+```java
+public class CustomerCount extends SuiComponent<CustomerCount.Model> {
+```
+
+```java
+    public CustomerCount(CustomerStore customers) {
+        on(CustomersPage.CUSTOMERS, count -> count.count = customers.findAll().size());
+    }
+
+    @Override
+    protected UiNode render(Model count) {
+        return UiText.of(count.count + " customers");
+    }
+```
+
+The page that mounts it loads the first value, as for any part:
+
+```java
+on(UiAction.secondary("Show count")).click(e ->
+        model.customers = new CustomerCount.Model(customers.findAll().size())),
+customerCount.of(model.customers));
+```
+
+A page listens to its own topics and to those of the components its last
+render mounted. While `model.customers` is `null` the counter is not mounted,
+nobody on the page listens to `customers`, and a publish changes nothing
+there. The click that mounts it answers with the whole page, so the browser
+opens the page's push stream; from then on `customers` reaches it as a patch
+(`MERGE customers "3 customers"`).
+
+## 14. Common mistakes
 
 | Mistake | What happens |
 |---|---|
@@ -387,6 +450,7 @@ For a component:
 - [ ] Collaborators in the constructor, data only in `M`.
 - [ ] `final Event<T> x = event();` for each thing it tells its parent;
       `x.fire(value)` only in its listeners.
+- [ ] `on(TOPIC, part -> ...)` in the constructor for what others change.
 
 For the parent:
 
@@ -488,6 +552,8 @@ public class CustomerCard extends SuiComponent<Customer> {
 @SuiRoute("/customers")
 public class CustomersPage extends SuiView<CustomersPage.Model> {
 
+    public static final Topic CUSTOMERS = Topic.of("customers");
+
     public static class Model {
         List<Customer> customers;
         Customer editing;
@@ -511,6 +577,7 @@ public class CustomersPage extends SuiView<CustomersPage.Model> {
         on(editor.cancelled, (model, customer) -> model.editing = null);
         on(card.editRequested, (model, customer) -> model.editing = customers.get(customer.getId()));
         on(counter.reachedTen, (model, count) -> toast("Ten contacts today."));
+        on(CUSTOMERS, model -> model.customers = customers.findAll());
     }
 
     @Override
@@ -518,11 +585,6 @@ public class CustomersPage extends SuiView<CustomersPage.Model> {
         Model model = new Model();
         model.customers = customers.findAll();
         return model;
-    }
-
-    @Override
-    protected void refresh(Model model) {
-        model.customers = customers.findAll();
     }
 
     @Override

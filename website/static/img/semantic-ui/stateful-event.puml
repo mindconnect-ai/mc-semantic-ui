@@ -40,7 +40,7 @@ else state in the client
   H --> G : render #1, if its hash equals the packet's;\nelse none
 end
 deactivate H
-G -> V : listener(UiEvent)\n(the refresh event: refresh(model))
+G -> V : listener(UiEvent)\n(a topic's event: its on(TOPIC, ...) listeners)
 activate V
 V -> V : changes the model, loads the data it needs;\ncomponent events run the parent's listeners;\ntoast(...), navigate(...)
 deactivate V
@@ -70,8 +70,8 @@ deactivate D
 note over G, D
   The whole page instead of a patch when the patch would be
   over 60 % of the page, when there is no old page (client:
-  the data moved on), when the page subscribes for the first
-  time; a navigate(...) answers with the target page.
+  the data moved on), when the page listens to a topic for the
+  first time; a navigate(...) answers with the target page.
 end note
 G --> E : PatchResponse | PageResponse
 deactivate G

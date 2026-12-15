@@ -371,7 +371,7 @@ the page. On the server, `UiEventSink.trigger(uiTrigger)` sends one.
 
 ```text
 event: trigger
-data: {"url":"/sui/s/abc/sui-page/refresh","method":"POST","behavior":"APPLY_RESPONSE"}
+data: {"url":"/sui/s/abc/sui-topic/customers","method":"POST","behavior":"APPLY_RESPONSE"}
 ```
 
 ## `DOWNLOAD` — save a file

@@ -129,11 +129,12 @@ fresh empty one, so nothing has to be moved by hand at release time.
   a valid submit empties its fields (it used to keep the typed text, the
   server believing they were empty already); input no handler read is still
   left alone.
-- **Stateful push.** A view calls `subscribe("products")` in `render`, and
-  `views.publish("products")` from anywhere makes every open page subscribed
-  to it run `refresh(model)` and render again — one SSE stream per page, served to its owner
-  for the topics its render declared, a patch with what changed (the whole
-  page when the client keeps the state). `PushBus` is the SPI for a cluster;
+- **Stateful push.** A `Topic` constant names what the application tells
+  open pages: a page or component listens once in its constructor,
+  `on(PRODUCTS, model -> …)`, and `views.publish(PRODUCTS)` from anywhere runs
+  only that topic's listeners on every open page that listens, then sends the
+  difference — one SSE stream per page, served to its owner for the topics
+  its last render listened to. A page shown again runs its topics' listeners. `PushBus` is the SPI for a cluster;
   the in-memory one reaches the pages on its own node.
 - **Durable stores for stateful views.** `FileViewStateStore` keeps each
   instance as a JSON file in a directory, for a single node whose open pages

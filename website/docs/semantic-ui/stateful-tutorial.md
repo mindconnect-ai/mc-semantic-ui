@@ -125,7 +125,7 @@ Mount the view on the endpoint framework. With the JDK's own server:
 var customers = new CustomerRepository();
 var views = new SuiViewEndpoint()
         .register(() -> new CustomersPage(customers));
-customers.onChange(() -> views.publish(CustomersPage.TOPIC));
+customers.onChange(() -> views.publish(CustomersPage.CUSTOMERS));
 
 var router = new UiRouter().add(views);
 try (var server = UiHttpServer.on(router)
@@ -619,36 +619,38 @@ that instance:
 - **With the state in the client** (step 8), the address stays
   `/customers`, and a reload starts again from `initialModel`.
 
-A change made in one tab reaches the others through **push**. The view
-declares what it shows in `render`:
+A change made in one tab reaches the others through **push**. A `Topic`
+names the change, declared once on the page:
 
 ```java
-title("Customers");
-subscribe(TOPIC);
+/** What a change to the customers is published as. */
+public static final Topic CUSTOMERS = Topic.of("customers");
 ```
 
-and the application announces changes, here whenever the repository
-saves or deletes (from step 1):
+The page listens to it in its constructor, next to its component's events —
+the same `on`, for something that comes from elsewhere — and says what to do:
+since the rows are in the model, load them anew:
 
 ```java
-customers.onChange(() -> views.publish(CustomersPage.TOPIC));
+on(CUSTOMERS, this::reload);
 ```
 
-`publish` tells every open page that subscribed to `"customers"` to fetch
-itself again, over a stream the SPA opens by itself. Since the rows are in
-the model, the page says how to load them anew: `refresh` runs before that
-render, and on a reload of the page, too.
+The application announces changes, here whenever the repository saves or
+deletes (from step 1):
 
 ```java
-@Override
-protected void refresh(Model model) {
-    reload(model);
-}
+customers.onChange(() -> views.publish(CustomersPage.CUSTOMERS));
 ```
+
+`publish` tells every open page that listens to `CUSTOMERS`, over a stream
+the SPA opens by itself; the page fires the topic's event
+(`/sui/s/…/sui-topic/customers`), and only the listeners of that topic run.
+They run on a reload of the page, too, since it may have missed a publish
+while it was closed.
 
 The page then gets the usual patch: a deleted customer is a `REMOVE` of its
 row, and the counts in *Summary* change with a `MERGE`. With the state on
-the server, what a user is typing in another field survives the refresh. See
+the server, what a user is typing in another field survives the push. See
 [Push](./stateful-views.md#push) for the details and limits.
 
 ## 8. Where the state lives
@@ -669,7 +671,7 @@ return new SuiViewEndpoint(SuiViewSettings.defaults()
 | Reload | keeps the model | starts from `initialModel` |
 | Without JavaScript | works | does not |
 | Cluster | needs a shared store | needs only the same key on every node |
-| Push refresh | a patch; typed input survives | the whole page; unsent input is lost |
+| Push | a patch; typed input survives | the whole page; unsent input is lost |
 | Size | no cap | 4096 bytes encoded, more is an error |
 
 What is kept is the model as JSON, and the input of forms that did not
@@ -682,12 +684,17 @@ a client packet, about 700 bytes.
 beforeRender, keep fewer rows in it, or keep the state on the server.* A
 `transient` field is not stored; `beforeRender` fills it before every
 render. The listeners then only change the choice, and nothing calls
-`reload`:
+`reload` — the topic's listener has nothing left to do:
 
 ```java
 public static class Model {
     TableState table = new TableState();
     transient TablePage<Customer> customers;
+}
+
+public TransientCustomersPage(CustomerRepository customers) {
+    this.customers = customers;
+    on(CustomersPage.CUSTOMERS, model -> { });   // nothing to load: beforeRender reads the rows
 }
 
 @Override
@@ -703,7 +710,6 @@ protected void beforeRender(Model model) {
 
 @Override
 protected UiNode render(Model model) {
-    subscribe(TOPIC);
     return table(CUSTOMER_TABLE, model.table, model.customers)
             .title("Customers (" + model.customers.total() + ")");
 }
@@ -713,7 +719,7 @@ The price is the loading: an event renders twice (step 1), and each render
 reads the rows. How often the data source is asked, the same in both state
 locations:
 
-| | open | click that changes no rows | sort | push refresh |
+| | open | click that changes no rows | sort | push |
 |---|---|---|---|---|
 | rows stored in the model, loaded by the listeners | 1 | 0 | 1 | 1 |
 | rows `transient`, read in `beforeRender` | 1 | 2 | 2 | 2 |
@@ -901,7 +907,7 @@ public final class CustomerFields {
 public class CustomersPage extends SuiView<CustomersPage.Model> {
 
     /** What a change to the customers is published as. */
-    static final String TOPIC = "customers";
+    public static final Topic CUSTOMERS = Topic.of("customers");
 
     static final TableBinding<Customer> CUSTOMER_TABLE = TableBinding.of(c -> c.id().toString(),
                     TableColumn.editable(NAME).sortable(),
@@ -932,6 +938,7 @@ public class CustomersPage extends SuiView<CustomersPage.Model> {
             reload(model);
         });
         on(editor.cancelled, (model, customer) -> model.editing = null);
+        on(CUSTOMERS, this::reload);
     }
 
     @Override
@@ -940,11 +947,6 @@ public class CustomersPage extends SuiView<CustomersPage.Model> {
         model.tab = params.query("tab", "tab-list");
         reload(model);
         return model;
-    }
-
-    @Override
-    protected void refresh(Model model) {
-        reload(model);
     }
 
     private void reload(Model model) {
@@ -956,7 +958,6 @@ public class CustomersPage extends SuiView<CustomersPage.Model> {
     @Override
     protected UiNode render(Model model) {
         title("Customers");
-        subscribe(TOPIC);
         UiSection tabs = UiSection.of("customer-tabs", null).initialSection(model.tab)
                 .section(on(UiSectionEntry.of("tab-list", "Customers", customerTable(model)))
                         .click(e -> model.tab = "tab-list"))
@@ -1013,7 +1014,7 @@ public final class CustomersApp {
         var customers = new CustomerRepository();
         var views = new SuiViewEndpoint()
                 .register(() -> new CustomersPage(customers));
-        customers.onChange(() -> views.publish(CustomersPage.TOPIC));
+        customers.onChange(() -> views.publish(CustomersPage.CUSTOMERS));
 
         var router = new UiRouter().add(views);
         try (var server = UiHttpServer.on(router)
@@ -1134,8 +1135,8 @@ Imports are left out above. Everything comes from `ai.mindconnect.ui.model`,
   and buttons are named by their labels.
 - No validation plumbing. The same `FormField`s and rules check the dialog
   and the row, and keep what the user typed.
-- No refresh logic beyond `refresh(model)`. Another tab's change arrives by
-  `subscribe`/`publish`.
+- No refresh logic beyond one listener. Another tab's change arrives by
+  `on(CUSTOMERS, …)` and `views.publish(CUSTOMERS)`.
 
 ### Limits to know
 

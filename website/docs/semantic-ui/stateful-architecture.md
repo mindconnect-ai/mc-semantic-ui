@@ -41,13 +41,13 @@ marked `transient` are not stored.
 | Browser client (core `SuiEventBus` + renderer) | Fires triggers one after the other (`UiPage.sequentialTriggers`), applies `UiPage`/`UiPatch` answers, opens push streams | The DOM; the page's `requestHeaders` (the client-state packet) | The page's lifetime |
 | `SuiViewEndpoint` | Mounts the views on the endpoint framework: a `GET` per route, one `POST` for all events, one `GET` per push stream. Turns engine results into HTTP answers (JSON, or a redirect for no-JS) | Nothing | — |
 | `SuiViewEngine` | Opens, shows and applies events to instances: load, render, handler, render, diff, keep | The registered views, 64 striped locks, the `TreeDiff`, the push broker | The application's lifetime |
-| View and component classes | `initialModel`, `refresh`, `beforeRender`, `render`, listeners, `Event`s | Nothing between requests (a new object per call, components as its fields) | One request |
+| View and component classes | `initialModel`, `beforeRender`, `render`, listeners, `Event`s, `Topic` listeners | Nothing between requests (a new object per call, components as its fields) | One request |
 | Listener table | Maps `nodeId/event` to the handler bound in this render, for the view and every component in it | Lambdas | One render |
 | `TreeDiff` | Compares the old and new page JSON and returns `MERGE`/`APPEND`/`REMOVE`/`REPLACE`, or "send the page" | Nothing | — |
 | `IdStabilizer`, `PageIds` | Rename the nonce-carrying column ids the core hands out per call; give every node without an id one (`parent~n`); fail on an id used twice | Nothing | — |
 | `ViewStateHolder` | Where an instance lives: `ServerViewStateHolder` (a store and an id in the address) or `ClientViewStateHolder` (a signed packet in a header) | See [Where the state lives](#where-the-state-lives) | — |
 | `ViewStateStore` | SPI for server-side instances: `load`, `insert`, `update` (compare-and-set on the version), `delete`, `expireIdle`, `trimOwner`. `InMemoryViewStateStore` ships | Per instance: route, view class, owner, version, state JSON (model and kept form input), last page JSON, pending toasts | Until idle for 30 minutes (default), or trimmed past 50 per owner |
-| `PushBus` | SPI between `publish(topic)` and the nodes. `InMemoryPushBus` ships | Its listeners | Application |
+| `PushBus` | SPI between `publish(TOPIC)` and the nodes; carries topic names. `InMemoryPushBus` ships | Its listeners | Application |
 | `PushBroker` | This node's open push streams: page id, topics, sink; heartbeats | Open connections | While the stream is open |
 
 ## Opening a page
@@ -56,9 +56,9 @@ marked `transient` are not stored.
    principal's name, or a random token kept in the `UiSession` for an
    anonymous caller.
 2. With an instance reference in the address (`?_v=…`, server state only),
-   the engine **shows** that instance: it loads it, calls `refresh(model)`
-   (the data may have moved on), renders, stores model and page and bumps the
-   version. An unknown, expired or foreign reference falls through to step 3.
+   the engine **shows** that instance: it loads it, renders, runs the
+   listeners of the page's topics (it may have missed a publish), renders
+   again, stores model and page and bumps the version. An unknown, expired or foreign reference falls through to step 3.
 3. Otherwise the engine **opens** one: the holder creates an instance (a
    random 128-bit id on the server, a page id in the client), the factory
    makes the view, `initialModel(params)` makes the model and loads the data
@@ -71,7 +71,7 @@ marked `transient` are not stored.
    `Sui-State-Version` names the version for logs; nothing reads it). Every
    page is marked `sequentialTriggers`, so the SPA fires its triggers one
    after the other. In the client, `UiPage.requestHeaders` tells the SPA to
-   send the packet back with every trigger. If the render subscribed to topics, `activeStreams` names the
+   send the packet back with every trigger. If the render mounted a topic listener, `activeStreams` names the
    page's push stream. A no-JS browser is redirected to the address first,
    so that a reload does not open yet another instance.
 
@@ -114,7 +114,7 @@ where the old page for the comparison comes from.
    action, `?page=` or `?sortColumn=&sortDirection=` for tables. The event
    bus sends the enclosing form's values (or the `payload(...)` node's)
    as the body. It queues triggers one after another, clicks and push
-   refreshes alike (`sequentialTriggers`): each answer is a patch against
+   triggers alike (`sequentialTriggers`): each answer is a patch against
    the page the answer before it left, so they must be applied in order.
    With the state in the client, it also adds the packet header, which each
    answer replaces for the next request.
@@ -144,8 +144,10 @@ where the old page for the comparison comes from.
    loads the data the change needs (a table's reload, a list after a save),
    fires component `Event`s, whose parent listeners run right here, and may
    record intents: toasts and a navigation. An exception leaves the stored
-   state untouched and comes back as an error toast. For the page's
-   `refresh` event, the listener is `refresh(model)`.
+   state untouched and comes back as an error toast. For a topic's event
+   (`sui-topic/<topic>`), the listeners are those `on(TOPIC, ...)` the render
+   mounted, page and components alike; a topic nobody listens to any more
+   changes nothing.
 6. **Render #2** runs `beforeRender` again and renders the changed model:
    the page the client should see, including its dialogs and topics.
 7. **Keep.** The version is bumped, and the state (model and kept form
@@ -158,7 +160,7 @@ where the old page for the comparison comes from.
 8. **Diff and answer.** `TreeDiff` compares the two page JSONs and returns
    a patch. The whole page is sent instead when the patch would weigh more
    than 60 % of the page, when there is no old page, or when the page
-   subscribes to topics for the first time (only a page can open a stream).
+   listens to a topic for the first time (only a page can open a stream).
    A `navigate(...)` to another view's route answers with that view's new
    page. Toasts ride on the patch or page.
 9. **Apply.** The event bus applies the operations by id, shows the toasts,
@@ -182,7 +184,8 @@ event. The cost is that `render` and `beforeRender` run twice per event.
 loaded in one of two places:
 
 - **Into the model**, by whatever changes it: `initialModel` for the first
-  page, the listener that sorts or saves, `refresh` for a push or a reload.
+  page, the listener that sorts or saves, the `on(TOPIC, ...)` listener for a
+  push or a reload.
   The rows are stored with the model.
 - **Into a `transient` field in `beforeRender`**, before every render. Nothing
   is stored, and nothing needs reloading by hand, but every render loads.
@@ -209,14 +212,15 @@ Data-source calls per event, measured for a page with a 5-row table, a
 | In the model | server | 1 | 0 | 1 | 1 | 307 chars of JSON, rows included |
 | In the model | client | 1 | 0 | 1 | 1 | a 412-byte packet |
 | `transient`, `beforeRender` | server | 1 | 2 | 2 | 2 | 75 chars of JSON |
-| `transient`, `beforeRender` | client | 1 | 2 | 2 | 2 | a 320-byte packet |
+| `transient`, `beforeRender` | client | 1 | 2 | 2 | 2 | a 317-byte packet |
 
-A reload (`show`) costs one call in both styles. Stored rows cost space:
+A reload (`show`) on the server costs one call with stored rows (the topic's
+listener) and two with transient rows (two renders). Stored rows cost space:
 in the client the packet is capped at 4096 bytes, and a page over it fails,
 naming the view and the remedies (transient fields read in `beforeRender`,
 fewer rows, or the state on the server). They can also
-be older than the database until a listener or `refresh` loads them again;
-a page that subscribes to its topic gets that refresh pushed.
+be older than the database until a listener loads them again; a page that
+listens to a topic gets that listener run by a push.
 
 ## Where the state lives
 
@@ -230,7 +234,7 @@ a page that subscribes to its topic gets that refresh pushed.
 | State | `{"model":…,"forms":…}` as JSON | The same JSON inside the packet |
 | Concurrent events | Version compare-and-set, one retry | Nothing to detect: the client queues its triggers, and the server keeps nothing. An older packet sent again is accepted while it is within the idle timeout |
 | Size | Store's business | Capped at 4096 encoded bytes |
-| Reload | Same instance, `refresh(model)` then render | Fresh instance from `initialModel` |
+| Reload | Same instance; the listeners of its topics run, then render | Fresh instance from `initialModel` |
 
 The packet is signed, not encrypted. The user can read the state but cannot
 change it, and the owner appears in it only as a keyed hash.
@@ -259,7 +263,10 @@ into the same page:
   the parent's `on(editor.saved, ...)` listener right away, in the same
   event, with the parent's model of the mount that fired. Firing while
   rendering is refused.
-- **Intents** (`toast`, `navigate`, `dialog`, `subscribe`) are recorded on
+- **Topics** a component listens to with `on(TOPIC, part -> ...)` count
+  for the page while the component is mounted; the listener runs with the
+  component's part of the model.
+- **Intents** (`toast`, `navigate`, `dialog`) are recorded on
   the page the component renders into.
 
 After `render`, `PageIds` completes the page JSON: a node without an id gets
@@ -297,22 +304,23 @@ Numbers are stored exactly: `BigDecimal` values keep their scale
 
 ```mermaid
 flowchart LR
-  app["Application<br/>something changed"]
+  app["Application<br/>views.publish(CUSTOMERS)"]
   subgraph server["Server"]
     direction TB
-    broker["2 · Find the open pages<br/>that subscribed to the topic"]
-    event["5 · The normal event path:<br/>render, compare"]
+    broker["2 · Find the open pages<br/>that listen to the topic"]
+    event["5 · The normal event path:<br/>render, the topic's listeners,<br/>render, compare"]
   end
-  page["Browser<br/>a page that called subscribe(topic)"]
-  app -- "1 · publish(topic)" --> broker
-  broker -- "3 · signal: refresh" --> page
-  page -- "4 · refresh event" --> event
+  page["Browser<br/>a page with on(CUSTOMERS, ...)"]
+  app -- "1 · publish" --> broker
+  broker -- "3 · signal naming the topic" --> page
+  page -- "4 · POST sui-topic/customers" --> event
   event -- "6 · patch: what changed" --> page
 ```
 
 The server never pushes content. It only tells the page that something it
-cares about changed; the page then asks, and gets a patch like after any
-click. The page keeps one open connection to the server for the signal.
+cares about changed, and which topic; the page then asks, and gets a patch
+like after any click. The page keeps one open connection to the server for
+the signals of all its topics.
 
 <details>
 <summary>The same path as a sequence diagram, with every class involved</summary>
@@ -323,30 +331,37 @@ click. The page keeps one open connection to the server for the signal.
 
 </details>
 
-`subscribe(topic)` in `render` declares a topic for this render, just as
-`dialog(...)` declares a dialog. A page with topics names one push stream
-in `UiPage.activeStreams` (`sui-push-<page id>`), and the SPA opens it:
-`GET /sui/s/{instance}/push`. The endpoint serves it only to the page's
-owner, and only for the topics the page's render declared. On the server
-those come from rendering the stored state. In the client they come from a
-token signed with the packet's key and carried in the stream's address.
+A `Topic` is a constant both sides share,
+`public static final Topic CUSTOMERS = Topic.of("customers")`. A page or
+component listens with `on(CUSTOMERS, model -> ...)` in its constructor. A
+page listens to its own topics and to those of the components its render
+mounted, and the render collects them, just as it collects dialogs. A page
+with topics names one push stream in `UiPage.activeStreams`
+(`sui-push-<page id>`), and the SPA opens it: `GET /sui/s/{instance}/push`.
+The endpoint serves it only to the page's owner, and only for the topics
+the page's render listened to. On the server those come from rendering the
+stored state. In the client they come from a token signed with the packet's
+key and carried in the stream's address.
 
-`publish(topic)` goes to the `PushBus`, and every node's `PushBroker`
-listens. The broker finds the connections whose page declared the topic and
-sends each an SSE `trigger` event, on a virtual thread. The event carries
-the page's refresh trigger, `POST /sui/s/{instance}/sui-page/refresh`. The
-event bus fires it through `dispatch`, like a click. The engine runs the
-normal event path with `refresh(model)` as the listener: render, refresh,
-render, diff. A view that does not override `refresh` relies on
-`beforeRender` to read fresh data. Publishes
-that arrive while a page has been told but has not refreshed yet are merged
-into one signal. A heartbeat every 20 seconds finds streams whose client is
+`views.publish(CUSTOMERS)` puts the topic's name on the `PushBus`, and every
+node's `PushBroker` listens. The broker finds the connections whose page
+listens to the topic and sends each an SSE `trigger` event, on a virtual
+thread. The trigger names the topic: `POST /sui/s/{instance}/sui-topic/customers`.
+The event bus fires it through `dispatch`, like a click. The engine runs
+the normal event path with the topic's listeners as the listener: render,
+listeners, render, diff. Two topics published together are two triggers,
+and each runs only its own listeners. Publishes of one topic that arrive
+while the page has been told about it but has not fired it yet are merged
+into one more signal, sent once it has; different topics never wait for
+each other. A heartbeat every 20 seconds finds streams whose client is
 gone.
 
-What differs per location is only step 4 of the event path. On the server
-the old page is stored, so a push answers with a real patch. In the client
-the data has changed, so render #1 no longer matches the packet's hash and
-the answer is the whole page.
+What differs per location is only step 4 of the event path. With the rows
+in the model, render #1 reproduces the old page in both locations, so the
+answer is a patch with the rows that changed. With rows read in
+`beforeRender` and the state in the client, render #1 already reads the new
+data, its hash no longer matches the packet's, and the answer is the whole
+page.
 
 ## Without JavaScript
 
@@ -370,12 +385,14 @@ The model rework changed what the view and its components look like and
 what is stored, not how the pieces talk:
 
 - **Changed:** the stored state is `{"model":…,"forms":…}`; ids are
-  completed on the page JSON (`parent~n`, plus the duplicate check); the
-  refresh event and `show()` run `refresh(model)`; `beforeRender` runs before
-  every render; `BigDecimal`s are stored exactly.
+  completed on the page JSON (`parent~n`, plus the duplicate check); a push
+  trigger names its topic (`sui-topic/<topic>`), and a topic's event and
+  `show()` run the topic's listeners; the broker waits per topic;
+  `beforeRender` runs before every render; `BigDecimal`s are stored exactly.
 - **Unchanged:** the client protocol (triggers, `UiPage`, `UiPatch`, the
   `Sui-View-State` header and packet format), `TreeDiff`, the
-  `ViewStateStore` SPI and its stores, push.
+  `ViewStateStore` SPI and its stores, the `PushBus` SPI and the push
+  stream.
 
 ## What runs where
 

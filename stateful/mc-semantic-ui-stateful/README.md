@@ -78,12 +78,12 @@ wherever the host renders a `UiPage` as HTML: the core's SSR on Spring,
    while the content is not `null`; the user closing it (×, backdrop,
    Escape) is an event: `on(dialog(...)).close(e -> …)`.
 6. **One instance per tab.** The instance id travels in the URL (`?_v=…`),
-   so a reload keeps the model — `refresh(model)` loads what changed
-   meanwhile — and two tabs never share one; or, with the state in the
+   so a reload keeps the model — the listeners of its topics load what may
+   have changed meanwhile — and two tabs never share one; or, with the state in the
    client, the tab holds the instance itself.
 
 An event loads the stored model, runs `beforeRender` and render #1 (which
-finds the listener), runs the listener — or `refresh` for a push —, runs
+finds the listener), runs the listener — for a push, the topic's listeners —, runs
 `beforeRender` and render #2, and diffs.
 
 ## API
@@ -91,18 +91,17 @@ finds the listener), runs the listener — or `refresh` for a push —, runs
 | Call | What it does |
 |---|---|
 | `initialModel(params)` | The model of a new instance, with what the page shows first. |
-| `refresh(model)` | On a reload, the back button and a push: load what may have changed. Empty by default. |
 | `beforeRender(model)` | Before every render: fill `transient` fields. Empty by default. |
 | `on(node).click(h)` / `.change(h)` / `.input(h)` / `.dblClick(h)` / `.hover(h)` / `.leave(h)` | Binds a listener, returns the node. Two events on one node: call `on()` twice. |
 | `onRow(action).click(h)` | For a table row action; the listener gets the row through `e.rowId()`. |
 | `on(component.event, (model, value) -> …)` | What a component tells its parent; once, in the constructor. |
+| `on(TOPIC, model -> …)` | What the rest of the application announces with `views.publish(TOPIC)`; once, in the constructor. Also runs when the page is shown again. See [Push](#push). |
 | `on(table).page(h)` / `.sort(h)` | For a hand-built `UiTable`; `e.intValue("page", 1)`, `e.sortColumn()`, `e.sortDirection()`. |
 | `on(upload).upload(h)` | For a `UiUpload` or a `FILE` field; files arrive as `e.attachments()`. |
 | `on(drawer).close(h)` / `.stateChange(h)`, `on(drawerGroup).activeChange(h)` | Drawer events; `e.value("state")` is the new state, `e.value("drawer")` the drawer brought to the front. |
 | `on(node).payload("form-id").click(h)` | Sends another node's form values instead of the enclosing form's. |
 | `dialog(title, content)` | In `render`: a dialog, open while `content` is not `null`. Bind its close with `on(...)`. |
 | `title(String)` | In `render`: the browser title. |
-| `subscribe(topic)` | In `render`: this page refreshes when `publish(topic)` is called, see [Push](#push). |
 | `toast(...)`, `navigate(url)`, `navigate(OtherView.class[, params])` | In a listener: feedback and leaving the view. |
 | `context()` | The instance's id, route and address, and `request()` — the call being answered, for a cookie or a host value. |
 | `component.of(part)`, `component.of("name", part)` | In `render`: mounts a `SuiComponent` on a part of the model, returns its tree. |
@@ -381,7 +380,7 @@ table(PRODUCT_TABLE, model.table, model.products, () -> reload(model),
 - **The source** gets `offset`, `limit` and a `TableSort` (`null` while
   unsorted; `sort.column()` is a column's name, `sort.descending()`) and
   returns a `TablePage`. It is asked when you call `load`: in
-  `initialModel`, `refresh` and the listeners that change the rows. `load`
+  `initialModel` and the listeners that change the rows — a topic's included. `load`
   also moves a page past the end back to the last one.
 - **Sorting, paging, "Load more"** update the `TableState` and call the
   `reload` you passed. A sortable header sends its column and the next
@@ -447,60 +446,59 @@ the supplier page 361 B.
 ## Push
 
 A change made elsewhere — another user saves a product, a job finishes —
-reaches the open pages that show it, without a click. The view says what it
-is interested in and how to load again; the rest of the application says
-what changed:
+reaches the open pages that show it, without a click. A `Topic` names the
+change, declared once; the page listens to it in its constructor, the rest of
+the application announces it:
 
 ```java
-@Override
-protected UiNode render(Model model) {
-    subscribe("products");
-    …
-}
+public static final Topic PRODUCTS = Topic.of("products");   // what a change to the products is published as
 
-@Override
-protected void refresh(Model model) {      // on a reload, the back button and a push
-    reload(model);
-}
+on(PRODUCTS, this::reload);            // published anywhere; also runs when the page is shown again
 
-products.onChange(() -> views.publish("products"));   // any thread; returns at once
+products.onChange(() -> views.publish(ProductsPage.PRODUCTS));   // any thread; returns at once
 ```
 
-A topic is a plain string — `"order-" + id` — matched exactly, and declared
-again by every render, like a dialog.
+`on(topic, listener)` subscribes the page and is what it does — the verb of a
+component's event, for something from elsewhere. A topic name is letters,
+digits and `_ . : -`, matched exactly, and carries no data. A component may
+listen too; its listener gets its part of the model and runs only while the
+component is mounted. The page listens to the topics of itself and of the
+components its last render mounted. Since a page may miss a publish while it
+is not open, the listeners of its topics also run when it is shown again (a
+reload, the back button); data no topic covers is as old as the last listener
+that loaded it.
 
-**Notify, then fetch.** A publish renders nothing. It tells each subscribed
-page "refresh" over the page's push stream (an SSE `trigger` event), and the
-page fires its built-in refresh event (`POST <base>/{instance}/sui-page/refresh`)
-like a click: through the client's trigger queue, with the packet when the
-client keeps the state. The engine renders, runs `refresh(model)` instead of
-a listener, renders again, diffs and answers with the patch — empty when
-nothing the page shows changed. One mechanism for both state locations, no
-race with a click, and the version check stays meaningful; the price is one
-round trip per push. There is no handler per topic: a component that
-subscribes may be placed twice, and `refresh` loads everything the page
-shows anyway.
+**Notify, then fetch.** A publish renders nothing. It tells each listening
+page over the page's push stream (an SSE `trigger` event naming the topic),
+and the page fires it — `POST <base>/{instance}/sui-topic/<topic>` — like a
+click: through the client's trigger queue, with the packet when the client
+keeps the state. The engine renders, runs the listeners of that topic and no
+others, renders again, diffs and answers with the patch — empty when nothing
+the page shows changed. One mechanism for both state locations, no race with
+a click, and the version check stays meaningful; the price is one round trip
+per push.
 
-**The stream.** A page whose render subscribes to anything names one push
-stream in `UiPage.activeStreams` (channel `sui-push-<page id>`); the SPA opens
-it, a server-rendered page hands it over in `#sui-active-streams`. One
-connection per open page with subscriptions; a heartbeat every 20 s keeps it
-and finds a page that has gone. When a later render declares other topics,
-the open stream follows on the server; a page that subscribes for the first
-time is answered with the whole page, since only a page opens a stream.
-Publishes a page has been told about but not yet refreshed for are one more
-refresh, not one per publish. A stream that breaks (sleep, network) is opened
-again by the next page the client applies — a navigation or a reload; the
-core client does not retry one on its own.
+**The stream.** A page that listens to a topic names one push stream in
+`UiPage.activeStreams` (channel `sui-push-<page id>`); the SPA opens it, a
+server-rendered page hands it over in `#sui-active-streams`. One connection
+per open page with topics; a heartbeat every 20 s keeps it and finds a page
+that has gone. When a later render mounts components with other topics, the
+open stream follows on the server; a page that listens for the first time is
+answered with the whole page, since only a page opens a stream. Per topic,
+publishes a page has been told about but not yet fired are one more trigger,
+not one per publish; two topics published together are two triggers. A
+stream that breaks (sleep, network) is opened again by the next page the
+client applies — a navigation or a reload; the core client does not retry
+one on its own.
 
 **Trust.** The stream is served to the page's owner only, and only for the
-topics the page's render declared. On the server the address names the
+topics the page's last render listened to. On the server the address names the
 instance, and the topics come from rendering its stored model on connect. In
 the client the address carries a token signed with the packet's key —
 `p1.<body>.<signature>`: page id, owner tag, issue time, topics; nothing is
 stored.
 
-**What a refresh diffs against.** On the server: the page stored with the
+**What a push diffs against.** On the server: the page stored with the
 instance — the page the client has —, so the answer is a real patch with the
 changed rows. In the client: the packet holds only a hash of the client's
 page, and the data has moved on, so the answer is the whole page. That is
@@ -514,7 +512,7 @@ of a table redraws that row alone. One exception, the core client's: a node
 that is replaced keeps only the focused field's value.
 
 **Clusters.** `PushBus` is the SPI between `publish` and the open streams:
-`publish(topic)` and `subscribe(listener)`. The shipped `InMemoryPushBus`
+topic names as strings, `publish(name)` and `subscribe(listener)`. The shipped `InMemoryPushBus`
 reaches the pages connected to this node only; a cluster passes a bus over
 something all nodes share (`new SuiViewEndpoint(settings, store, bus, mapper)`).
 

@@ -39,7 +39,7 @@ Runner → Delegate IDE build/run actions to Maven*).
 | `viewStateStore` | `InMemoryViewStateStore` | where instances live while the state is on the server |
 | `beanValidation` | `BeanValidation` | wraps Spring Boot's own `jakarta.validation.Validator` (from `spring-boot-starter-validation`) |
 | `suiViewEndpoint` | `SuiViewEndpoint` | the views; a `UiEndpoints`, so `mc-semantic-ui-endpoint-spring` mounts it with no controller. Each factory closes over the Spring beans its page needs (`CustomerService`, `BeanValidation`) — collaborators are parameters of the `@Bean` method |
-| `pushCustomerChanges` | `ApplicationListener` | turns the service's `CustomerChangedEvent` into `views.publish("customers")`; the service knows nothing of the views, so there is no dependency cycle |
+| `pushCustomerChanges` | `ApplicationListener` | turns the service's `CustomerChangedEvent` into `views.publish(CustomerPage.CUSTOMERS)`; the service knows nothing of the views, so there is no dependency cycle |
 | `spaShell` | `UiAppShell` | a browser gets the page server-rendered plus the SPA bootstrap (`static/spa/spa-bootstrap.js`); push and the client state location need the SPA |
 | `customerService` | `CustomerService` (`@Service`) | in-memory data, a plain Spring bean |
 
