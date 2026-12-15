@@ -95,6 +95,7 @@ not move with the directory.
   `mc-sui-file-explorer-demo`, `mc-sui-shop-client-demo`,
   `mc-sui-stateful-demo` (the product admin as stateful views on the JDK server, in-memory data,
   plus a supplier bean edited two-way with Bean Validation; view state in memory, files or PostgreSQL),
+  `mc-sui-stateful-spring-demo` (skeleton: the stateful wiring under Spring Boot in one configuration class),
   `mc-sui-shop-node-demo` (no Java — `packaging: pom`, builds its npm side only)
 - `website/` — Docusaurus docs (live in this repo; no separate deploy)
 
