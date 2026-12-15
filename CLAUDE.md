@@ -54,8 +54,9 @@ not move with the directory.
   framework: `UiRoute`, `UiRequest`, `UiResponse`, `UiRouter` (request in,
   response out, no HTTP). One adapter module per host mounts the routes:
   `endpoint/mc-semantic-ui-endpoint-spring` (Spring MVC, as a `RouterFunction`)
-  and `endpoint/mc-semantic-ui-endpoint-jdk` (the JDK's `HttpServer`, for tests
-  and demos). `endpoint/mc-semantic-ui-endpoint-processor` is the annotation
+  `endpoint/mc-semantic-ui-endpoint-jdk` (the JDK's `HttpServer`, for tests
+  and demos) and `endpoint/mc-semantic-ui-endpoint-quarkus` (Quarkus, on its
+  Vert.x Web router; the only module that knows Quarkus). `endpoint/mc-semantic-ui-endpoint-processor` is the annotation
   processor that writes `XRoutes` from an `@UiEndpoint` class; it knows the
   annotations by name only and must stay free of dependencies. The neutral
   module must stay free of Spring and the servlet API

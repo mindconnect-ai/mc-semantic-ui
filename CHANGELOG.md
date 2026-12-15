@@ -53,6 +53,12 @@ fresh empty one, so nothing has to be moved by hand at release time.
 
 ### Added
 
+- **Endpoints on Quarkus.** The new module `mc-semantic-ui-endpoint-quarkus`
+  mounts a `UiRouter` on the Vert.x Web router of a Quarkus application: with
+  the jar on the classpath, the `UiEndpoints`, `@UiEndpoint`, `UiFilter` and
+  `UiAppShell` beans are served with nothing else to wire. `UiVertxMount`
+  does the same by hand, and on a plain Vert.x server.
+
 - **Endpoints: `UiResponse.done()` and `UiResponse.json(value)`.** The
   first answers a call that has nothing to show (`204` on the web), the second
   writes a list, a record or a single `UiNode` as bare JSON, without a page or
