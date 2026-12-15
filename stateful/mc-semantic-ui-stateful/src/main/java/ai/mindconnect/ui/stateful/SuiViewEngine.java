@@ -107,6 +107,8 @@ public final class SuiViewEngine {
     private static final String MODEL = "model";
     private static final String FORMS = "forms";
     private static final String DIALOGS = "dialogs";
+    /** Marks the state of an instance just opened and not shown since: its first show is no "shown again". */
+    private static final String NOT_SHOWN = "notShown";
 
     private final ObjectMapper pageMapper;
     private final ObjectMapper stateMapper;
@@ -214,12 +216,22 @@ public final class SuiViewEngine {
      * @param request the call being answered, for {@link ViewContext#request()}; may be null
      */
     public PageResponse open(String route, RouteParams params, String owner, UiRequest request) {
-        return open(route, params, owner, request, List.of());
+        return open(route, params, owner, request, false);
+    }
+
+    /**
+     * {@link #open(String, RouteParams, String, UiRequest)} for a client that
+     * is sent to the instance's address next ({@code redirected}) — a browser
+     * without script: the {@link #show} that redirect lands on is the page's
+     * first display, not a reload, and runs no topic listener.
+     */
+    public PageResponse open(String route, RouteParams params, String owner, UiRequest request, boolean redirected) {
+        return open(route, params, owner, request, List.of(), redirected);
     }
 
     /** {@link #open}, with toasts to keep for the page a no-JS redirect lands on. */
     private PageResponse open(String route, RouteParams params, String owner, UiRequest request,
-                              List<UiToast> pendingToasts) {
+                              List<UiToast> pendingToasts, boolean redirected) {
         Objects.requireNonNull(owner, "owner");
         reapIfDue();
         View registered = view(route);
@@ -235,7 +247,7 @@ public final class SuiViewEngine {
         SuiView.Rendered rendered = view.doRender(model);
         JsonNode pageJson = pageJson(rendered, ctx);
 
-        instance.setStateJson(writeState(model, view));
+        instance.setStateJson(writeState(model, view, redirected));
         instance.setPageJson(write(pageJson));
         if (!pendingToasts.isEmpty()) instance.setPendingToastsJson(write(pageMapper.valueToTree(pendingToasts)));
         holder.keepNew(instance);
@@ -258,8 +270,9 @@ public final class SuiViewEngine {
             ViewInstance instance = holder.load(reference, owner);
             Loaded loaded = instantiate(instance, request);
             SuiView.Rendered rendered = loaded.view.doRender(loaded.model);
-            // Shown again: what the page listens to may have been published meanwhile.
-            if (!rendered.topics().isEmpty()) {
+            // Shown again: what the page listens to may have been published meanwhile. Not on the
+            // first show of an instance just opened — the redirect after the open —: the open loaded it.
+            if (!loaded.notShown() && !rendered.topics().isEmpty()) {
                 var shown = new UiEvent(TOPIC_NODE, "shown", null, Map.of(), List.of(), loaded.ctx.principal())
                         .withForms(loaded.view.forms());
                 for (String topic : rendered.topics()) {
@@ -276,7 +289,7 @@ public final class SuiViewEngine {
             List<UiToast> pending = readToasts(instance.getPendingToastsJson());
             long next = instance.getVersion() + 1;
             instance.setVersion(next);
-            instance.setStateJson(writeState(loaded.model, loaded.view));
+            instance.setStateJson(writeState(loaded.model, loaded.view, false));
             instance.setPageJson(write(pageJson));
             instance.setPendingToastsJson(null);
             holder.keep(instance, next - 1);
@@ -363,7 +376,7 @@ public final class SuiViewEngine {
 
         long expected = instance.getVersion();
         instance.setVersion(expected + 1);
-        instance.setStateJson(writeState(loaded.model, view));
+        instance.setStateJson(writeState(loaded.model, view, false));
         instance.setPageJson(write(newPage));
         if (toastDelivery == ToastDelivery.DEFERRED && !intents.toasts().isEmpty()) {
             instance.setPendingToastsJson(write(pageMapper.valueToTree(intents.toasts())));
@@ -403,8 +416,9 @@ public final class SuiViewEngine {
         if (uri.getHost() == null && path != null && hasRoute(path)) {
             RouteParams params = QueryStrings.parse(uri.getRawQuery());
             // Deferred toasts wait on the new instance, whose page the redirect shows.
-            PageResponse opened = open(path, params, owner, request,
-                    delivery == ToastDelivery.DEFERRED ? toasts : List.of());
+            // Deferred means no script: the web layer redirects to the new page, whose show is its first.
+            boolean deferred = delivery == ToastDelivery.DEFERRED;
+            PageResponse opened = open(path, params, owner, request, deferred ? toasts : List.of(), deferred);
             if (delivery == ToastDelivery.INLINE) toasts.forEach(opened.page()::toast);
             return opened;
         }
@@ -491,7 +505,7 @@ public final class SuiViewEngine {
 
     // ── internals ──────────────────────────────────────────────────────────
 
-    private record Loaded(SuiView<Object> view, Object model, ViewContext ctx) {
+    private record Loaded(SuiView<Object> view, Object model, ViewContext ctx, boolean notShown) {
     }
 
     /** The view the instance was made by, with its state; an instance whose route now names another view is gone. */
@@ -507,7 +521,7 @@ public final class SuiViewEngine {
         JsonNode stored = readTree(instance.getStateJson());
         view.useForms(new PageForms(readForms(stored.get(FORMS))));
         view.useDialogs(new PageDialogs(readDialogs(stored.get(DIALOGS)), this::readDialogModel));
-        return new Loaded(view, readModel(stored.get(MODEL), registered.type()), ctx);
+        return new Loaded(view, readModel(stored.get(MODEL), registered.type()), ctx, stored.path(NOT_SHOWN).asBoolean(false));
     }
 
     private ViewContext context(ViewInstance instance, UiRequest request) {
@@ -560,12 +574,14 @@ public final class SuiViewEngine {
      * The view state as stored: the model — {@code transient} fields left
      * out — and, next to it, what the framework keeps: the input forms keep,
      * and the open dialogs with the model each was opened with:
-     * {@code {"model":{…},"forms":{"edit-customer.form":{"input":{…}}},"dialogs":{"edit-customer":{…}}}}.
+     * {@code {"model":{…},"forms":{"customer-edit.form":{"input":{…}}},"dialogs":{"customer-edit":{…}}}};
+     * an instance just opened and not shown since carries {@code "notShown":true}.
      */
-    private String writeState(Object model, SuiView<?> view) {
+    private String writeState(Object model, SuiView<?> view, boolean notShown) {
         try {
             var state = stateMapper.createObjectNode();
             state.set(MODEL, stateMapper.valueToTree(model));
+            if (notShown) state.put(NOT_SHOWN, true);
             Map<String, FormState> forms = view.forms().pending();
             if (!forms.isEmpty()) state.set(FORMS, stateMapper.valueToTree(forms));
             if (!view.dialogs().isEmpty()) {

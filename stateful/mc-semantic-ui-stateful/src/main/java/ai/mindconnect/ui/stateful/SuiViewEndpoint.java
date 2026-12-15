@@ -146,7 +146,7 @@ public final class SuiViewEndpoint implements UiEndpoints {
                         : toast(UiToast.warn("The page changed while loading — please try again."));
             }
         }
-        SuiViewEngine.PageResponse opened = engine.open(route, RouteParams.of(params(request)), owner, request);
+        SuiViewEngine.PageResponse opened = engine.open(route, RouteParams.of(params(request)), owner, request, html);
         // A fresh instance may have an address of its own. The no-JS browser
         // must be sent there, or a reload would open yet another instance; the
         // SPA simply pushes it into the address bar from the page's `navigate`.

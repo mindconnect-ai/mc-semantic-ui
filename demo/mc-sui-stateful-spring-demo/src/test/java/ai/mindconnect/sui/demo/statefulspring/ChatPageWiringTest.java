@@ -65,6 +65,17 @@ class ChatPageWiringTest {
     }
 
     @Test
+    void aFreshlyOpenedPageHasReceivedNoPush_withOrWithoutScript() throws Exception {
+        var http = HttpClient.newBuilder().cookieHandler(new CookieManager()).followRedirects(HttpClient.Redirect.NORMAL).build();
+        for (String accept : new String[] {"text/html", "application/json"}) {
+            var opened = http.send(HttpRequest.newBuilder(URI.create("http://127.0.0.1:" + port + "/chat"))
+                    .header("Accept", accept).build(), HttpResponse.BodyHandlers.ofString());
+            assertThat(opened.statusCode()).isEqualTo(200);
+            assertThat(opened.body()).as(accept).contains("pushes received: 0");
+        }
+    }
+
+    @Test
     void anEmptyMessageIsRefusedAtTheField() throws Exception {
         var alice = new Browser();
         alice.open("/chat");

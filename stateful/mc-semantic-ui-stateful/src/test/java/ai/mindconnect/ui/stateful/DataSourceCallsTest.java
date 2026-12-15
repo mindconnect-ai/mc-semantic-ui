@@ -1,5 +1,7 @@
 package ai.mindconnect.ui.stateful;
 
+import ai.mindconnect.ui.endpoint.UiRouter;
+import ai.mindconnect.ui.endpoint.jdk.UiHttpServer;
 import ai.mindconnect.ui.model.UiAction;
 import ai.mindconnect.ui.model.UiDialog;
 import ai.mindconnect.ui.model.UiNode;
@@ -13,6 +15,11 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import org.junit.jupiter.params.ParameterizedTest;
 import org.junit.jupiter.params.provider.EnumSource;
 
+import java.net.CookieManager;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -138,6 +145,35 @@ class DataSourceCallsTest {
         // once to answer. Each render reads the rows.
         assertThat(calls).containsExactly(
                 Map.entry("open", 1), Map.entry("click +1", 2), Map.entry("sort", 2), Map.entry("push", 2));
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void openingAPageWithATopicLoadsOnce_withAndWithoutScript_aReloadOnceMore(StateLocation location) throws Exception {
+        var source = new CountingSource(TableRowEditViewTest.items());
+        var views = new SuiViewEndpoint(SuiViewWebTest.settings(location), new InMemoryViewStateStore(),
+                new ObjectMapper().findAndRegisterModules()).register(() -> new StoredRowsView(source));
+        try (var server = UiHttpServer.on(new UiRouter().add(views)).start()) {
+            String base = "http://127.0.0.1:" + server.port();
+            for (String accept : new String[] {"application/json", "text/html"}) {
+                // Without script the open is a redirect to the instance's address, whose first show is no reload.
+                var http = HttpClient.newBuilder().cookieHandler(new CookieManager())
+                        .followRedirects(HttpClient.Redirect.NORMAL).build();
+                int before = source.calls.get();
+                HttpResponse<String> opened = get(http, base + "/stored", accept);
+                assertThat(opened.statusCode()).isEqualTo(200);
+                assertThat(source.calls.get() - before).as("open, " + accept).isEqualTo(1);
+
+                // A reload: the address the browser shows now.
+                get(http, opened.uri().toString(), accept);
+                assertThat(source.calls.get() - before).as("open and reload, " + accept).isEqualTo(2);
+            }
+        }
+    }
+
+    private static HttpResponse<String> get(HttpClient http, String url, String accept) throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create(url)).header("Accept", accept).build(),
+                HttpResponse.BodyHandlers.ofString());
     }
 
     private Map<String, Integer> measure(Style style, StateLocation location) {
