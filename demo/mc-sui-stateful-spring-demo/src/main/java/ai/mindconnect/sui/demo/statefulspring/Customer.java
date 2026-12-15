@@ -6,7 +6,7 @@ import jakarta.validation.constraints.Size;
 
 /**
  * A customer: a mutable bean whose rules are Bean Validation annotations. The
- * edit dialog keeps one in its state and the form writes into it, so Jackson
+ * page keeps them in its model and the form writes into one, so Jackson
  * must be able to read and write it by its getters and setters.
  */
 public class Customer {
