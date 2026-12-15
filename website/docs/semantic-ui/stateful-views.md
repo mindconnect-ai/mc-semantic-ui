@@ -88,8 +88,10 @@ var views = new SuiViewEndpoint()
         .register(CounterView::new)
         .register(() -> new ProductsView(products));
 var router = new UiRouter().add(views);               // JDK: UiHttpServer.on(router).start()
-// Spring Boot with mc-semantic-ui-endpoint-spring: declare `views` as a UiEndpoints bean.
 ```
+
+On Spring Boot the endpoint is a bean and no router is built by hand, see
+[With Spring Boot](#with-spring-boot).
 
 `GET /products` opens an instance and lands on `/products?_v=<id>`. From
 then on every listener posts to `/sui/s/<id>/<node>/<event>` and gets back the
@@ -542,6 +544,72 @@ cleans up with any store.
 **Owners after a restart.** An anonymous owner is a token in the host's
 session: for a page to survive a restart the session must survive it too, or
 the user signs in and the principal is the owner.
+
+## With Spring Boot
+
+With `mc-semantic-ui-endpoint-spring` on the classpath, every `UiEndpoints`
+bean is mounted on Spring MVC by itself — and `SuiViewEndpoint` is one. The
+rest is ordinary Spring configuration; the
+[stateful Spring demo](https://github.com/mindconnect-ai/mc-semantic-ui/tree/main/demo/mc-sui-stateful-spring-demo)
+has all of it in one class:
+
+```java
+@Configuration
+@EnableConfigurationProperties(StatefulViewConfiguration.ViewProperties.class)
+public class StatefulViewConfiguration {
+
+    @ConfigurationProperties("demo.views")
+    public record ViewProperties(@DefaultValue("SERVER") StateLocation stateLocation,
+                                 String clientStateKey, @DefaultValue("30m") Duration idleTimeout) { }
+
+    @Bean SuiViewSettings suiViewSettings(ViewProperties p) {
+        var settings = SuiViewSettings.defaults().withStateLocation(p.stateLocation()).withIdleTimeout(p.idleTimeout());
+        if (p.clientStateKey() != null && !p.clientStateKey().isBlank()) {
+            settings = settings.withClientStateKey(Base64.getDecoder().decode(p.clientStateKey()));  // from an env variable
+        }
+        return settings;
+    }
+
+    @Bean ViewStateStore viewStateStore() { return new InMemoryViewStateStore(); }
+
+    @Bean BeanValidation beanValidation(jakarta.validation.Validator validator) {   // Spring Boot's own
+        return BeanValidation.of(validator);
+    }
+
+    @Bean SuiViewEndpoint suiViewEndpoint(SuiViewSettings settings, ViewStateStore store, ObjectMapper mapper,
+                                          CustomerService customers, BeanValidation beanValidation) {
+        return new SuiViewEndpoint(settings, store, mapper)
+                .register(() -> new CustomerPage(customers, beanValidation));
+    }
+
+    @Bean ApplicationListener<PayloadApplicationEvent<CustomerChangedEvent>> pushCustomerChanges(SuiViewEndpoint views) {
+        return ApplicationListener.forPayload(changed -> views.publish(CustomerPage.TOPIC));
+    }
+
+    @Bean UiAppShell spaShell(SuiServerRenderer renderer) {
+        var document = new SuiHtmlDocument(renderer);
+        var withSpa = new SuiHtmlDocument.Options(null, "/spa/spa-bootstrap.js", null);
+        return (request, page) -> UiResponse.html(document.render(page, withSpa));
+    }
+}
+```
+
+- **Collaborators** are parameters of the `@Bean` method, and the factory
+  closes over them: the endpoint makes a view for every call, so views are
+  not beans. Declare the bean as `SuiViewEndpoint`, not `UiEndpoints` —
+  Spring matches by the declared type, and whoever calls `publish` needs it.
+- **Push without a cycle**: the service publishes a Spring event, a listener
+  bean forwards it to `views.publish(...)`; the service never sees the views.
+- **HTML for a browser** needs Handlebars and
+  `mindconnect.sui.ssr.enabled=true`, which gives the `SuiServerRenderer`
+  bean. Without a `UiAppShell` the page is plain server-rendered HTML — the
+  no-JS mode; push and the state in the client need the SPA, which the shell
+  adds.
+- **The owner** is `HttpServletRequest#getUserPrincipal()` — set by Spring
+  Security once it is there —, otherwise a random token in the `HttpSession`.
+  A `UiRequestCustomizer` bean can name another user.
+- **Shutdown**: an open push stream is a running request to Spring's
+  graceful shutdown, which then waits for its timeout (30 s by default).
 
 ## Where it sits
 
