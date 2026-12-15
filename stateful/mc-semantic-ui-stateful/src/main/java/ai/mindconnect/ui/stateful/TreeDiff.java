@@ -39,7 +39,8 @@ import java.util.Set;
  *       {@code REMOVE}d. A new one where there was none needs the parent.</li>
  *   <li>A child list with the same id sequence is compared pairwise. Ids
  *       removed in place → {@code REMOVE} each. Ids appended → {@code APPEND}
- *       each, but only where the client appends into the right element
+ *       each, also behind removals while some ids stay — a feed that drops
+ *       its oldest entry as it gains a new one —, but only where the client appends into the right element
  *       (a {@code stack}'s children, a {@code table}'s rows, a {@code list}'s
  *       items — those in one list, which is how the client takes them).
  *       Anything else —
@@ -212,32 +213,35 @@ public final class TreeDiff {
         if (oldIds.equals(newIds)) {
             return pairwise(oldItems, newItems, ops);
         }
-        // Append only: the old sequence is a prefix of the new one.
-        if (newIds.size() > oldIds.size() && newIds.subList(0, oldIds.size()).equals(oldIds)) {
-            if (!key.equals(APPENDABLE.get(parentType))) return false;
-            if (!pairwise(oldItems, newItems.subList(0, oldItems.size()), ops)) return false;
-            List<JsonNode> tail = newItems.subList(oldItems.size(), newItems.size());
-            if (parentType.equals("list")) {
-                // The client puts items into the list's <ul> only when they come in a list.
-                ObjectNode list = mapper.createObjectNode().put("type", "list");
-                tail.forEach(list.putArray("items")::add);
-                ops.add(UiPatch.Operation.append(parentId, toNode(list)));
-            } else {
-                tail.forEach(item -> ops.add(UiPatch.Operation.append(parentId, toNode(item))));
-            }
-            return true;
+        // Some old ids taken out, in place, and new ones appended — append only and
+        // removal only are the cases with nothing on one side. A feed bounded to its
+        // last n entries drops the oldest as it appends the newest.
+        Set<String> old = new HashSet<>(oldIds);
+        int keptCount = 0;
+        while (keptCount < newIds.size() && old.contains(newIds.get(keptCount))) keptCount++;
+        List<String> keptIds = newIds.subList(0, keptCount);
+        List<String> tailIds = newIds.subList(keptCount, newIds.size());
+        if (tailIds.stream().anyMatch(old::contains) || !isSubsequence(keptIds, oldIds)) return false;
+        if (!tailIds.isEmpty() && !key.equals(APPENDABLE.get(parentType))) return false;
+        // Nothing kept and something new is another list, not this one grown: replaced.
+        if (keptCount == 0 && !tailIds.isEmpty() && !oldIds.isEmpty()) return false;
+        Set<String> kept = new HashSet<>(keptIds);
+        List<JsonNode> keptOld = oldItems.stream().filter(n -> kept.contains(idOf(n))).toList();
+        if (!pairwise(keptOld, newItems.subList(0, keptCount), ops)) return false;
+        for (String id : oldIds) {
+            if (!kept.contains(id)) ops.add(UiPatch.Operation.remove(id));
         }
-        // Removal only: the new sequence is the old one with some ids taken out.
-        if (newIds.size() < oldIds.size() && new HashSet<>(oldIds).containsAll(newIds) && isSubsequence(newIds, oldIds)) {
-            Set<String> kept = new HashSet<>(newIds);
-            List<JsonNode> keptOld = oldItems.stream().filter(n -> kept.contains(idOf(n))).toList();
-            if (!pairwise(keptOld, newItems, ops)) return false;
-            for (String id : oldIds) {
-                if (!kept.contains(id)) ops.add(UiPatch.Operation.remove(id));
-            }
-            return true;
+        if (tailIds.isEmpty()) return true;
+        List<JsonNode> tail = newItems.subList(keptCount, newItems.size());
+        if (parentType.equals("list")) {
+            // The client puts items into the list's <ul> only when they come in a list.
+            ObjectNode list = mapper.createObjectNode().put("type", "list");
+            tail.forEach(list.putArray("items")::add);
+            ops.add(UiPatch.Operation.append(parentId, toNode(list)));
+        } else {
+            tail.forEach(item -> ops.add(UiPatch.Operation.append(parentId, toNode(item))));
         }
-        return false;
+        return true;
     }
 
     private boolean pairwise(List<JsonNode> oldItems, List<JsonNode> newItems, List<UiPatch.Operation> ops) {

@@ -276,6 +276,25 @@ class TreeDiffTest {
     }
 
     @Test
+    void aFeedThatDropsItsOldestAsItGainsOneIsARemoveAndAnAppend() {
+        TreeDiff.Result r = diffAndCheck(page(list("i1", "i2", "i3")), page(list("i2", "i3", "i4")));
+        assertThat(ops(r)).containsExactly(UiPatch.Op.REMOVE, UiPatch.Op.APPEND);
+        assertThat(r.patch().getPatches().get(0).getTargetId()).isEqualTo("i1");
+        assertThat(((UiList) r.patch().getPatches().get(1).getNode()).getItems()).extracting(UiNode::getId)
+                .containsExactly("i4");
+
+        TreeDiff.Result stack = diffAndCheck(page(stack("root", UiText.of("t1", "one"), UiText.of("t2", "two"))),
+                page(stack("root", UiText.of("t2", "two"), UiText.of("t3", "three"))));
+        assertThat(ops(stack)).containsExactly(UiPatch.Op.REMOVE, UiPatch.Op.APPEND);
+    }
+
+    @Test
+    void aListWithNothingKeptIsReplaced() {
+        TreeDiff.Result r = diffAndCheck(page(list("i1", "i2")), page(list("i3", "i4")));
+        assertThat(ops(r)).containsExactly(UiPatch.Op.REPLACE);
+    }
+
+    @Test
     void removedLastListItemIsRemoved() {
         TreeDiff.Result r = diffAndCheck(page(list("i1", "i2")), page(list("i1")));
         assertThat(ops(r)).containsExactly(UiPatch.Op.REMOVE);
