@@ -112,6 +112,36 @@ class PushViewTest {
         }
     }
 
+    /** Reads the items before every render and only subscribes: {@code on(ITEMS)}, no listener. */
+    @SuiRoute("/shelf")
+    public static class ShelfView extends SuiView<ShelfView.Model> {
+        public static class Model {
+            transient String names;
+        }
+
+        private final Map<String, Item> items;
+
+        ShelfView(Map<String, Item> items) {
+            this.items = items;
+        }
+
+        @Override
+        protected Model initialModel(RouteParams params) {
+            return new Model();
+        }
+
+        @Override
+        protected void beforeRender(Model model) {
+            model.names = String.join(",", items.values().stream().map(Item::name).sorted().toList());
+        }
+
+        @Override
+        protected UiNode render(Model model) {
+            on(ITEMS);
+            return UiStack.of(UiText.of("names", model.names));
+        }
+    }
+
     private final Map<String, Item> items = TableRowEditViewTest.items();
     private SuiViewEngine engine;
 
@@ -120,6 +150,7 @@ class PushViewTest {
                 SuiViewEngineTest.settings(location));
         engine.register(() -> new StockView(items));
         engine.register(QuietView::new);
+        engine.register(() -> new ShelfView(items));
         return new Tab(engine, "alice");
     }
 
@@ -153,6 +184,19 @@ class PushViewTest {
                     ? "/sui/s/" : "/sui/s/client/push?t=p1.");
             if (location == StateLocation.SERVER) assertThat(stream.getResumeUrl()).endsWith("/push");
         });
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void onTopicWithoutAListenerSubscribes_thePublishRendersAgain(StateLocation location) {
+        var tab = tab(location);
+        assertThat(tab.open("/shelf").page().getActiveStreams()).hasSize(1);
+        items.put("i03", new Item("i03", "Renamed", 97, true));
+
+        var response = fire(tab, ITEMS);
+        String shown = response instanceof SuiViewEngine.PatchResponse patch ? patch.patch().getPatches().toString()
+                : ((SuiViewEngine.PageResponse) response).page().toString();
+        assertThat(shown).contains("Renamed");
     }
 
     @ParameterizedTest

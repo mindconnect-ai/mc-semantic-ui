@@ -119,6 +119,16 @@ public abstract class SuiStatefulPart<M> {
         page.addTopicHandler(topic.name(), e -> runAs(mount, listener));
     }
 
+    /**
+     * Listens to {@code topic} with nothing to do: a {@code views.publish(topic)}
+     * renders the page again and shows the difference. For data read fresh
+     * in {@link #beforeRender} — {@code transient} fields —, which the render
+     * after the publish reads anew anyway.
+     */
+    protected final void on(Topic topic) {
+        on(topic, () -> { });
+    }
+
     // ── forms ──────────────────────────────────────────────────────────────
 
     /**

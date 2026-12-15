@@ -218,10 +218,11 @@ protected UiNode render(Model model) {
 ```
 
 A page in this style that should be pushed to still listens to the topic in
-`render`, with nothing to load:
+`render`, with nothing to load — `on(topic)` without a listener means
+"render again when this is published":
 
 ```java
-on(ProductsPage.PRODUCTS, () -> { });      // pushed to; nothing to load, beforeRender reads
+on(ProductsPage.PRODUCTS);                 // pushed to; nothing to load, beforeRender reads
 ```
 
 No listener has to load anything, and the stored model

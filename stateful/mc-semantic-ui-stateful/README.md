@@ -99,6 +99,7 @@ finds the listener), runs the listener — for a push, the topic's listeners —
 | `onRow(action).click(h)` | For a table row action; the listener gets the row through `e.rowId()`. |
 | `on(component.event, value -> …)` | In `render`, where the component is created: what it tells its parent. |
 | `on(TOPIC, () -> …)` | In `render`: what the rest of the application announces with `views.publish(TOPIC)`. Also runs when the page is shown again. See [Push](#push). |
+| `on(TOPIC)` | In `render`: render again when `TOPIC` is published, nothing to run — for data read in `beforeRender`. |
 | `on(table).page(h)` / `.sort(h)` | For a hand-built `UiTable`; `e.intValue("page", 1)`, `e.sortColumn()`, `e.sortDirection()`. |
 | `on(upload).upload(h)` | For a `UiUpload` or a `FILE` field; files arrive as `e.attachments()`. |
 | `on(drawer).close(h)` / `.stateChange(h)`, `on(drawerGroup).activeChange(h)` | Drawer events; `e.value("state")` is the new state, `e.value("drawer")` the drawer brought to the front. |
@@ -443,7 +444,7 @@ protected void beforeRender(Model model) {
 ```
 
 To be pushed to, such a page still listens in `render`, with nothing to
-load: `on(ProductsPage.PRODUCTS, () -> { })`. It stores less, but asks the
+load: `on(ProductsPage.PRODUCTS)`. It stores less, but asks the
 source twice per event, since an event renders twice. Calls per event, the same with the state on the server and in the
 client:
 

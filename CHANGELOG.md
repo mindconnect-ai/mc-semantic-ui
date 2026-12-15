@@ -113,6 +113,9 @@ fresh empty one, so nothing has to be moved by hand at release time.
   A double click on the backdrop closes it once and shows nothing more: an
   event for a control the page no longer has changes nothing (it was a 400
   and an error toast).
+- **Stateful topics: `on(TOPIC)` subscribes without a listener** — the
+  publish renders the page again, for data read in `beforeRender`. A model
+  whose fields are all `transient` is stored as `{}` instead of failing.
 - **Stateful dialogs: the title can follow the model.**
   `dialog(product -> product.id() == null ? "New product" : "Edit product", editor)`;
   a title that changes while the dialog is open is merged. A dialog showing a

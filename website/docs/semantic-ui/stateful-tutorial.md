@@ -729,7 +729,7 @@ protected void beforeRender(Model model) {
 
 @Override
 protected UiNode render(Model model) {
-    on(CustomersPage.CUSTOMERS, () -> { });   // pushed to; nothing to load: beforeRender reads the rows
+    on(CustomersPage.CUSTOMERS);              // pushed to; nothing to load: beforeRender reads the rows
     return table(CUSTOMER_TABLE, model.table, model.customers)
             .title("Customers (" + model.customers.total() + ")");
 }

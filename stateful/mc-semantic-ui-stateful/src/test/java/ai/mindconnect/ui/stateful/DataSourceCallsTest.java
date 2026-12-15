@@ -112,7 +112,7 @@ class DataSourceCallsTest {
         @Override
         protected UiNode render(Model model) {
             // Nothing to load here: beforeRender reads the rows for every render.
-            on(ITEMS, () -> { });
+            on(ITEMS);
             return UiStack.of(
                     UiText.of("clicks", "Clicks " + model.clicks),
                     on(UiAction.secondary("+1")).click(e -> model.clicks++),
