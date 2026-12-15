@@ -25,19 +25,19 @@ class TableSortViewTest {
     static final List<Fruit> FRUITS = List.of(new Fruit("a", "Apple", 3), new Fruit("b", "Banana", 1), new Fruit("c", "Cherry", 2));
 
     @SuiRoute("/fruits")
-    public static class FruitsView extends SuiView<FruitsView.State> {
-        public static class State {
+    public static class FruitsView extends SuiView<FruitsView.Model> {
+        public static class Model {
             String column;
             UiTable.SortDirection direction;
         }
 
         @Override
-        protected State initialState(RouteParams params) {
-            return new State();
+        protected Model initialModel(RouteParams params) {
+            return new Model();
         }
 
         @Override
-        protected UiNode render(State s) {
+        protected UiNode render(Model s) {
             UiTable table = UiTable.of("fruits", "Fruits")
                     .column(UiColumn.of("name", "Name").asSortable())
                     .column(UiColumn.of("price", "Price").asSortable());

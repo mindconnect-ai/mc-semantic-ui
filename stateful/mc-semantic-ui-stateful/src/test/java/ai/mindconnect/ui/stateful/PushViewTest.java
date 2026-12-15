@@ -2,7 +2,6 @@ package ai.mindconnect.ui.stateful;
 
 import ai.mindconnect.ui.endpoint.UiRequest;
 import ai.mindconnect.ui.model.UiAction;
-import ai.mindconnect.ui.model.UiDialog;
 import ai.mindconnect.ui.model.UiField;
 import ai.mindconnect.ui.model.UiForm;
 import ai.mindconnect.ui.model.UiNode;
@@ -26,11 +25,16 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 /** Subscriptions and the refresh event, through the engine in both state locations. */
 class PushViewTest {
 
-    /** A table of shared items that refreshes on "items", with a dialog and a row to edit. */
+    /**
+     * A table of shared items that refreshes on "items", with a dialog and a
+     * row to edit. The model keeps the loaded page; {@link #refresh} loads it
+     * again when the topic is published.
+     */
     @SuiRoute("/stock")
-    public static class StockView extends SuiView<StockView.State> {
-        public static class State {
+    public static class StockView extends SuiView<StockView.Model> {
+        public static class Model {
             TableState items = new TableState();
+            TablePage<Item> rows;
             boolean dialogOpen;
             String topic = "items";
         }
@@ -42,27 +46,32 @@ class PushViewTest {
         }
 
         @Override
-        protected State initialState(RouteParams params) {
-            State s = new State();
-            if (params.query("quiet", null) != null) s.topic = null;
-            return s;
+        protected Model initialModel(RouteParams params) {
+            Model model = new Model();
+            if (params.query("quiet", null) != null) model.topic = null;
+            load(model);
+            return model;
         }
 
         @Override
-        protected UiNode render(State s) {
-            if (s.topic != null) subscribe(s.topic);
-            if (s.dialogOpen) {
-                UiDialog d = UiDialog.of("Note", null, UiForm.of("note-form", null)
-                        .field(UiField.text("note", "Note", "").asEditable()));
-                d.setId("note-dialog");
-                dialog(d);
-            }
-            return UiStack.of("page")
-                    .child(table("items", TableRowEditViewTest.ITEM_TABLE, s.items,
-                            TableRowEditViewTest.sourceOver(items)).onRowSave((rowId, v) -> { }).node())
-                    .child(on(UiAction.secondary("open-dialog", "Note")).click(e -> s.dialogOpen = true))
-                    .child(on(UiAction.secondary("watch-other", "Other")).click(e -> s.topic = "other"))
-                    .child(on(UiAction.secondary("watch-items", "Items")).click(e -> s.topic = "items"));
+        protected void refresh(Model model) {
+            load(model);
+        }
+
+        private void load(Model model) {
+            model.rows = TableRowEditViewTest.ITEM_TABLE.load(model.items, TableRowEditViewTest.sourceOver(items));
+        }
+
+        @Override
+        protected UiNode render(Model model) {
+            if (model.topic != null) subscribe(model.topic);
+            dialog("Note", model.dialogOpen
+                    ? UiForm.of("note-form", null).field(UiField.text("note", "Note", "").asEditable()) : null);
+            return UiStack.of(
+                    table(TableRowEditViewTest.ITEM_TABLE, model.items, model.rows, () -> load(model), (row, v) -> { }),
+                    on(UiAction.secondary("Note")).click(e -> model.dialogOpen = true),
+                    on(UiAction.secondary("Other")).click(e -> model.topic = "other"),
+                    on(UiAction.secondary("Items")).click(e -> model.topic = "items"));
         }
     }
 
@@ -125,34 +134,24 @@ class PushViewTest {
         var tab = opened(location, null);
         items.put("i03", new Item("i03", "Renamed", 97, true));
 
+        // The rows the page showed are in the model, so the old page can be rendered again in both
+        // locations: refresh loads the new rows, and only the changed one travels.
         var response = refresh(tab);
-        if (location == StateLocation.SERVER) {
-            assertThat(targets(response)).containsExactly("i03");
-            assertThat(((SuiViewEngine.PatchResponse) response).patch().getPatches().get(0).getAttributes().toString())
-                    .contains("Renamed");
-        } else {
-            // The client holds only a hash of its page; with the data moved on
-            // there is nothing to diff against, so it gets the page.
-            assertThat(response).isInstanceOf(SuiViewEngine.PageResponse.class);
-            assertThat(((SuiViewEngine.PageResponse) response).page().getNode().toString()).contains("Renamed");
-        }
+        assertThat(targets(response)).containsExactly("i03");
+        assertThat(((SuiViewEngine.PatchResponse) response).patch().getPatches().get(0).getAttributes().toString())
+                .contains("Renamed");
     }
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
     void aRefreshLeavesAnOpenDialogAndARowInEditAlone(StateLocation location) {
         var tab = opened(location, null);
-        tab.click("open-dialog");
+        tab.click("note-action");
         tab.event("items-edit", "click", "i02", Map.of(), SuiViewEngine.ToastDelivery.INLINE);
         items.put("i04", new Item("i04", "Changed elsewhere", 96, true));
 
-        var response = refresh(tab);
-        if (location == StateLocation.SERVER) {
-            // Only the row that changed: nothing about the dialog, the row in edit or its fields.
-            assertThat(targets(response)).containsExactly("i04");
-        } else {
-            assertThat(response).isInstanceOf(SuiViewEngine.PageResponse.class);
-        }
+        // Only the row that changed: nothing about the dialog, the row in edit or its fields.
+        assertThat(targets(refresh(tab))).containsExactly("i04");
     }
 
     @ParameterizedTest
@@ -160,12 +159,12 @@ class PushViewTest {
     void subscribingForTheFirstTimeAnswersWithThePage_soTheClientOpensTheStream(StateLocation location) {
         var tab = opened(location, "quiet=1");
 
-        var response = tab.click("watch-items");
+        var response = tab.click("items-action");
         assertThat(response).isInstanceOf(SuiViewEngine.PageResponse.class);
         assertThat(((SuiViewEngine.PageResponse) response).page().getActiveStreams()).hasSize(1);
 
         // Changing to another topic needs no new stream: the open one follows.
-        assertThat(tab.click("watch-other")).isInstanceOf(SuiViewEngine.PatchResponse.class);
+        assertThat(tab.click("other-action")).isInstanceOf(SuiViewEngine.PatchResponse.class);
     }
 
     @ParameterizedTest

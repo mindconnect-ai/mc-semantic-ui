@@ -3,7 +3,9 @@ package ai.mindconnect.ui.stateful;
 import ai.mindconnect.ui.endpoint.UiRequest;
 import ai.mindconnect.ui.stateful.store.ViewInstance;
 import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 
 import javax.crypto.Mac;
@@ -84,7 +86,9 @@ final class ClientViewStateHolder implements ViewStateHolder {
         }
         this.settings = settings;
         this.key = settings.clientStateKey();
-        this.mapper = mapper;
+        // Exact decimals: a model's 19.90 must come back as 19.90, not as the double 19.9.
+        this.mapper = mapper.copy().enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                .setNodeFactory(JsonNodeFactory.withExactBigDecimals(true));
         this.clock = clock;
         mac(); // a key the JDK cannot use fails here, not on the first call
     }
@@ -236,7 +240,8 @@ final class ClientViewStateHolder implements ViewStateHolder {
         if (packet.length() > settings.maxClientStateBytes()) {
             throw new IllegalStateException("view " + instance.getViewClass() + " hands the client " + packet.length()
                     + " bytes of state, over the limit of " + settings.maxClientStateBytes()
-                    + " (SuiViewSettings.maxClientStateBytes): keep less in its state, or keep its state on the server");
+                    + " (SuiViewSettings.maxClientStateBytes): mark the model's fields with loaded data transient and "
+                    + "fill them in beforeRender, keep fewer rows in it, or keep the state on the server");
         }
         instance.packet = packet;
     }

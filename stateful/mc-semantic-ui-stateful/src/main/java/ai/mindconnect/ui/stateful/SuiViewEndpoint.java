@@ -31,8 +31,8 @@ import java.util.function.Supplier;
  *
  * <pre>{@code
  * var views = new SuiViewEndpoint()
- *         .register(CounterView::new)
- *         .register(() -> new ProductsView(products));
+ *         .register(CounterPage::new)
+ *         .register(() -> new ProductsPage(products));
  * var router = new UiRouter().add(views);
  * }</pre>
  *

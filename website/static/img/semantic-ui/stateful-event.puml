@@ -25,12 +25,12 @@ alt state on the server
 else state in the client
   H -> H : verify the packet's signature\ncheck owner tag and age
 end
-H --> G : instance (state JSON, version)
+H --> G : instance (state JSON: model + kept form input, version)
 deactivate H
-G -> V : new view from the factory,\nstate read from JSON
-G -> V : render #1 (state as loaded)
+G -> V : new view from the factory (its components as fields),\nmodel and kept form input read from JSON
+G -> V : beforeRender, render #1 (model as loaded)
 activate V
-V --> G : tree, listener table
+V --> G : tree, listener table;\nids completed on the JSON (parent~n, duplicates fail)
 deactivate V
 G -> H : pageShown(instance)
 activate H
@@ -40,11 +40,11 @@ else state in the client
   H --> G : render #1, if its hash equals the packet's;\nelse none
 end
 deactivate H
-G -> V : listener(UiEvent)
+G -> V : listener(UiEvent)\n(the refresh event: refresh(model))
 activate V
-V -> V : changes the state;\ntoast(...), navigate(...)
+V -> V : changes the model, loads the data it needs;\ncomponent events run the parent's listeners;\ntoast(...), navigate(...)
 deactivate V
-G -> V : render #2 (changed state)
+G -> V : beforeRender, render #2 (changed model)
 activate V
 V --> G : new tree, dialogs, topics
 deactivate V
@@ -59,7 +59,7 @@ alt state on the server
     is a "please reload" toast
   end note
 else state in the client
-  H -> H : seal a new packet\n(state, version, page hash; size cap)
+  H -> H : seal a new packet\n(model + forms, version, page hash; 4096-byte cap)
 end
 deactivate H
 G -> G : old page + the values the listener read\n(what the screen shows)

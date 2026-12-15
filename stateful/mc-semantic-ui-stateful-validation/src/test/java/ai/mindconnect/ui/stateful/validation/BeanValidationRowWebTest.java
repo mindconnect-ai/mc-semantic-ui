@@ -13,7 +13,7 @@ import ai.mindconnect.ui.stateful.SuiViewSettings;
 import ai.mindconnect.ui.stateful.SuiViewSettings.StateLocation;
 import ai.mindconnect.ui.stateful.TableBinding;
 import ai.mindconnect.ui.stateful.TableColumn;
-import ai.mindconnect.ui.stateful.TableDataSource;
+import ai.mindconnect.ui.stateful.TablePage;
 import ai.mindconnect.ui.stateful.TableState;
 import ai.mindconnect.ui.stateful.store.InMemoryViewStateStore;
 import com.fasterxml.jackson.databind.JsonNode;
@@ -95,7 +95,13 @@ class BeanValidationRowWebTest {
             TableColumn.editable(FROM), TableColumn.editable(TO)).editWith(SHIFT_FORM);
 
     @SuiRoute("/shifts")
-    public static class ShiftsView extends SuiView<TableState> {
+    public static class ShiftsView extends SuiView<ShiftsView.Model> {
+        public static class Model {
+            TableState shifts = new TableState();
+            /** Read before every render: a Shift is no bean Jackson could make again. */
+            transient TablePage<Shift> rows;
+        }
+
         private final Map<String, Shift> shifts;
 
         ShiftsView(Map<String, Shift> shifts) {
@@ -103,16 +109,19 @@ class BeanValidationRowWebTest {
         }
 
         @Override
-        protected TableState initialState(RouteParams params) {
-            return new TableState();
+        protected Model initialModel(RouteParams params) {
+            return new Model();
         }
 
         @Override
-        protected UiNode render(TableState s) {
-            return table("shifts", SHIFT_TABLE, s,
-                    (offset, limit, sort) -> new TableDataSource.Page<>(List.copyOf(shifts.values()), shifts.size()))
-                    .onRowSave((rowId, values) -> SHIFT_FORM.writeBeanIfValid(values, s.rowForm(), shifts.get(rowId)))
-                    .node();
+        protected void beforeRender(Model model) {
+            model.rows = new TablePage<>(List.copyOf(shifts.values()), shifts.size());
+        }
+
+        @Override
+        protected UiNode render(Model model) {
+            return table(SHIFT_TABLE, model.shifts, model.rows, null,
+                    (row, values) -> SHIFT_FORM.writeBeanIfValid(values, row, shifts.get(row.id())));
         }
     }
 

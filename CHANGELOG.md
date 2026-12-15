@@ -54,44 +54,37 @@ fresh empty one, so nothing has to be moved by hand at release time.
 ### Added
 
 - **Server-side stateful views**, in the new add-on `mc-semantic-ui-stateful`.
-  Write a view class with a small state object and a `render(state)` method,
-  bind Java listeners to nodes while rendering — `on(button).click(e -> …)` —
-  and the framework keeps the state between requests, re-renders after every
-  event and sends only the difference as a `UiPatch`. No controller endpoint
-  per action. Views are registered with a factory on a `SuiViewEndpoint` and
-  mounted on a `UiRouter`, so they run on Spring and on the JDK server alike;
-  the module has no Spring dependency. The state is JSON in a pluggable
-  `ViewStateStore` (in-memory shipped), so a cluster needs no sticky sessions;
-  instances live in the URL (`?_v=…`), so a reload keeps them and two tabs
-  never share one. Nothing in the wire protocol changed, and a view works
-  without JavaScript through the SSR form post. See
-  `stateful/mc-semantic-ui-stateful/README.md` and `demo/mc-sui-stateful-demo`.
-  With `SuiViewSettings.withStateLocation(CLIENT)` and a key, the same views
-  keep their state in the browser instead, as a signed packet in a header;
-  the server stores nothing (needs the SPA, at most 4 KB, nothing secret).
-- **Stateful components.** `SuiComponent<S>` is a part of a page with its own
-  state and listeners, placed with `child(name, state, component)` in a view
-  or another component — reusable, several times on one page, in lists.
+  A page class has a model — a plain object holding what the page shows, the
+  application's own objects included — and a `render(model)`; Java listeners
+  bound while rendering — `on(UiAction.primary("+1")).click(e -> model.count++)`
+  — change the model, and the framework renders again and sends only the
+  difference as a `UiPatch`. No controller endpoint per action. The model is
+  stored between requests as JSON in a pluggable `ViewStateStore` (no sticky
+  sessions), or with `withStateLocation(CLIENT)` as a signed packet in the
+  browser (needs the SPA, at most 4 KB); `transient` fields are not stored
+  and are filled in `beforeRender(model)`. Registered with a factory on a
+  `SuiViewEndpoint`, mounted on a `UiRouter`, so it runs on Spring and on the
+  JDK server; nothing in the wire protocol changed, and it works without
+  JavaScript. See `stateful/mc-semantic-ui-stateful/README.md`.
+- **Stateful components.** `SuiComponent<M>` is a field of the page, mounted
+  in `render` with a part of the model, `counter.of(model.apples)`: the
+  part's place in the model is the id prefix every id in its tree gets, so
+  one component object can be mounted many times. It tells its parent
+  through an `Event` (`on(editor.saved, (model, customer) -> …)`). Listeners
+  without an id get one from their label; an id used twice fails the render.
 - **Stateful forms.** `FormBinding` declares a form's fields once — kind,
-  label, how to read the value from an object, rules — and gives the rendered
-  fields with per-field messages, typed values on a valid submit and a small
-  `FormState` that keeps what the user typed.
-- **Stateful tables.** `on(table).sort(e -> …)` binds a table's sortable
-  headers; the handler reads `e.sortColumn()` and `e.sortDirection()`.
-  `TableBinding` declares a table's columns once and renders it from a
-  `TableDataSource` asked for one page at a time, with pagination or a "Load
-  more" button, sorting bound and page and sort in a small `TableState`.
-  A column made with `TableColumn.editable(formField)` makes rows editable in
-  place, with the field's kind, rules and per-field errors (needs the SPA).
-- **Stateful forms, two-way.** Every `FormField` kind takes a setter after the
-  getter; `FormBinding.writeBeanIfValid(e, formState, bean)` checks a submit
-  and writes it into the bean only if all is valid, `writeBean`,
-  `hasChanges` as in Vaadin's `Binder`. `FormBinding.ofRecord(Type.class, …)`
-  checks fields against the record's components when declared and
-  `writeRecord(values, existing)` builds a copy with changes. A view can keep
-  the bean in its state and show it with `form(id, binding, formState, bean)`;
-  `validateOnChange()` checks each field as the user leaves it and writes a
-  valid value through. A row edit writes with `writeBeanIfValid(values, …)`.
+  label, getter and setter, rules —; `form(FORM, bean)` shows an object of
+  the model, `writeBeanIfValid(e, bean)` / `writeRecordIfValid(e, record)`
+  write a valid submit into it (`validateOnChange()` per field as the user
+  leaves it). Input that does not reach the object, and its message, is kept
+  by the framework next to the model. `fieldError(e, FIELD, message)` for
+  what only the server can tell; `e.child("billing")` reads a child's form.
+- **Stateful tables.** `TableBinding` declares a table's columns once;
+  `load(tableState, source)` fills a `TablePage` of the model for the page
+  and sort the `TableState` holds, `table(binding, state, rows, reload)`
+  renders it with sorting, paging or "Load more" bound. A column made with
+  `TableColumn.editable(formField)` makes rows editable in place, with the
+  field's kind, rules and per-field errors (needs the SPA).
 - **Stateful forms: a hook for validation libraries.** `FormValidator<T>`
   — per field after the field's own rules, on the whole bean or record once
   written, and on the rendered field — attached with
@@ -102,6 +95,8 @@ fresh empty one, so nothing has to be moved by hand at release time.
   property of the same name, the written bean or record with its class-level
   constraints, and marks fields required / sets `min`/`max` from the
   annotations. Works on forms and editable table rows; brings the API only.
+- **`UiAction.primary/secondary/danger(label)`** without an id, for whoever
+  binds the button to name it; `UiTable.title(...)` in the builder chain.
 - **A dialog can tell the server it was closed.** `UiDialog.onClose` is fired
   by the ×, a click on the backdrop and Escape instead of the client removing
   the overlay; the answer removes it. Without JavaScript the × is a form
@@ -109,13 +104,10 @@ fresh empty one, so nothing has to be moved by hand at release time.
   with an id. A dialog that opens takes the focus (its first field, else the
   box; a patch to an open one leaves the focus alone), and Escape closes the
   dialog the focus is in, else the topmost one — an open menu or drawer
-  takes it first. In stateful views: `on(dialog).close(e -> …)`; a dialog without a close
+  takes it first. In stateful views `dialog(title, content)` is open while it
+  has content, `on(dialog).close(e -> …)`; a dialog without a close
   listener cannot be closed by the user alone, so it never disagrees with the
   view's state (it used to vanish on the client and come back on reload).
-- **Stateful forms: a field's input and message by the field.**
-  `FormState.input(FIELD, value)` pre-fills one field spelled as the field
-  spells it, `fieldError(FIELD, message)` / `fieldError(FIELD)` beside the
-  string variants — on a form's state and a row's alike.
 - **Stateful forms: rules apply to an edited row.**
   `TableBinding.editWith(form)` edits rows with a form's cross-field rules and
   validator (Bean Validation included); a rule reading a field that is not an
@@ -134,12 +126,9 @@ fresh empty one, so nothing has to be moved by hand at release time.
   a valid submit empties its fields (it used to keep the typed text, the
   server believing they were empty already); input no handler read is still
   left alone.
-- **Stateful components: `UiEvent.child(name)`** is the event as a child
-  component sees it, so a parent's Save can submit a child's form:
-  `FORM.submit(e.child("address"), s.address.form)`; nested children chain.
 - **Stateful push.** A view calls `subscribe("products")` in `render`, and
   `views.publish("products")` from anywhere makes every open page subscribed
-  to it fetch a fresh render — one SSE stream per page, served to its owner
+  to it run `refresh(model)` and render again — one SSE stream per page, served to its owner
   for the topics its render declared, a patch with what changed (the whole
   page when the client keeps the state). `PushBus` is the SPI for a cluster;
   the in-memory one reaches the pages on its own node.

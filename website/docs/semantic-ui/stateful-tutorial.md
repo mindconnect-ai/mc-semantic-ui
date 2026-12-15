@@ -9,8 +9,12 @@ This tutorial builds one small admin page for **customers** with the
 stateful add-on, step by step: a list, a form with validation, a dialog, a
 reusable form component, a sortable table with editing in the row, tabs,
 live updates from other tabs, a form that writes into its object, and Bean
-Validation. Each step adds one idea and shows the code that
-changes. The finished classes are at the [end](#11-the-whole-thing).
+Validation. Each step adds one idea and shows the code that changes. The
+finished classes are at the [end](#11-the-whole-thing).
+
+One rule runs through all of it: **the model holds what the page shows.**
+`initialModel` loads it, the listeners change it and load what it shows
+next, and `render` only reads it.
 
 It assumes you know Java and have skimmed [Stateful views](./stateful-views.md),
 the reference this page links to instead of repeating it. How it works
@@ -36,75 +40,92 @@ public record Customer(UUID id,
                        @NotBlank @Email String email,
                        @NotBlank String tier,
                        @Min(0) @Max(100000) BigDecimal creditLimit) {
+
+    /** A customer not saved yet: no id, a standard tier. */
+    public static Customer blank() {
+        return new Customer(null, "", "", "standard", null);
+    }
+
+    public Customer withId(UUID id) {
+        return new Customer(id, name, email, tier, creditLimit);
+    }
 }
 ```
 
 The annotations are for [step 10](#10-bean-validation); the steps before it
 do not need them.
 
-## 1. A view and its state
+## 1. A view and its model
 
-A page is a `SuiView<State>`. `State` is a plain class holding what the page
-must remember between two clicks; `initialState` makes it when the page is
+A page is a `SuiView<Model>`. `Model` is a plain class holding what the page
+shows and what the user chose; `initialModel` makes it when the page is
 opened; `render` turns it into a tree with the usual builders.
 
 ```java
 @SuiRoute("/customers")
-public class CustomersView extends SuiView<CustomersView.State> {
+public class CustomersPage extends SuiView<CustomersPage.Model> {
 
-    public static class State {
+    public static class Model {
         boolean premiumOnly;
+        List<Customer> customers;
     }
 
     private final CustomerRepository customers;
 
-    public CustomersView(CustomerRepository customers) {
+    public CustomersPage(CustomerRepository customers) {
         this.customers = customers;
     }
 
     @Override
-    protected State initialState(RouteParams params) {
-        State s = new State();
-        s.premiumOnly = "premium".equals(params.query("tier"));
-        return s;
+    protected Model initialModel(RouteParams params) {
+        Model model = new Model();
+        model.premiumOnly = "premium".equals(params.query("tier"));
+        load(model);
+        return model;
+    }
+
+    private void load(Model model) {
+        model.customers = customers.all().stream()
+                .filter(c -> !model.premiumOnly || c.tier().equals("premium"))
+                .toList();
     }
 
     @Override
-    protected UiNode render(State s) {
+    protected UiNode render(Model model) {
         UiStack list = UiStack.of("customer-list");
-        customers.all().stream()
-                .filter(c -> !s.premiumOnly || c.tier().equals("premium"))
-                .forEach(c -> list.child(UiText.of("customer-" + c.id(), c.name() + " · " + c.email())));
-
-        return UiStack.of("customers-page")
-                .child(on(UiAction.secondary("premium-only", s.premiumOnly ? "Show all" : "Premium only"))
-                        .click(e -> s.premiumOnly = !s.premiumOnly))
-                .child(list);
+        model.customers.forEach(c -> list.child(UiText.of("customer-" + c.id(), c.name() + " · " + c.email())));
+        return UiStack.of(
+                on(UiAction.secondary("premium-only", model.premiumOnly ? "Show all" : "Premium only")).click(e -> {
+                    model.premiumOnly = !model.premiumOnly;
+                    load(model);
+                }),
+                list);
     }
 }
 ```
 
-`on(node).click(handler)` binds a Java listener and hands the node back, so it
-slots into the builder chain. The handler only changes the state. The
-framework renders again, compares the new tree with the one the browser has,
-and answers with the difference. A click on *Premium only* comes back as one
-`MERGE` for the button's label and one `REMOVE` per customer that left the
-list. You wrote no endpoint and no patch.
+`on(node).click(listener)` binds a Java listener and hands the node back, so
+it slots into the builder chain. The listener changes the model — the
+choice, and the list it loads for it. The framework renders again, compares
+the new tree with the one the browser has, and answers with the difference.
+A click on *Premium only* comes back as one `MERGE` for the button's label
+and one `REMOVE` per customer that left the list. You wrote no endpoint and
+no patch.
 
-**What goes into the state.** What the user chose and the server must
-remember: a filter, the open tab, the page of a table, a half-filled form.
-**Not** the data: the customers are read from the repository in every
-render. Collaborators come in through the constructor and are never stored.
-The state is kept as JSON, so use plain fields of JSON-able types and keep
-it small.
+**What goes into the model.** What the page shows and what the user chose:
+the rows, a filter, the open tab, the page of a table, the object in a form.
+`render` reads the model and nothing else — no repository. Collaborators come
+in through the constructor and are never stored. The model is kept as JSON
+between two events, so use plain fields of JSON-able types; how big it may
+get depends on where it is kept ([step 8](#8-where-the-state-lives)).
 
 Mount the view on the endpoint framework. With the JDK's own server:
 
 ```java
 var customers = new CustomerRepository();
 var views = new SuiViewEndpoint()
-        .register(() -> new CustomersView(customers));
-customers.onChange(() -> views.publish(CustomersView.TOPIC));
+        .register(() -> new CustomersPage(customers));
+customers.onChange(() -> views.publish(CustomersPage.TOPIC));
 
 var router = new UiRouter().add(views);
 try (var server = UiHttpServer.on(router)
@@ -118,89 +139,92 @@ try (var server = UiHttpServer.on(router)
 
 (The `publish` line belongs to step 7; ignore it for now.) With Spring Boot
 and `mc-semantic-ui-endpoint-spring`, a `UiEndpoints` bean is mounted by
-itself:
-
-```java
-@Bean
-UiEndpoints customerViews(CustomerRepository customers) {
-    return new SuiViewEndpoint().register(() -> new CustomersView(customers));
-}
-```
+itself; see [With Spring Boot](./stateful-views.md#with-spring-boot).
 
 `GET /customers` opens an instance of the view and lands on
 `/customers?_v=<instance id>`. Every listener posts to
 `/sui/s/<instance id>/<node id>/<event>`.
 
-:::warning Ids come from the data
-Every node with a listener needs an id, and ids are what the diff matches on.
-Derive them from your data (`"customer-" + c.id()`), never from a counter or
-a loop index, and keep them unique on the page. An id that changes between
-renders turns every click into a `REPLACE`.
-:::
+**Ids.** A node with a listener needs an id, and ids are what the diff
+matches on. A node you give none gets one made from its label and kind:
+*Premium only* would be `premium-only-action`, *+1* `plus-1-action`. That
+id changes with the label, so this button, whose label changes, gets its
+own: `UiAction.secondary("premium-only", …)`. The list's rows carry ids
+from the data (`"customer-" + c.id()`), never from a counter or a loop
+index, so a removed customer is a `REMOVE` and not a shifted list. Two nodes
+with the same id fail the render with an error naming it.
 
 :::warning `render` runs twice per event
-`render` runs once with the old state, to find the listener that was clicked,
-and once after the handler. Make it cheap and free of side effects: read,
-don't write, and send no mail from it.
+`render` runs once with the stored model, to find the listener that was
+clicked, and once after the listener. Make it cheap and free of side
+effects: it reads the model, loads nothing, and sends no mail.
 :::
 
 ## 2. A form
 
 Declare the fields once, as constants: a name (the field's id and form name),
 a label, a kind, and how to read the value from a `Customer`. A
-`FormBinding` groups them.
+`FormBinding` groups them; `ofRecord` names the record they belong to, so
+the binding can build one.
 
 ```java
 static final FormField<Customer, String> NAME = FormField.text("name", "Name", Customer::name).required();
 static final FormField<Customer, String> EMAIL = FormField.text("email", "E-mail", Customer::email).required();
 static final FormField<Customer, BigDecimal> CREDIT_LIMIT =
         FormField.decimal("creditLimit", "Credit limit", Customer::creditLimit);
-static final FormBinding<Customer> FORM = FormBinding.of(NAME, EMAIL, CREDIT_LIMIT);
+static final FormBinding<Customer> FORM = FormBinding.ofRecord(Customer.class, NAME, EMAIL, CREDIT_LIMIT);
+```
 
-public static class State {
-    FormState form = FORM.stateOf(null);
+The form shows an object of the model. Here it is a draft of the new
+customer:
+
+```java
+public static class Model {
+    List<Customer> customers;
+    Customer draft = Customer.blank();
 }
 ```
 
-The `FormState` in the state is what the form shows: the input as last sent
-and the messages. `FORM.stateOf(customer)` fills it from an object;
-`stateOf(null)` gives empty fields. In `render`, `form(...)` builds the
-`UiForm`, and the save handler calls `submit`:
+`form(FORM, model.draft)` builds the `UiForm` showing the draft, and the
+*Create* listener reads it back:
 
 ```java
-UiForm form = form("new-customer", FORM, s.form)
-        .action(on(UiAction.primary("create", "Create")).click(e ->
-                FORM.submit(e, s.form).ifPresent(v -> {
-                    customers.save(new Customer(UUID.randomUUID(),
-                            v.get(NAME), v.get(EMAIL), "standard", v.get(CREDIT_LIMIT)));
-                    s.form = FORM.stateOf(null);
+UiForm form = form(FORM, model.draft)
+        .action(on(UiAction.primary("Create")).click(e ->
+                FORM.writeRecordIfValid(e, model.draft).ifPresent(customer -> {
+                    customers.save(customer.withId(UUID.randomUUID()));
+                    model.draft = Customer.blank();
+                    load(model);
                     toast(UiToast.success("Customer created."));
                 })));
 ```
 
-`submit` reads the fields from the event, converts them and checks the rules.
-When everything passes it returns the typed values, and `v.get(CREDIT_LIMIT)`
-is a `BigDecimal`. Otherwise it returns empty and leaves the messages in
-`s.form`. `submit` never writes into your object: build a record from the
-values, as above, or call a bean's setters — or let the binding write them
-([step 9](#9-two-way-binding)). A form over a JavaBean looks the same, with
-getter references:
+`writeRecordIfValid` reads the fields from the event, converts them and
+checks the rules. When everything passes it returns a new `Customer` built
+from the values, taking what has no field (the id, the tier) from the draft.
+Otherwise it returns empty, and the form shows the messages next to what the
+user typed — text that is no number stays in the field as typed. You keep no
+form state of your own for that: the framework keeps the input that did not
+reach the object yet, with the page.
+
+**A valid submit drops that input.** The form then shows its object again.
+So write what the user entered into the model when it is valid — here the
+listener saves it and puts a fresh draft there, and the form empties. A
+listener that saved without changing `model.draft` would show the old draft
+again.
+
+With the values in hand instead of a record, `submit` returns them typed:
 
 ```java
-static final FormField<CustomerBean, String> NAME = FormField.text("name", "Name", CustomerBean::getName).required();
-static final FormField<CustomerBean, BigDecimal> CREDIT_LIMIT =
-        FormField.decimal("creditLimit", "Credit limit", CustomerBean::getCreditLimit);
-static final FormBinding<CustomerBean> FORM = FormBinding.of(NAME, CREDIT_LIMIT);
-
-void apply(FormValues v) {
-    setName(v.get(NAME));
-    setCreditLimit(v.get(CREDIT_LIMIT));
-}
+FORM.submit(e).ifPresent(v -> customers.save(new Customer(UUID.randomUUID(),
+        v.get(NAME), v.get(EMAIL), "standard", v.get(CREDIT_LIMIT))));
 ```
 
-`toast(...)` is an intent for this one answer, not a return value. Clearing
-the form is assigning a fresh `FormState`. No hidden fields, and no reading
-of request parameters.
+`v.get(CREDIT_LIMIT)` is a `BigDecimal`. `toast(...)` is an intent for this
+one answer, not a return value. The form's id is the draft's place in the
+model, `draft`; the fields are `name`, `email` and `creditLimit`; the button
+is `create-action`, so its event posts to `/sui/s/<instance id>/create-action/click`.
+No hidden fields, and no reading of request parameters.
 
 ## 3. Form errors
 
@@ -230,8 +254,7 @@ public static final FormField<Customer, BigDecimal> CREDIT_LIMIT =
 
 Rules that look at several fields go on the binding. They run once every
 field is valid. With a field, the message goes under that field; without
-one, it goes above the form. (`ofRecord` names the record the fields belong
-to, so the binding can also build one — [step 9](#9-two-way-binding).)
+one, it goes above the form.
 
 ```java
 public static final FormBinding<Customer> FORM = FormBinding.ofRecord(Customer.class, NAME, EMAIL, TIER, CREDIT_LIMIT)
@@ -262,178 +285,163 @@ limit is fine for a standard customer. Each field shows its first failing
 rule.
 
 Some errors only the application can know, after a valid submit. A
-duplicate e-mail address is one: put the message into the form state
-yourself and leave the dialog open:
+duplicate e-mail address is one: put the message on the form with the same
+event, and return without changing the model:
 
 ```java
-if (customers.emailTaken(v.get(EMAIL), s.customerId)) {
-    s.form.fieldError(EMAIL, "Another customer has this e-mail address.");
-    return;
-}
+FORM.writeRecordIfValid(e, model.draft).ifPresent(customer -> {
+    if (customers.emailTaken(customer.email(), null)) {
+        FORM.fieldError(e, EMAIL, "Another customer has this e-mail address.");
+        return;
+    }
 ```
 
-The next `submit` clears all messages and checks again. For a message
-that belongs to no single field, use `s.form.formError(...)`.
+The form keeps what was typed and shows the message under *E-mail*. The next
+submit clears all messages and checks again. For a message that belongs to
+no single field, use `FORM.formError(e, ...)`.
 
 ## 4. A dialog
 
-A dialog is state, too. The state holds the dialog's form state, and
-`null` means closed. `render` declares the dialog with `dialog(...)` when
-the state says it is open:
+A dialog is model, too. The model holds the customer in the dialog, and
+`null` means closed:
 
 ```java
-public static class State {
-    FormState newCustomer;     // null = dialog closed
+public static class Model {
+    List<Customer> customers;
+    /** The customer in the dialog; {@code null} = closed. */
+    Customer editing;
 }
 ```
+
+`dialog(title, content)` declares it; it is open while it has content:
 
 ```java
 @Override
-protected UiNode render(State s) {
-    if (s.newCustomer != null) dialog(newCustomerDialog(s));
-
+protected UiNode render(Model model) {
     UiStack list = UiStack.of("customer-list");
-    customers.all().forEach(c -> list.child(UiText.of("customer-" + c.id(), c.name() + " · " + c.email())));
-    return UiStack.of("customers-page")
-            .child(on(UiAction.primary("new", "New customer"))
-                    .click(e -> s.newCustomer = FORM.stateOf(null).input(TIER, "standard")))
-            .child(list);
+    model.customers.forEach(c -> list.child(UiText.of("customer-" + c.id(), c.name() + " · " + c.email())));
+    return UiStack.of(
+            on(UiAction.primary("New customer")).click(e -> model.editing = Customer.blank()),
+            list,
+            on(dialog("New customer", model.editing == null ? null : newCustomerForm(model)))
+                    .close(e -> model.editing = null));
 }
 
-private UiDialog newCustomerDialog(State s) {
-    UiForm form = form("new-customer", FORM, s.newCustomer)
-            .action(on(UiAction.primary("create", "Create"))
-                    .click(e -> FORM.submit(e, s.newCustomer).ifPresent(v -> create(s, v))))
-            .action(on(UiAction.secondary("cancel", "Cancel"))
-                    .click(e -> s.newCustomer = null));
-    return on(UiDialog.withId("new-customer-dialog", "New customer", form))
-            .close(e -> s.newCustomer = null);
+private UiForm newCustomerForm(Model model) {
+    return form(FORM, model.editing)
+            .action(on(UiAction.primary("Create")).click(e ->
+                    FORM.writeRecordIfValid(e, model.editing).ifPresent(customer -> create(model, customer))))
+            .action(on(UiAction.secondary("Cancel")).click(e -> model.editing = null));
+}
+
+private void create(Model model, Customer customer) {
+    customers.save(customer.withId(UUID.randomUUID()));
+    model.editing = null;
+    load(model);
+    toast(UiToast.success("Customer created."));
 }
 ```
 
-*New customer* sets the field, and the answer is an `APPEND` of the dialog.
-*Cancel* clears it, and the answer is a `REMOVE`. What was typed is gone
-with the form state. A valid *Create* saves and clears the field, and the
-answer removes the dialog and appends the new customer to the list. An
-invalid one keeps the dialog open, with the messages from step 3 in it.
-`FormState.input(TIER, "standard")` pre-selects a value in a fresh form,
-spelled as the field spells it.
+*New customer* puts a blank customer into the model, and the answer adds the
+dialog — with *Standard* already selected, because `Customer.blank()` says
+so. *Cancel* clears the field, and the answer is a `REMOVE` of the dialog;
+what was typed is gone with it. A valid *Create* saves, clears the field and
+reloads the list, and the answer removes the dialog and appends the new
+customer. An invalid one keeps the dialog open, with the messages from
+step 3 in it.
 
 The ×, a click on the backdrop and Escape are an event like *Cancel*:
-`on(dialog).close(...)` clears the state, and the answer removes the dialog.
-Without JavaScript the × posts the same event. A dialog declared without a
-close listener cannot be closed by the user alone: the × asks, the view
-renders it again, and it stays — so the screen never disagrees with the
-state.
+`on(dialog(...)).close(...)` clears the model, and the answer removes the
+dialog. Without JavaScript the × posts the same event. A dialog declared
+without a close listener cannot be closed by the user alone: the × asks, the
+view renders it again, and it stays — so the screen never disagrees with the
+model. The dialog's id comes from its title, `new-customer-dialog`.
 
 There is no `dialog.open()` because nothing has to be remembered besides the
-state. A reload of the page shows the dialog again with the same input, and
-another node of a cluster renders the same dialog from the same state.
+model. A reload of the page shows the dialog again with the same input, and
+another node of a cluster renders the same dialog from the same model.
 
 ## 5. Turning the form into a component
 
 The same form should serve "new customer" and "edit customer" and, later,
-be opened from the table. A part with its own state and listeners is a
-`SuiComponent<State>`:
+be opened from the table. A part with its own listeners is a
+`SuiComponent<T>`. Its model is the part of the page's model it shows — here
+simply the `Customer`:
 
 ```java
-public class CustomerForm extends SuiComponent<CustomerForm.State> {
+/** The customer form as a component: shows the customer it is given, tells its page when it was saved or cancelled. */
+public class CustomerEditor extends SuiComponent<Customer> {
 
-    public static class State {
-        UUID customerId;          // null = a new customer
-        FormState form;
-
-        public static State forNewCustomer() {
-            State s = new State();
-            s.form = FORM.stateOf(null).input(TIER, "standard");
-            return s;
-        }
-
-        public static State forCustomer(Customer customer) {
-            State s = new State();
-            s.customerId = customer.id();
-            s.form = FORM.stateOf(customer);
-            return s;
-        }
-
-        boolean isNew() {
-            return customerId == null;
-        }
-    }
+    final Event<Customer> saved = event();
+    final Event<Customer> cancelled = event();
 
     private final CustomerRepository customers;
-    private Runnable saved = () -> { };
-    private Runnable cancelled = () -> { };
 
-    public CustomerForm(CustomerRepository customers) {
+    public CustomerEditor(CustomerRepository customers) {
         this.customers = customers;
     }
 
-    public CustomerForm onSaved(Runnable listener) {
-        this.saved = listener;
-        return this;
-    }
-
-    public CustomerForm onCancelled(Runnable listener) {
-        this.cancelled = listener;
-        return this;
-    }
-
     @Override
-    protected UiNode render(State s) {
-        return form("form", FORM, s.form)
-                .action(on(UiAction.primary(id("save"), s.isNew() ? "Create" : "Save"))
-                        .click(e -> FORM.submit(e, s.form).ifPresent(v -> save(s, v))))
-                .action(on(UiAction.secondary(id("cancel"), "Cancel"))
-                        .click(e -> cancelled.run()));
+    protected UiNode render(Customer customer) {
+        return form(FORM, customer)
+                .action(on(UiAction.primary(customer.id() == null ? "Create" : "Save")).click(e ->
+                        FORM.writeRecordIfValid(e, customer).ifPresent(changed -> save(e, changed))))
+                .action(on(UiAction.secondary("Cancel")).click(e -> cancelled.fire(customer)));
     }
 
-    private void save(State s, FormValues v) {
-        if (customers.emailTaken(v.get(EMAIL), s.customerId)) {
-            s.form.fieldError(EMAIL, "Another customer has this e-mail address.");
+    private void save(UiEvent e, Customer changed) {
+        if (customers.emailTaken(changed.email(), changed.id())) {
+            FORM.fieldError(e, EMAIL, "Another customer has this e-mail address.");
             return;
         }
-        UUID id = s.isNew() ? UUID.randomUUID() : s.customerId;
-        customers.save(new Customer(id, v.get(NAME), v.get(EMAIL), v.get(TIER), v.get(CREDIT_LIMIT)));
-        toast(UiToast.success(s.isNew() ? "Customer created." : "Customer saved."));
-        saved.run();
+        saved.fire(changed);
     }
 }
 ```
 
-The view keeps the component's state as a field of its own and places it
-with `child(name, state, component)`:
+The page keeps the component in a field, listens to its events in its
+constructor, and places it with `of(...)`:
 
 ```java
-private UiDialog editorDialog(State s) {
-    UiNode form = child("editor", s.editor, new CustomerForm(customers)
-            .onSaved(() -> s.editor = null)
-            .onCancelled(() -> s.editor = null));
-    return on(UiDialog.withId("customer-dialog", s.editor.isNew() ? "New customer" : "Edit customer", form))
-            .close(e -> s.editor = null);
+private final CustomerRepository customers;
+private final CustomerEditor editor;
+
+public CustomersPage(CustomerRepository customers) {
+    this.customers = customers;
+    this.editor = new CustomerEditor(customers);
+    on(editor.saved, (model, customer) -> {
+        save(customer.id() == null ? customer.withId(UUID.randomUUID()) : customer);
+        model.editing = null;
+        reload(model);
+    });
+    on(editor.cancelled, (model, customer) -> model.editing = null);
 }
 ```
 
-- **One state tree.** `s.editor` is a `CustomerForm.State` in the view's
-  `State`. The view creates it (`forNewCustomer()` or `forCustomer(c)`),
-  and setting it to `null` removes the component and closes the dialog.
-- **Ids.** `child("editor", …)` gives the component the namespace `editor`.
-  `id("save")` becomes `editor.save`, and the fields become `editor.name`,
-  `editor.email` and so on. The component's handlers still read them by the
-  local name, so `FORM.submit(e, s.form)` works unchanged.
-- **Upwards** by plain callbacks. The component is made new in every
-  render, so the parent sets `onSaved`/`onCancelled` right there. A callback
-  that changes the parent's state shows in the same answer.
+```java
+on(dialog(model.editing != null && model.editing.id() == null ? "New customer" : "Edit customer",
+        editor.of(model.editing))).close(e -> model.editing = null));
+```
+
+- **Down: the model part.** `editor.of(model.editing)` renders the component
+  with the page's `editing` customer. `of(null)` renders nothing, so the
+  dialog is closed while `editing` is `null`. *All fields* in the table
+  (step 6) puts an existing customer there, and the same component edits it.
+- **Up: events.** `final Event<Customer> saved = event();` declares one;
+  `saved.fire(changed)` in a listener of the component calls the page's
+  `on(editor.saved, …)` with the page's model, in the same event. A change
+  the page makes there shows in the same answer.
+- **Ids from the model path.** The component sits at `editing` in the page's
+  model, so its ids get that prefix: the form is `editing.form`, the fields
+  `editing.name`, `editing.email`, …, the buttons `editing.create-action` and
+  `editing.cancel-action`, and the dialog `editing-dialog`. The component's
+  listeners still read the fields by their own names, so
+  `FORM.writeRecordIfValid(e, customer)` works unchanged. Two mounts of one
+  component at two places of the model never clash.
 
 [Components: wiring parent and child](./stateful-components.md) explains
-these wires one by one, with nested children and lists of children.
-
-:::warning In a component, every id goes through `id(...)`
-Node ids, dialog ids and `payload(...)` targets all go through `id(...)`.
-`form(...)` and `table(...)` do it for their fields and columns. A listener
-bound to an id that did not come from `id(...)` is refused with an error
-naming it. That is what lets the same component sit on a page twice.
-:::
+these wires one by one, with nested children, lists of children, and how the
+path is found.
 
 ## 6. A table
 
@@ -453,84 +461,104 @@ static final TableBinding<Customer> CUSTOMER_TABLE = TableBinding.of(c -> c.id()
         .pageSize(5);
 ```
 
-The state gets a `TableState` with the page, the sort and the row being
-edited:
+The model gets a `TableState` with the page, the sort and the row being
+edited, and the page of rows the table shows:
 
 ```java
-public static class State {
+public static class Model {
     String tab = "tab-list";
     TableState table = new TableState();
-    CustomerForm.State editor;     // null = dialog closed
+    TablePage<Customer> customers;
+    long premium;
+    /** The customer in the dialog; {@code null} = closed. */
+    Customer editing;
 }
 ```
 
-In `render`, `table(...)` takes a data source that loads **one page**:
-`(offset, limit, sort)` in, the items and the total out.
+`CUSTOMER_TABLE.load(state, source)` loads the page the state asks for: the
+source gets `(offset, limit, sort)` and returns the items and the total.
+`initialModel` calls it through `reload`, and so does every listener that
+changes the rows:
 
 ```java
-private UiNode customerTable(State s) {
-    BoundTable table = table("customers", CUSTOMER_TABLE, s.table, (offset, limit, sort) ->
-                    new TableDataSource.Page<>(customers.find(sort, offset, limit), customers.count()))
-            .onRowSave((rowId, v) -> saveRow(s, rowId, v));
-    table.table().setTitle("Customers (" + table.total() + ")");
-    table.table()
-            .action(on(UiAction.primary("new", "New customer"))
-                    .click(e -> s.editor = CustomerForm.State.forNewCustomer()))
-            .rowAction(onRow(UiAction.secondary("all-fields", "All fields")).click(e ->
-                    customers.byId(UUID.fromString(e.rowId()))
-                            .ifPresent(c -> s.editor = CustomerForm.State.forCustomer(c))))
-            .rowAction(onRow(UiAction.danger("delete", "Delete").confirm("Delete this customer?")).click(e -> {
+@Override
+protected Model initialModel(RouteParams params) {
+    Model model = new Model();
+    model.tab = params.query("tab", "tab-list");
+    reload(model);
+    return model;
+}
+```
+
+```java
+private void reload(Model model) {
+    model.customers = CUSTOMER_TABLE.load(model.table, (offset, limit, sort) ->
+            new TablePage<>(customers.find(sort, offset, limit), customers.count()));
+    model.premium = customers.countPremium();
+}
+```
+
+In `render`, `table(...)` shows the rows of the model. It takes `reload` for
+its own listeners, and a handler for a row's *Save*:
+
+```java
+private UiNode customerTable(Model model) {
+    return table(CUSTOMER_TABLE, model.table, model.customers, () -> reload(model), this::saveRow)
+            .title("Customers (" + model.customers.total() + ")")
+            .action(on(UiAction.primary("New customer")).click(e -> model.editing = Customer.blank()))
+            .rowAction(onRow(UiAction.secondary("All fields")).click(e ->
+                    model.editing = customers.byId(UUID.fromString(e.rowId())).orElse(null)))
+            .rowAction(onRow(UiAction.danger("Delete").confirm("Delete this customer?")).click(e -> {
                 customers.delete(UUID.fromString(e.rowId()));
                 toast(UiToast.success("Customer deleted."));
+                reload(model);
             }));
-    return table.node();
 }
 ```
 
 What you get without writing it:
 
-- **Sorting.** A click on a sortable header sets the sort in `s.table`, goes
-  back to page 1, and shows the marker. The source gets a `TableSort`
-  (`sort.column()` is the column's name, `sort.descending()`), or `null`
-  while unsorted. In SQL, map the column name to an `ORDER BY` you allow.
+- **Sorting.** A click on a sortable header sets the sort in `model.table`,
+  goes back to page 1, calls `reload`, and shows the marker. The source gets
+  a `TableSort` (`sort.column()` is the column's name, `sort.descending()`),
+  or `null` while unsorted. In SQL, map the column name to an `ORDER BY` you
+  allow.
 - **Paging.** With more than five customers, the pagination footer appears,
-  bound to `s.table`. Call `.loadMore()` on the binding instead, and a
-  *Load more* button adds the next five rows, with a patch that only
-  appends them.
+  bound to `model.table`. Call `.loadMore()` on the binding instead, and a
+  *Load more* button (`table-more`) adds the next five rows, with a patch
+  that only appends them.
 - **Row actions.** `onRow(action).click(...)` binds one listener for all
   rows. `e.rowId()` says which row. *All fields* opens the step 5 dialog
   for that customer, so the component now serves "new" and "edit".
 - **Editing in the row.** The editable columns add an *Edit* button per
   row. It turns that row's editable cells into the fields, with *Save* and
   *Cancel*. Errors show in the cell with the input kept. A valid *Save*
-  calls `onRowSave` with the row id and the typed values:
+  calls the handler with the row and the typed values, then `reload`:
 
 ```java
-private void saveRow(State s, String rowId, FormValues v) {
-    UUID id = UUID.fromString(rowId);
-    if (customers.emailTaken(v.get(EMAIL), id)) {
-        s.table.rowForm().fieldError(EMAIL, "Another customer has this e-mail address.");
+private void saveRow(EditedRow row, FormValues values) {
+    UUID id = UUID.fromString(row.id());
+    if (customers.emailTaken(values.get(EMAIL), id)) {
+        row.fieldError(EMAIL.name(), "Another customer has this e-mail address.");
         return;
     }
-    if (customers.byId(id).isEmpty()) {
-        toast(UiToast.warn("This customer was deleted meanwhile."));
-        return;
-    }
-    customers.save(new Customer(id, v.get(NAME), v.get(EMAIL), v.get(TIER), v.get(CREDIT_LIMIT)));
-    toast(UiToast.success("Customer saved."));
+    customers.byId(id).ifPresentOrElse(
+            customer -> save(FORM.writeRecord(values, customer)),
+            () -> toast(UiToast.warn("This customer was deleted meanwhile.")));
 }
 ```
 
-A message put into `s.table.rowForm()` keeps the row in edit mode, just like
+A message put on the `EditedRow` keeps the row in edit mode, just like
 `fieldError` in the dialog. After a valid save, the answer is one `MERGE` of
-that row.
+that row. The table's id is the place of its `TableState` in the model,
+`table`; its buttons are `table-edit`, `table-save` and `table-cancel`, the
+fields of the edited row `table.name`, `table.email`, …. The row actions are
+`all-fields-action` and `delete-action`, posted with `?row=<row id>`.
 
-:::warning Never put the rows into the state
-The state holds the page, the sort and the row being edited, never the
-customers. The source is asked again in every render, twice per event (see
-step 1). It loads one page, so it stays cheap, and the table always shows
-what the database says.
-:::
+Every listener that changes the customers ends with `reload(model)`: the
+editor's `saved` (step 5), *Delete*, and — called by the table — a row's
+*Save*. A click that changes nothing of the rows, like *All fields*, loads
+nothing.
 
 Two things to know. **The form's rules apply in a row** through
 `editWith(FORM)`: *Standard, limit 20000* is refused in the row as in the
@@ -542,43 +570,40 @@ JavaScript, sorting, paging and *Load more* work, but editing does not.
 
 ## 7. Tab state
 
-"Tabs" means two things here, and both are state.
+"Tabs" means two things here, and both are model.
 
 ### a. Tabs inside the page
 
 The core has a tab element: `UiSection` with one `UiSectionEntry` per tab
 (see [Section](./elements/section.md)). The browser switches panels by itself,
 with every panel in the page. To make the selected tab survive a reload,
-keep it in the state, record it with a listener on each tab, and render
+keep it in the model, record it with a listener on each tab, and render
 `initialSection` from it:
 
 ```java
-UiSection tabs = UiSection.of("customer-tabs", null).initialSection(s.tab)
-        .section(on(UiSectionEntry.of("tab-list", "Customers", customerTable(s)))
-                .click(e -> s.tab = "tab-list"))
-        .section(on(UiSectionEntry.of("tab-summary", "Summary", summary()))
-                .click(e -> s.tab = "tab-summary"));
-return UiStack.of("customers-page").child(tabs);
+UiSection tabs = UiSection.of("customer-tabs", null).initialSection(model.tab)
+        .section(on(UiSectionEntry.of("tab-list", "Customers", customerTable(model)))
+                .click(e -> model.tab = "tab-list"))
+        .section(on(UiSectionEntry.of("tab-summary", "Summary", summary(model)))
+                .click(e -> model.tab = "tab-summary"));
 ```
 
 The panel switches at once in the browser. The click also tells the view,
 and the answer is a single `MERGE` of `initialSection`. Because every panel is
 rendered on every render, nothing in a hidden tab is lost by switching: the
-table keeps its sort and page in `s.table` while *Summary* is shown, and an
-input typed in a hidden panel is still there. `initialState` can read the
-tab from the address, so `/customers?tab=tab-summary` opens on the summary:
+table keeps its sort and page in `model.table` while *Summary* is shown. The
+summary reads its numbers from the model, which `reload` filled:
 
 ```java
-@Override
-protected State initialState(RouteParams params) {
-    State s = new State();
-    s.tab = params.query("tab", "tab-list");
-    return s;
+private static UiNode summary(Model model) {
+    return UiStack.of(
+            UiText.of(model.customers.total() + " customers"),
+            UiText.of(model.premium + " of them premium"));
 }
 ```
 
-`section(entry)` takes a ready-made entry — here one with a listener — in the
-same chain as `section(id, title, content)`.
+`initialModel` (step 6) reads the tab from the address, so
+`/customers?tab=tab-summary` opens on the summary.
 
 ### b. Browser tabs
 
@@ -588,11 +613,11 @@ that instance:
 
 - **A reload keeps everything**: the tab, the sort, an open dialog with what
   was typed in it.
-- **Two tabs never share state.** A second tab on `/customers` gets a new
+- **Two tabs never share a model.** A second tab on `/customers` gets a new
   `_v`. An instance is bound to its owner, so the same address in another
   browser opens a fresh instance.
 - **With the state in the client** (step 8), the address stays
-  `/customers`, and a reload starts again from `initialState`.
+  `/customers`, and a reload starts again from `initialModel`.
 
 A change made in one tab reaches the others through **push**. The view
 declares what it shows in `render`:
@@ -606,15 +631,25 @@ and the application announces changes, here whenever the repository
 saves or deletes (from step 1):
 
 ```java
-customers.onChange(() -> views.publish(CustomersView.TOPIC));
+customers.onChange(() -> views.publish(CustomersPage.TOPIC));
 ```
 
-`publish` tells every open page that subscribed to `"customers"` to fetch a
-fresh render, over a stream the SPA opens by itself. The page then gets the
-usual patch: a deleted customer is a `REMOVE` of its row, and the counts in
-*Summary* change with a `MERGE`. With the state on the server, what a user is
-typing in another field survives the refresh. See [Push](./stateful-views.md#push)
-for the details and limits.
+`publish` tells every open page that subscribed to `"customers"` to fetch
+itself again, over a stream the SPA opens by itself. Since the rows are in
+the model, the page says how to load them anew: `refresh` runs before that
+render, and on a reload of the page, too.
+
+```java
+@Override
+protected void refresh(Model model) {
+    reload(model);
+}
+```
+
+The page then gets the usual patch: a deleted customer is a `REMOVE` of its
+row, and the counts in *Summary* change with a `MERGE`. With the state on
+the server, what a user is typing in another field survives the refresh. See
+[Push](./stateful-views.md#push) for the details and limits.
 
 ## 8. Where the state lives
 
@@ -625,42 +660,87 @@ return new SuiViewEndpoint(SuiViewSettings.defaults()
                 .withStateLocation(SuiViewSettings.StateLocation.CLIENT)
                 .withClientStateKey(key),                 // ≥ 32 random bytes, the same on every node
         new InMemoryViewStateStore(), new ObjectMapper())
-        .register(() -> new CustomersView(customers));
+        .register(() -> new CustomersPage(customers));
 ```
 
 | | `SERVER` (default) | `CLIENT` |
 |---|---|---|
 | Kept in | a `ViewStateStore` on the server; the browser holds the id | a signed packet the browser sends back with every event |
-| Reload | keeps the state | starts from `initialState` |
+| Reload | keeps the model | starts from `initialModel` |
 | Without JavaScript | works | does not |
 | Cluster | needs a shared store | needs only the same key on every node |
 | Push refresh | a patch; typed input survives | the whole page; unsent input is lost |
 | Size | no cap | 4096 bytes encoded, more is an error |
 
-Pick `CLIENT` for small states and many users. Stay on `SERVER` when a reload
-must keep the page, when pages get pushed to while people type, or when
-no-JS browsers matter. This page's state is a tab name, a `TableState` and,
-while the dialog is open, a form, so its packet is a few hundred bytes.
+What is kept is the model as JSON, and the input of forms that did not
+reach their object yet. This page's model is a tab name, a `TableState`,
+five customers, two counts and, while the dialog is open, one customer: as
+a client packet, about 700 bytes.
+
+**When the rows get too many for the packet**, the error says what to do:
+*mark the model's fields with loaded data transient and fill them in
+beforeRender, keep fewer rows in it, or keep the state on the server.* A
+`transient` field is not stored; `beforeRender` fills it before every
+render. The listeners then only change the choice, and nothing calls
+`reload`:
+
+```java
+public static class Model {
+    TableState table = new TableState();
+    transient TablePage<Customer> customers;
+}
+
+@Override
+protected Model initialModel(RouteParams params) {
+    return new Model();
+}
+
+@Override
+protected void beforeRender(Model model) {
+    model.customers = CUSTOMER_TABLE.load(model.table, (offset, limit, sort) ->
+            new TablePage<>(customers.find(sort, offset, limit), customers.count()));
+}
+
+@Override
+protected UiNode render(Model model) {
+    subscribe(TOPIC);
+    return table(CUSTOMER_TABLE, model.table, model.customers)
+            .title("Customers (" + model.customers.total() + ")");
+}
+```
+
+The price is the loading: an event renders twice (step 1), and each render
+reads the rows. How often the data source is asked, the same in both state
+locations:
+
+| | open | click that changes no rows | sort | push refresh |
+|---|---|---|---|---|
+| rows stored in the model, loaded by the listeners | 1 | 0 | 1 | 1 |
+| rows `transient`, read in `beforeRender` | 1 | 2 | 2 | 2 |
+
+So keep the rows in the model, and switch a field to `transient` when the
+packet or the store gets too big for it. With `transient` rows and the state
+in the client, a change of the data answers with the whole page.
 
 :::danger Nothing secret in the state
 The client packet is signed, not encrypted. The user can read every field
-of the state (but not change it). Keep ids and choices there, never
-passwords, tokens or data the user must not see.
+of the model (but not change it). Keep ids, choices and what the page shows
+anyway there, never passwords, tokens or data the user must not see.
 :::
 
 More in [Where the state lives](./stateful-views.md#where-the-state-lives).
 
 ## 9. Two-way binding
 
-So far the form reads the object and `submit` hands back values. The binding
-can also write them into the object. Give each field a setter next to its
-getter, here on a JavaBean:
+So far the forms showed records, and a valid submit built a new one. A
+binding can also write into a bean. Give each field a setter next to its
+getter:
 
 ```java
 public class CustomerBean {
 
-    private String name;
-    private String email;
+    private String name = "";
+    private String email = "";
     private BigDecimal creditLimit;
 
     public String getName() { return name; }
@@ -682,54 +762,41 @@ static final FormField<CustomerBean, BigDecimal> CREDIT_LIMIT = FormField.decima
 static final FormBinding<CustomerBean> FORM = FormBinding.of(NAME, EMAIL, CREDIT_LIMIT).validateOnChange();
 ```
 
-The bean can live in the state, next to its `FormState`. Pass it to `form`,
-and the fields show the bean — except after a failed check, when they show
-what was typed and the messages:
+The bean lives in the model, and the form shows it:
 
 ```java
-public static class State {
+public static class Model {
     CustomerBean customer = new CustomerBean();
-    FormState form = new FormState();
 }
 ```
 
 ```java
-return UiStack.of("customer-page")
-        .child(UiText.of("summary", s.customer.getName() + " · " + s.customer.getEmail()))
-        .child(form("customer", FORM, s.form, s.customer)
-                .action(on(UiAction.primary("save", "Save")).click(e -> {
-                    if (FORM.writeBeanIfValid(e, s.form, s.customer)) {
+return UiStack.of(
+        UiText.of("summary", model.customer.getName() + " · " + model.customer.getEmail()),
+        form(FORM, model.customer)
+                .action(on(UiAction.primary("Save")).click(e -> {
+                    if (FORM.writeBeanIfValid(e, model.customer)) {
                         toast(UiToast.success("Customer saved."));
                     }
                 })));
 ```
 
 - **`writeBeanIfValid`** checks every field and every rule first and writes
-  only when all pass. On a failure the bean is untouched and `s.form` has
-  the messages. `writeBean(values, bean)` writes values you already have.
+  only when all pass. On a failure the bean is untouched, and the form shows
+  the messages next to what was typed. `writeBean(values, bean)` writes
+  values you already have.
 - **`validateOnChange()`** checks a field as the user leaves it (in the SPA).
-  The browser sends that one field; a valid value goes straight into the
-  bean, so the summary above follows, and the answer patches that field and
-  the summary only. Rules across fields wait for *Save*.
+  The browser sends that one field, to `/sui/s/<instance id>/email/change`;
+  a valid value goes straight into the bean, so the summary above follows,
+  and the answer patches that field and the summary only. Rules across
+  fields wait for *Save*.
 - A field without a setter is read-only: it is shown, never written.
 
-A record has no setters. `FormBinding.ofRecord(Customer.class, …)` — the
-binding `CustomerFields.FORM` has been one since step 3 — builds a new record
-from the values, taking the components without a field from the existing
-one:
-
-```java
-return form("customer", FORM, s.form)
-        .action(on(UiAction.primary("save", "Save")).click(e ->
-                FORM.writeRecordIfValid(e, s.form, customer).ifPresent(changed -> {
-                    customers.save(changed);
-                    toast(UiToast.success("Customer saved."));
-                })));
-```
-
-`ofRecord` checks the fields against the record's components when the
-binding is declared: a field of the wrong type, or one that can be left
-empty for an `int`, fails at startup, not on the first save.
+A record has no setters: `writeRecordIfValid` (since step 2) builds a new
+one, and the listener puts it into the model. `ofRecord` checks the fields
+against the record's components when the binding is declared: a field of the
+wrong type, or one that can be left empty for an `int`, fails at startup,
+not on the first save.
 
 ## 10. Bean Validation
 
@@ -745,18 +812,8 @@ the stateful module stays free of the API:
 <!-- plus a provider, e.g. org.hibernate.validator:hibernate-validator -->
 ```
 
-Annotate the customer:
-
-```java
-public record Customer(UUID id,
-                       @NotBlank @Size(min = 2, max = 60) String name,
-                       @NotBlank @Email String email,
-                       @NotBlank String tier,
-                       @Min(0) @Max(100000) BigDecimal creditLimit) {
-}
-```
-
-and bind the form to the class. The fields carry no rules of their own:
+The customer is annotated since the start. Bind the form to the class; the
+fields carry no rules of their own:
 
 ```java
 static final Validator VALIDATOR = Validation.byDefaultProvider().configure()
@@ -771,10 +828,10 @@ public static final FormField<Customer, BigDecimal> CREDIT_LIMIT =
         FormField.decimal("creditLimit", "Credit limit", Customer::creditLimit);
 
 public static final FormBinding<Customer> FORM = BeanValidation.of(VALIDATOR)
-        .bind(Customer.class, FormBinding.of(NAME, EMAIL, TIER, CREDIT_LIMIT));
+        .bind(Customer.class, FormBinding.ofRecord(Customer.class, NAME, EMAIL, TIER, CREDIT_LIMIT));
 ```
 
-The dialog of step 4 works unchanged with this `FORM`. What comes from the
+The editor of step 5 works unchanged with this `FORM`. What comes from the
 annotations:
 
 | | |
@@ -793,16 +850,7 @@ through `editWith(FORM)` with a bound form.
 
 ## 11. The whole thing
 
-`Customer.java`
-
-```java
-public record Customer(UUID id,
-                       @NotBlank @Size(min = 2, max = 60) String name,
-                       @NotBlank @Email String email,
-                       @NotBlank String tier,
-                       @Min(0) @Max(100000) BigDecimal creditLimit) {
-}
-```
+`Customer.java` is the record from the [top](#tutorial-a-stateful-admin-page).
 
 `CustomerFields.java`
 
@@ -844,13 +892,13 @@ public final class CustomerFields {
 }
 ```
 
-`CustomerForm.java` is the class from [step 5](#5-turning-the-form-into-a-component), unchanged.
+`CustomerEditor.java` is the class from [step 5](#5-turning-the-form-into-a-component), unchanged.
 
-`CustomersView.java`
+`CustomersPage.java`
 
 ```java
 @SuiRoute("/customers")
-public class CustomersView extends SuiView<CustomersView.State> {
+public class CustomersPage extends SuiView<CustomersPage.Model> {
 
     /** What a change to the customers is published as. */
     static final String TOPIC = "customers";
@@ -863,84 +911,95 @@ public class CustomersView extends SuiView<CustomersView.State> {
             .editWith(FORM)
             .pageSize(5);
 
-    public static class State {
+    public static class Model {
         String tab = "tab-list";
         TableState table = new TableState();
-        CustomerForm.State editor;     // null = dialog closed
+        TablePage<Customer> customers;
+        long premium;
+        /** The customer in the dialog; {@code null} = closed. */
+        Customer editing;
     }
 
     private final CustomerRepository customers;
+    private final CustomerEditor editor;
 
-    public CustomersView(CustomerRepository customers) {
+    public CustomersPage(CustomerRepository customers) {
         this.customers = customers;
+        this.editor = new CustomerEditor(customers);
+        on(editor.saved, (model, customer) -> {
+            save(customer.id() == null ? customer.withId(UUID.randomUUID()) : customer);
+            model.editing = null;
+            reload(model);
+        });
+        on(editor.cancelled, (model, customer) -> model.editing = null);
     }
 
     @Override
-    protected State initialState(RouteParams params) {
-        State s = new State();
-        s.tab = params.query("tab", "tab-list");
-        return s;
+    protected Model initialModel(RouteParams params) {
+        Model model = new Model();
+        model.tab = params.query("tab", "tab-list");
+        reload(model);
+        return model;
     }
 
     @Override
-    protected UiNode render(State s) {
+    protected void refresh(Model model) {
+        reload(model);
+    }
+
+    private void reload(Model model) {
+        model.customers = CUSTOMER_TABLE.load(model.table, (offset, limit, sort) ->
+                new TablePage<>(customers.find(sort, offset, limit), customers.count()));
+        model.premium = customers.countPremium();
+    }
+
+    @Override
+    protected UiNode render(Model model) {
         title("Customers");
         subscribe(TOPIC);
-        if (s.editor != null) dialog(editorDialog(s));
-
-        UiSection tabs = UiSection.of("customer-tabs", null).initialSection(s.tab)
-                .section(on(UiSectionEntry.of("tab-list", "Customers", customerTable(s)))
-                        .click(e -> s.tab = "tab-list"))
-                .section(on(UiSectionEntry.of("tab-summary", "Summary", summary()))
-                        .click(e -> s.tab = "tab-summary"));
-        return UiStack.of("customers-page").child(tabs);
+        UiSection tabs = UiSection.of("customer-tabs", null).initialSection(model.tab)
+                .section(on(UiSectionEntry.of("tab-list", "Customers", customerTable(model)))
+                        .click(e -> model.tab = "tab-list"))
+                .section(on(UiSectionEntry.of("tab-summary", "Summary", summary(model)))
+                        .click(e -> model.tab = "tab-summary"));
+        return UiStack.of(tabs,
+                on(dialog(model.editing != null && model.editing.id() == null ? "New customer" : "Edit customer",
+                        editor.of(model.editing))).close(e -> model.editing = null));
     }
 
-    private UiNode customerTable(State s) {
-        BoundTable table = table("customers", CUSTOMER_TABLE, s.table, (offset, limit, sort) ->
-                        new TableDataSource.Page<>(customers.find(sort, offset, limit), customers.count()))
-                .onRowSave((rowId, v) -> saveRow(s, rowId, v));
-        table.table().setTitle("Customers (" + table.total() + ")");
-        table.table()
-                .action(on(UiAction.primary("new", "New customer"))
-                        .click(e -> s.editor = CustomerForm.State.forNewCustomer()))
-                .rowAction(onRow(UiAction.secondary("all-fields", "All fields")).click(e ->
-                        customers.byId(UUID.fromString(e.rowId()))
-                                .ifPresent(c -> s.editor = CustomerForm.State.forCustomer(c))))
-                .rowAction(onRow(UiAction.danger("delete", "Delete").confirm("Delete this customer?")).click(e -> {
+    private UiNode customerTable(Model model) {
+        return table(CUSTOMER_TABLE, model.table, model.customers, () -> reload(model), this::saveRow)
+                .title("Customers (" + model.customers.total() + ")")
+                .action(on(UiAction.primary("New customer")).click(e -> model.editing = Customer.blank()))
+                .rowAction(onRow(UiAction.secondary("All fields")).click(e ->
+                        model.editing = customers.byId(UUID.fromString(e.rowId())).orElse(null)))
+                .rowAction(onRow(UiAction.danger("Delete").confirm("Delete this customer?")).click(e -> {
                     customers.delete(UUID.fromString(e.rowId()));
                     toast(UiToast.success("Customer deleted."));
+                    reload(model);
                 }));
-        return table.node();
     }
 
-    private void saveRow(State s, String rowId, FormValues v) {
-        UUID id = UUID.fromString(rowId);
-        if (customers.emailTaken(v.get(EMAIL), id)) {
-            s.table.rowForm().fieldError(EMAIL, "Another customer has this e-mail address.");
+    private void saveRow(EditedRow row, FormValues values) {
+        UUID id = UUID.fromString(row.id());
+        if (customers.emailTaken(values.get(EMAIL), id)) {
+            row.fieldError(EMAIL.name(), "Another customer has this e-mail address.");
             return;
         }
-        if (customers.byId(id).isEmpty()) {
-            toast(UiToast.warn("This customer was deleted meanwhile."));
-            return;
-        }
-        customers.save(new Customer(id, v.get(NAME), v.get(EMAIL), v.get(TIER), v.get(CREDIT_LIMIT)));
+        customers.byId(id).ifPresentOrElse(
+                customer -> save(FORM.writeRecord(values, customer)),
+                () -> toast(UiToast.warn("This customer was deleted meanwhile.")));
+    }
+
+    private void save(Customer customer) {
+        customers.save(customer);
         toast(UiToast.success("Customer saved."));
     }
 
-    private UiNode summary() {
-        long premium = customers.all().stream().filter(c -> c.tier().equals("premium")).count();
-        return UiStack.of("summary")
-                .child(UiText.of("summary-total", customers.count() + " customers"))
-                .child(UiText.of("summary-premium", premium + " of them premium"));
-    }
-
-    private UiDialog editorDialog(State s) {
-        UiNode form = child("editor", s.editor, new CustomerForm(customers)
-                .onSaved(() -> s.editor = null)
-                .onCancelled(() -> s.editor = null));
-        return on(UiDialog.withId("customer-dialog", s.editor.isNew() ? "New customer" : "Edit customer", form))
-                .close(e -> s.editor = null);
+    private static UiNode summary(Model model) {
+        return UiStack.of(
+                UiText.of(model.customers.total() + " customers"),
+                UiText.of(model.premium + " of them premium"));
     }
 }
 ```
@@ -953,8 +1012,8 @@ public final class CustomersApp {
     public static void main(String[] args) throws Exception {
         var customers = new CustomerRepository();
         var views = new SuiViewEndpoint()
-                .register(() -> new CustomersView(customers));
-        customers.onChange(() -> views.publish(CustomersView.TOPIC));
+                .register(() -> new CustomersPage(customers));
+        customers.onChange(() -> views.publish(CustomersPage.TOPIC));
 
         var router = new UiRouter().add(views);
         try (var server = UiHttpServer.on(router)
@@ -1017,6 +1076,10 @@ public class CustomerRepository {
         return customers.size();
     }
 
+    public synchronized long countPremium() {
+        return customers.values().stream().filter(c -> c.tier().equals("premium")).count();
+    }
+
     public synchronized Optional<Customer> byId(UUID id) {
         return Optional.ofNullable(customers.get(id));
     }
@@ -1064,11 +1127,15 @@ Imports are left out above. Everything comes from `ai.mindconnect.ui.model`,
 - No patch. Each answer is the difference between two renders, computed
   for you.
 - No hidden fields, session attributes or request-parameter parsing.
-  Form input, messages, sort, page, the row being edited, the open dialog
-  and the selected tab are all fields of `State`.
+  The rows, the sort, the page, the row being edited, the open dialog and
+  the selected tab are all fields of `Model`; input that did not pass its
+  checks yet is kept for you.
+- No ids to keep apart. A component's ids follow its place in the model,
+  and buttons are named by their labels.
 - No validation plumbing. The same `FormField`s and rules check the dialog
   and the row, and keep what the user typed.
-- No refresh logic. Another tab's change arrives by `subscribe`/`publish`.
+- No refresh logic beyond `refresh(model)`. Another tab's change arrives by
+  `subscribe`/`publish`.
 
 ### Limits to know
 
@@ -1086,10 +1153,10 @@ From the [reference](./stateful-views.md):
 - **Push** reaches only pages on the same node with the shipped
   `InMemoryPushBus`. There is no push without JavaScript and no polling
   fallback.
-- **The shipped store is in memory.** Instances are lost on restart, and a
-  persistent store (JDBC) is not there yet. Idle instances are dropped after
-  30 minutes; an event on a dropped one reopens the route and says so in a
-  toast.
+- **The in-memory store** loses instances on restart; the file and
+  PostgreSQL stores keep them (see [Stores](./stateful-views.md#stores)).
+  Idle instances are dropped after 30 minutes; an event on a dropped one
+  reopens the route and says so in a toast.
 - **The JavaFX client** does not apply patches to list items or table rows
   yet.
 - **Bean Validation without Expression Language**: the default messages of

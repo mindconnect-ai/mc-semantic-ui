@@ -80,11 +80,11 @@ class SuiComponentWebTest {
     @EnumSource(StateLocation.class)
     void theEventUrlCarriesTheNamespacedId_onlyThatInstanceChanges(StateLocation location) throws Exception {
         var tab = new Tab(location);
-        assertThat(tab.clickUrl("b.inc")).startsWith("/sui/s/").endsWith("/b.inc/click");
-        JsonNode patch = tab.click("b.inc", "{}");
-        assertThat(patch.get("patches")).hasSize(1);
-        assertThat(patch.at("/patches/0/targetId").asText()).isEqualTo("b.count");
-        assertThat(patch.at("/patches/0/attributes/text").asText()).isEqualTo("B 1");
+        assertThat(tab.clickUrl("b.plus-1-action")).startsWith("/sui/s/").endsWith("/b.plus-1-action/click");
+        JsonNode patch = tab.click("b.plus-1-action", "{}");
+        // b's count, and the view's count of changes, which b's event told it.
+        assertThat(patch.get("patches").findValuesAsText("targetId")).containsExactlyInAnyOrder("b.count", "changes");
+        assertThat(patch.toString()).contains("B 1");
     }
 
     @ParameterizedTest
@@ -92,10 +92,10 @@ class SuiComponentWebTest {
     void formValuesTravelUnderNamespacedNamesAndReachTheirOwnInstance(StateLocation location) throws Exception {
         var tab = new Tab(location);
         assertThat(find(tab.page.get("node"), "a.form").at("/fields/0/id").asText()).isEqualTo("a.note");
-        JsonNode a = tab.click("a.save", "{\"a.note\":\"for a\"}");
+        JsonNode a = tab.click("a.save-action", "{\"a.note\":\"for a\"}");
         // Read and shown as typed: no patch (a.note would go back to "" had the value not arrived).
         assertThat(a.get("patches")).isEmpty();
-        JsonNode b = tab.click("b.save", "{\"b.note\":\"for b\"}");
+        JsonNode b = tab.click("b.save-action", "{\"b.note\":\"for b\"}");
         assertThat(b.get("patches")).isEmpty();
     }
 
@@ -103,10 +103,10 @@ class SuiComponentWebTest {
     @EnumSource(StateLocation.class)
     void aComponentsDialogOpensAndClosesOverHttp(StateLocation location) throws Exception {
         var tab = new Tab(location);
-        JsonNode opened = tab.click("details.show", "{}");
+        JsonNode opened = tab.click("details.details-action", "{}");
         assertThat(opened.at("/patches/0/op").asText()).isEqualTo("APPEND");
-        assertThat(opened.at("/patches/0/node/id").asText()).isEqualTo("details.dialog");
-        String hide = find(opened.at("/patches/0/node"), "details.hide").at("/onClick/url").asText();
+        assertThat(opened.at("/patches/0/node/id").asText()).isEqualTo("details.details-dialog");
+        String hide = find(opened.at("/patches/0/node"), "details.close-action").at("/onClick/url").asText();
         HttpResponse<String> closed = tab.send(tab.to(hide).header("Content-Type", "application/json")
                 .header("Accept", "application/json").POST(HttpRequest.BodyPublishers.ofString("{}")));
         assertThat(mapper.readTree(closed.body()).at("/patches/0/op").asText()).isEqualTo("REMOVE");
@@ -115,7 +115,7 @@ class SuiComponentWebTest {
     @Test
     void aNoScriptFormPostReachesTheComponentByItsFieldNames() throws Exception {
         var tab = new Tab(StateLocation.SERVER);
-        HttpResponse<String> r = tab.send(tab.to(tab.clickUrl("a.save"))
+        HttpResponse<String> r = tab.send(tab.to(tab.clickUrl("a.save-action"))
                 .header("Content-Type", "application/x-www-form-urlencoded").header("Accept", "text/html")
                 .POST(HttpRequest.BodyPublishers.ofString("a.note=posted&b.note=other")));
         assertThat(r.statusCode()).isEqualTo(303);

@@ -19,6 +19,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JavaType;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.JsonNodeFactory;
 
 import java.net.URI;
 import java.time.Clock;
@@ -103,6 +104,8 @@ public final class SuiViewEngine {
     public static final String PUSH_CHANNEL_PREFIX = "sui-push-";
 
     private static final int LOCKS = 64;
+    private static final String MODEL = "model";
+    private static final String FORMS = "forms";
 
     private final ObjectMapper pageMapper;
     private final ObjectMapper stateMapper;
@@ -140,7 +143,10 @@ public final class SuiViewEngine {
         // gained a field since an instance was stored should still load.
         this.stateMapper = mapper.copy()
                 .setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.ANY)
-                .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false);
+                .configure(DeserializationFeature.FAIL_ON_UNKNOWN_PROPERTIES, false)
+                // Exact decimals: a model's 19.90 must come back as 19.90, not as the double 19.9.
+                .enable(DeserializationFeature.USE_BIG_DECIMAL_FOR_FLOATS)
+                .setNodeFactory(JsonNodeFactory.withExactBigDecimals(true));
         this.holder = switch (settings.stateLocation()) {
             case SERVER -> new ServerViewStateHolder(store, settings, mapper, clock);
             case CLIENT -> new ClientViewStateHolder(settings, mapper, clock);
@@ -222,11 +228,11 @@ public final class SuiViewEngine {
         SuiView<Object> view = (SuiView<Object>) registered.factory().get();
         ViewContext ctx = context(instance, request);
         view.attach(ctx);
-        Object state = view.initialState(params);
-        SuiView.Rendered rendered = view.doRender(state);
+        Object model = view.newModel(params);
+        SuiView.Rendered rendered = view.doRender(model);
         JsonNode pageJson = pageJson(rendered, ctx);
 
-        instance.setStateJson(writeState(state));
+        instance.setStateJson(writeState(model, view));
         instance.setPageJson(write(pageJson));
         if (!pendingToasts.isEmpty()) instance.setPendingToastsJson(write(pageMapper.valueToTree(pendingToasts)));
         holder.keepNew(instance);
@@ -248,12 +254,15 @@ public final class SuiViewEngine {
         try {
             ViewInstance instance = holder.load(reference, owner);
             Loaded loaded = instantiate(instance, request);
-            SuiView.Rendered rendered = loaded.view.doRender(loaded.state);
+            // Shown again: the data behind the model may have moved on.
+            loaded.view.doRefresh(loaded.model);
+            SuiView.Rendered rendered = loaded.view.doRender(loaded.model);
             JsonNode pageJson = pageJson(rendered, loaded.ctx);
 
             List<UiToast> pending = readToasts(instance.getPendingToastsJson());
             long next = instance.getVersion() + 1;
             instance.setVersion(next);
+            instance.setStateJson(writeState(loaded.model, loaded.view));
             instance.setPageJson(write(pageJson));
             instance.setPendingToastsJson(null);
             holder.keep(instance, next - 1);
@@ -311,18 +320,19 @@ public final class SuiViewEngine {
         Loaded loaded = instantiate(instance, request);
         SuiView<Object> view = loaded.view;
 
-        // Render #1 binds the listeners. Being pure, it is also the page the
-        // client got — unless the data moved on, which the holder can tell.
-        SuiView.Rendered before = view.doRender(loaded.state);
+        // Render #1 binds the listeners. Being a function of the stored model,
+        // it is also the page the client got — which the holder can tell.
+        SuiView.Rendered before = view.doRender(loaded.model);
         JsonNode oldPage = holder.pageShown(instance, () -> pageJson(before, loaded.ctx));
         UiEventHandler handler = before.handler(nodeId, event);
         boolean refresh = PAGE_NODE.equals(nodeId) && REFRESH_EVENT.equals(event);
-        // A refresh changes no state: the second render shows the data as it is now.
-        if (handler == null && refresh) handler = e -> { };
+        // A refresh brings the model up to date with the data behind it.
+        if (handler == null && refresh) handler = e -> view.doRefresh(loaded.model);
         if (handler == null) {
             throw new StatefulException.UnboundEvent(nodeId, event);
         }
-        var uiEvent = new UiEvent(nodeId, event, rowId, payload, attachments, loaded.ctx.principal());
+        var uiEvent = new UiEvent(nodeId, event, rowId, payload, attachments, loaded.ctx.principal())
+                .withForms(view.forms());
         try {
             handler.handle(uiEvent);
         } catch (Exception e) {
@@ -334,12 +344,12 @@ public final class SuiViewEngine {
         oldPage = PageAsTyped.of(oldPage, uiEvent.readValues(), pageMapper);
 
         // Render #2 is what the client should see now.
-        SuiView.Rendered after = view.doRender(loaded.state);
+        SuiView.Rendered after = view.doRender(loaded.model);
         JsonNode newPage = pageJson(after, loaded.ctx);
 
         long expected = instance.getVersion();
         instance.setVersion(expected + 1);
-        instance.setStateJson(writeState(loaded.state));
+        instance.setStateJson(writeState(loaded.model, view));
         instance.setPageJson(write(newPage));
         if (toastDelivery == ToastDelivery.DEFERRED && !intents.toasts().isEmpty()) {
             instance.setPendingToastsJson(write(pageMapper.valueToTree(intents.toasts())));
@@ -412,7 +422,7 @@ public final class SuiViewEngine {
     public PushPage pushPage(UiRequest request, String owner) {
         ViewStateHolder.PushPage page = holder.pushPage(request, owner, instance -> {
             Loaded loaded = instantiate(instance, request);
-            return loaded.view.doRender(loaded.state).topics();
+            return loaded.view.doRender(loaded.model).topics();
         });
         String refreshUrl = settings.eventRoute().url(page.instanceId(), PAGE_NODE, REFRESH_EVENT);
         return new PushPage(page.pageId(), PUSH_CHANNEL_PREFIX + page.pageId(), page.topics(),
@@ -467,7 +477,7 @@ public final class SuiViewEngine {
 
     // ── internals ──────────────────────────────────────────────────────────
 
-    private record Loaded(SuiView<Object> view, Object state, ViewContext ctx) {
+    private record Loaded(SuiView<Object> view, Object model, ViewContext ctx) {
     }
 
     /** The view the instance was made by, with its state; an instance whose route now names another view is gone. */
@@ -480,8 +490,9 @@ public final class SuiViewEngine {
         SuiView<Object> view = (SuiView<Object>) registered.factory().get();
         ViewContext ctx = context(instance, request);
         view.attach(ctx);
-        Object state = readState(instance.getStateJson(), registered.type());
-        return new Loaded(view, state, ctx);
+        JsonNode stored = readTree(instance.getStateJson());
+        view.useForms(new PageForms(readForms(stored.get(FORMS))));
+        return new Loaded(view, readModel(stored.get(MODEL), registered.type()), ctx);
     }
 
     private ViewContext context(ViewInstance instance, UiRequest request) {
@@ -515,7 +526,7 @@ public final class SuiViewEngine {
         if (!rendered.dialogs().isEmpty()) {
             page.setDialogs(new ArrayList<>(rendered.dialogs()));
         }
-        return IdStabilizer.stabilize(pageMapper.valueToTree(page));
+        return PageIds.complete(IdStabilizer.stabilize(pageMapper.valueToTree(page)));
     }
 
     private UiPage toPage(JsonNode json) {
@@ -530,20 +541,48 @@ public final class SuiViewEngine {
         return locks[Math.floorMod(Objects.hashCode(reference), LOCKS)];
     }
 
-    private String writeState(Object state) {
+    /**
+     * The view state as stored: the model — {@code transient} fields left
+     * out — and, when a form keeps input, the forms' part next to it:
+     * {@code {"model":{…},"forms":{"editing.form":{"input":{…},"errors":{…}}}}}.
+     */
+    private String writeState(Object model, SuiView<?> view) {
         try {
+            var state = stateMapper.createObjectNode();
+            state.set(MODEL, stateMapper.valueToTree(model));
+            Map<String, FormState> forms = view.forms().pending();
+            if (!forms.isEmpty()) state.set(FORMS, stateMapper.valueToTree(forms));
             return stateMapper.writeValueAsString(state);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("view state is not JSON-serialisable: " + state.getClass().getName(), e);
+        } catch (JsonProcessingException | IllegalArgumentException e) {
+            throw new IllegalStateException("the model is not JSON-serialisable: " + model.getClass().getName()
+                    + " — mark what should not be stored transient", e);
         }
     }
 
-    private Object readState(String json, Class<?> viewClass) {
+    private JsonNode readTree(String json) {
+        try {
+            return stateMapper.readTree(json);
+        } catch (JsonProcessingException e) {
+            throw new IllegalStateException("stored view state is no JSON", e);
+        }
+    }
+
+    private Object readModel(JsonNode json, Class<?> viewClass) {
         JavaType type = stateMapper.constructType(StateTypes.resolve(viewClass));
         try {
-            return stateMapper.readValue(json, type);
-        } catch (JsonProcessingException e) {
-            throw new IllegalStateException("stored state does not load as " + type, e);
+            return stateMapper.treeToValue(json, type);
+        } catch (JsonProcessingException | IllegalArgumentException e) {
+            throw new IllegalStateException("stored model does not load as " + type, e);
+        }
+    }
+
+    private Map<String, FormState> readForms(JsonNode json) {
+        if (json == null || json.isNull()) return null;
+        try {
+            return stateMapper.treeToValue(json, stateMapper.getTypeFactory()
+                    .constructMapType(LinkedHashMap.class, String.class, FormState.class));
+        } catch (JsonProcessingException | IllegalArgumentException e) {
+            return null; // kept input is a convenience: losing it shows the model's values
         }
     }
 

@@ -13,7 +13,7 @@ participant "Browser\n(event bus)" as B
 == the page opens its stream ==
 B -> E : GET /sui/s/{instance}/push\n(named in the page's activeStreams)
 activate E
-E -> E : check the owner; topics from the\nstored state's render or the signed token
+E -> E : check the owner; topics from the\nstored model's render or the signed token
 E -> K : connect(page id, topics, refresh trigger)
 deactivate E
 K --> B : SSE stream, heartbeat every 20 s
@@ -26,7 +26,7 @@ K -> K : pages whose render declared the topic;\none signal while a refresh is p
 K --> B : event: trigger\nPOST /sui/s/{instance}/sui-page/refresh
 B -> E : POST .../sui-page/refresh\n(through dispatch: request headers, queue)
 activate E
-E -> E : the normal event path:\nrender, no handler, render, diff
+E -> E : the normal event path:\nrender, refresh(model) as the listener,\nrender, diff
 E --> B : UiPatch (empty when nothing shown changed)
 deactivate E
 @enduml

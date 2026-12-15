@@ -50,15 +50,20 @@ class TableRowEditViewTest {
             Comparator<Item> order = sort != null && sort.column().equals("price")
                     ? Comparator.comparing(Item::price) : Comparator.comparing(Item::id);
             if (sort != null && sort.descending()) order = order.reversed();
-            return new TableDataSource.Page<>(items.values().stream().sorted(order).skip(offset).limit(limit).toList(),
+            return new TablePage<>(items.values().stream().sorted(order).skip(offset).limit(limit).toList(),
                     items.size());
         };
     }
 
     record Saved(String rowId, String name, Integer price, Boolean active) { }
 
-    /** The editable table as a component, saving into the same store. */
-    public static class EditableList extends SuiComponent<TableState> {
+    /** The editable table as a component, saving into the same store; it reads its rows before every render. */
+    public static class EditableList extends SuiComponent<EditableList.Model> {
+        public static class Model {
+            TableState list = new TableState();
+            transient TablePage<Item> rows;
+        }
+
         private final Map<String, Item> items;
         private final List<Saved> saved;
 
@@ -68,48 +73,59 @@ class TableRowEditViewTest {
         }
 
         @Override
-        protected UiNode render(TableState s) {
-            return table("list", ITEM_TABLE, s, sourceOver(items)).onRowSave((rowId, v) -> {
-                saved.add(new Saved(rowId, v.get(NAME), v.get(PRICE), v.get(ACTIVE)));
-                items.put(rowId, new Item(rowId, v.get(NAME), v.get(PRICE), v.get(ACTIVE)));
-            }).node();
+        protected void beforeRender(Model model) {
+            model.rows = ITEM_TABLE.load(model.list, sourceOver(items));
+        }
+
+        @Override
+        protected UiNode render(Model model) {
+            return table(ITEM_TABLE, model.list, model.rows, null, (row, v) -> {
+                saved.add(new Saved(row.id(), v.get(NAME), v.get(PRICE), v.get(ACTIVE)));
+                items.put(row.id(), new Item(row.id(), v.get(NAME), v.get(PRICE), v.get(ACTIVE)));
+            });
         }
     }
 
+    /** Its own table keeps the loaded page in the model; the listeners that change it load again. */
     @SuiRoute("/edit")
-    public static class EditView extends SuiView<EditView.State> {
-        public static class State {
+    public static class EditView extends SuiView<EditView.Model> {
+        public static class Model {
             TableState items = new TableState();
-            TableState box = new TableState();
+            TablePage<Item> rows;
+            EditableList.Model box = new EditableList.Model();
         }
 
         private final Map<String, Item> items;
-        private final Map<String, Item> boxItems;
         private final List<Saved> saved;
+        private final EditableList box;
 
         /** The component's table has items of its own: row ids are page-wide, two tables must not share them. */
         EditView(Map<String, Item> items, Map<String, Item> boxItems, List<Saved> saved) {
             this.items = items;
-            this.boxItems = boxItems;
             this.saved = saved;
+            this.box = new EditableList(boxItems, saved);
         }
 
         @Override
-        protected State initialState(RouteParams params) {
-            return new State();
+        protected Model initialModel(RouteParams params) {
+            Model model = new Model();
+            model.rows = ITEM_TABLE.load(model.items, sourceOver(items));
+            return model;
         }
 
         @Override
-        protected UiNode render(State s) {
-            BoundTable table = table("items", ITEM_TABLE, s.items, sourceOver(items)).onRowSave((rowId, v) -> {
-                if (v.get(NAME).equals("taken")) {
-                    s.items.rowForm().fieldError("name", "This name is taken.");
-                    return;
-                }
-                saved.add(new Saved(rowId, v.get(NAME), v.get(PRICE), v.get(ACTIVE)));
-                items.put(rowId, new Item(rowId, v.get(NAME), v.get(PRICE), v.get(ACTIVE)));
-            });
-            return UiStack.of("page").child(table.node()).child(child("box", s.box, new EditableList(boxItems, saved)));
+        protected UiNode render(Model model) {
+            return UiStack.of(
+                    table(ITEM_TABLE, model.items, model.rows, () -> model.rows = ITEM_TABLE.load(model.items, sourceOver(items)),
+                            (row, v) -> {
+                                if (v.get(NAME).equals("taken")) {
+                                    row.fieldError(NAME, "This name is taken.");
+                                    return;
+                                }
+                                saved.add(new Saved(row.id(), v.get(NAME), v.get(PRICE), v.get(ACTIVE)));
+                                items.put(row.id(), new Item(row.id(), v.get(NAME), v.get(PRICE), v.get(ACTIVE)));
+                            }),
+                    box.of(model.box));
         }
     }
 

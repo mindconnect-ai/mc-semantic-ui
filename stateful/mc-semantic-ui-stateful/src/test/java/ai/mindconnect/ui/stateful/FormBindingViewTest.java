@@ -26,13 +26,17 @@ class FormBindingViewTest {
 
     static final FormField<Person, String> NAME = FormField.text("name", "Name", Person::name).required();
     static final FormField<Person, Integer> AGE = FormField.integer("age", "Age", Person::age).min(0);
-    static final FormBinding<Person> PERSON_FORM = FormBinding.of(NAME, AGE);
+    static final FormBinding<Person> PERSON_FORM = FormBinding.ofRecord(Person.class, NAME, AGE);
 
     static final FormField<Note, String> TEXT = FormField.text("text", "Note", Note::text).maxLength(5);
-    static final FormBinding<Note> NOTE_FORM = FormBinding.of(TEXT);
+    static final FormBinding<Note> NOTE_FORM = FormBinding.ofRecord(Note.class, TEXT);
 
-    /** The person form as a component whose whole state is its form state. */
-    public static class PersonEditor extends SuiComponent<FormState> {
+    /** The person form as a component, used twice; its model holds the person it edits. */
+    public static class PersonEditor extends SuiComponent<PersonEditor.Model> {
+        public static class Model {
+            Person person = new Person(null, null);
+        }
+
         private final List<Person> saved;
 
         PersonEditor(List<Person> saved) {
@@ -40,51 +44,57 @@ class FormBindingViewTest {
         }
 
         @Override
-        protected UiNode render(FormState s) {
-            return form("form", PERSON_FORM, s)
-                    .action(on(UiAction.primary(id("save"), "Save")).click(e ->
-                            PERSON_FORM.submit(e, s).ifPresent(v -> saved.add(new Person(v.get(NAME), v.get(AGE))))));
+        protected UiNode render(Model model) {
+            return form(PERSON_FORM, model.person)
+                    .action(on(UiAction.primary("Save")).click(e -> PERSON_FORM.writeRecordIfValid(e, model.person)
+                            .ifPresent(person -> {
+                                model.person = person;
+                                saved.add(person);
+                            })));
         }
     }
 
     @SuiRoute("/forms")
-    public static class FormsView extends SuiView<FormsView.State> {
-        public static class State {
-            FormState person;
-            FormState note;
-            FormState first;
-            FormState second;
+    public static class FormsView extends SuiView<FormsView.Model> {
+        public static class Model {
+            Person person = new Person("Ann", 30);
+            Note note = new Note(null);
+            PersonEditor.Model first = new PersonEditor.Model();
+            PersonEditor.Model second = new PersonEditor.Model();
         }
 
         private final List<Person> people;
         private final List<Note> notes;
+        private final PersonEditor editor;
 
         FormsView(List<Person> people, List<Note> notes) {
             this.people = people;
             this.notes = notes;
+            this.editor = new PersonEditor(people);
         }
 
         @Override
-        protected State initialState(RouteParams params) {
-            State s = new State();
-            s.person = PERSON_FORM.stateOf(new Person("Ann", 30));
-            s.note = NOTE_FORM.stateOf(null);
-            s.first = PERSON_FORM.stateOf(null);
-            s.second = PERSON_FORM.stateOf(null);
-            return s;
+        protected Model initialModel(RouteParams params) {
+            return new Model();
         }
 
         @Override
-        protected UiNode render(State s) {
-            return UiStack.of("page")
-                    .child(form("person", PERSON_FORM, s.person)
-                            .action(on(UiAction.primary("save-person", "Save")).click(e -> PERSON_FORM.submit(e, s.person)
-                                    .ifPresent(v -> people.add(new Person(v.get(NAME), v.get(AGE)))))))
-                    .child(form("note", NOTE_FORM, s.note)
-                            .action(on(UiAction.primary("save-note", "Save")).click(e -> NOTE_FORM.submit(e, s.note)
-                                    .ifPresent(v -> notes.add(new Note(v.get(TEXT)))))))
-                    .child(child("first", s.first, new PersonEditor(people)))
-                    .child(child("second", s.second, new PersonEditor(people)));
+        protected UiNode render(Model model) {
+            return UiStack.of(
+                    form(PERSON_FORM, model.person)
+                            .action(on(UiAction.primary("Save person")).click(e -> PERSON_FORM.writeRecordIfValid(e, model.person)
+                                    .ifPresent(person -> {
+                                        model.person = person;
+                                        people.add(person);
+                                    }))),
+                    form(NOTE_FORM, model.note)
+                            .action(on(UiAction.primary("Save note")).click(e -> NOTE_FORM.writeRecordIfValid(e, model.note)
+                                    .ifPresent(note -> {
+                                        model.note = note;
+                                        notes.add(note);
+                                    }))),
+                    editor.of(model.first),
+                    editor.of(model.second));
         }
     }
 
@@ -121,16 +131,16 @@ class FormBindingViewTest {
     void anInvalidSubmitShowsFieldErrorsAndKeepsTheInput_aValidOneSavesAndClearsThem(StateLocation location) {
         var tab = opened(location);
 
-        var invalid = submit(tab, "save-person", Map.of("name", " ", "age", "abc"));
+        var invalid = submit(tab, "save-person-action", Map.of("name", " ", "age", "abc"));
         assertThat(merged(invalid, "name")).containsEntry("validationError", "Required.").doesNotContainKey("value");
         assertThat(merged(invalid, "age")).containsEntry("validationError", "Enter a whole number.").doesNotContainKey("value");
         assertThat(people).isEmpty();
 
-        var ruleBroken = submit(tab, "save-person", Map.of("name", "Bea", "age", "-5"));
+        var ruleBroken = submit(tab, "save-person-action", Map.of("name", "Bea", "age", "-5"));
         assertThat(merged(ruleBroken, "name")).containsEntry("validationError", null);
         assertThat(merged(ruleBroken, "age")).containsEntry("validationError", "Must be at least 0.").doesNotContainKey("value");
 
-        var valid = submit(tab, "save-person", Map.of("name", "Bea", "age", "31"));
+        var valid = submit(tab, "save-person-action", Map.of("name", "Bea", "age", "31"));
         assertThat(people).containsExactly(new Person("Bea", 31));
         assertThat(merged(valid, "age")).containsEntry("validationError", null).doesNotContainKey("value");
         assertThat(targets(valid)).containsExactly("age");
@@ -140,18 +150,18 @@ class FormBindingViewTest {
     @EnumSource(StateLocation.class)
     void twoBoundFormsOnOnePageKeepTheirOwnInputAndErrors(StateLocation location) {
         var tab = opened(location);
-        submit(tab, "save-person", Map.of("name", "", "age", "1"));
+        submit(tab, "save-person-action", Map.of("name", "", "age", "1"));
 
-        var note = submit(tab, "save-note", Map.of("text", "too long"));
+        var note = submit(tab, "save-note-action", Map.of("text", "too long"));
         assertThat(targets(note)).containsExactly("text");
         assertThat(merged(note, "text")).containsEntry("validationError", "At most 5 characters.");
 
-        var saved = submit(tab, "save-note", Map.of("text", "short"));
+        var saved = submit(tab, "save-note-action", Map.of("text", "short"));
         assertThat(targets(saved)).containsExactly("text");
         assertThat(notes).containsExactly(new Note("short"));
 
         // The person form still has its error.
-        var again = submit(tab, "save-person", Map.of("name", "", "age", "1"));
+        var again = submit(tab, "save-person-action", Map.of("name", "", "age", "1"));
         assertThat(again).isEmpty();
     }
 
@@ -160,11 +170,11 @@ class FormBindingViewTest {
     void aBoundFormInAComponentUsedTwiceReadsItsOwnFieldsByLocalName(StateLocation location) {
         var tab = opened(location);
 
-        var first = submit(tab, "first.save", Map.of("first.name", "Cid", "first.age", "-1", "second.name", "x"));
+        var first = submit(tab, "first.save-action", Map.of("first.name", "Cid", "first.age", "-1", "second.name", "x"));
         assertThat(targets(first)).containsExactly("first.age");
         assertThat(merged(first, "first.age")).containsEntry("validationError", "Must be at least 0.");
 
-        var second = submit(tab, "second.save", Map.of("second.name", "Dee", "second.age", "40"));
+        var second = submit(tab, "second.save-action", Map.of("second.name", "Dee", "second.age", "40"));
         assertThat(people).containsExactly(new Person("Dee", 40));
         // The fields show what was typed, as the screen does: nothing to patch.
         assertThat(targets(second)).isEmpty();

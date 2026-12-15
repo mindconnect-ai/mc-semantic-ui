@@ -27,31 +27,32 @@ the restart.
 
 ## What to look at
 
-- **`ProductsView`** — search, a table declared once as a `TableBinding`
+- **`ProductsPage`** — search, a table declared once as a `TableBinding`
   (sortable columns, eight rows at a time with *Load more*, name, price and
   active edited in the row — in SPA mode), a dialog for a new product or all
   fields, delete with confirm. Every button is an `on(node).click(e -> …)`
-  next to the node it belongs to; the state is a small `State` class the
-  framework keeps between requests as JSON — never the rows.
-- **Push** — `ProductsView` calls `subscribe("products")` in `render`, and
+  next to the node it belongs to. The model holds what the page shows — the
+  query, the rows, the product being edited —; the listeners change it and
+  load the rows anew, the framework keeps it between requests as JSON.
+- **Push** — `ProductsPage` calls `subscribe("products")` in `render`, and
   the repository's `onChange` publishes it on every save and delete. Open
   the products in two tabs in SPA mode, save a product in one, and the other
-  shows it without a click. With `client` the other tab gets the whole page.
-- **`ProductEditor`** — the form in the edit dialog as a component: its
-  state is the field `editor` of the view's state, its ids are namespaced
-  (`editor.save`), and it tells the view through `onFinished` when to close.
-  Its fields, rules and per-field messages come from one `FormBinding`
-  declared at the top.
-- **`SupplierView`** (`/supplier`) — two-way binding with a mutable bean:
-  the `Supplier` lives in the view's state, its Bean Validation annotations
+  runs `refresh(model)` and shows it without a click.
+- **`ProductEditor`** — the form in the edit dialog as a component: a field
+  of the page, mounted with the product being edited
+  (`editor.of(model.editing)`, so its ids are `editing.…`), it fires `saved`
+  and `cancelled`. Its fields, rules and per-field messages come from one
+  `FormBinding` declared at the top.
+- **`SupplierPage`** (`/supplier`) — two-way binding with a mutable bean:
+  the `Supplier` lives in the page's model, its Bean Validation annotations
   (via `mc-semantic-ui-stateful-validation`) check the form, mark fields
   required and set `min`/`max`. In SPA mode each field is checked as you
   leave it and a valid value goes straight into the bean — the summary line
   follows. `ProductEditor` stays the record / one-way example.
-- **`CounterView`** — the smallest possible view. Reload the page and the
+- **`CounterPage`** — the smallest possible page. Reload the page and the
   count survives; open the address in a second tab and it gets its own
-  instance. Below it, **`ClickCounter`** is one component used twice, each
-  with its own count.
+  instance. Below it, **`Counter`** is one component mounted twice, each
+  with its own part of the model.
 - **SSR ↔ SPA** — the page starts as plain server-rendered HTML with native
   forms; *Switch to SPA* sets a cookie, and the router's `UiAppShell` then
   adds the core's bootstrap script to every page, so the same listeners run
@@ -65,5 +66,5 @@ the restart.
   packet to send and lands on a fresh page.
 
 Open the browser's network tab in SPA mode: a click on *+1* is a `POST` to
-`/sui/s/<instance>/inc/click` and a response of one `MERGE` naming the text
-that changed.
+`/sui/s/<instance>/plus-1-action/click` and a response of one `MERGE` naming
+the text that changed.

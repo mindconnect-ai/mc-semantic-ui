@@ -10,7 +10,7 @@ import jakarta.validation.constraints.Size;
 /**
  * A supplier: a mutable bean with setters, its rules as Bean Validation
  * annotations — the other kind of model next to the {@link Product} record.
- * Jackson keeps it in the view's state by its getters and setters.
+ * Jackson keeps it in the page's model by its getters and setters.
  */
 public class Supplier {
 
@@ -25,6 +25,15 @@ public class Supplier {
     @Max(60)
     private Integer leadDays;
     private boolean preferred;
+
+    public Supplier() {
+    }
+
+    public Supplier(String name, String email, Integer leadDays) {
+        this.name = name;
+        this.email = email;
+        this.leadDays = leadDays;
+    }
 
     public String getName() { return name; }
     public void setName(String name) { this.name = name; }

@@ -10,11 +10,12 @@ or a `UiPatch`, and the next request starts from nothing. **Stateful views**
 add a second way to program the same UI, in the add-on module
 `mc-semantic-ui-stateful`:
 
-- you write a **view class** with a small **state** object and a `render`
-  method that builds the tree with the usual builders;
+- you write a **view class** with a **model** — a plain object holding what
+  the page shows — and a `render` method that builds the tree from it with
+  the usual builders;
 - you attach **Java listeners** to nodes — `on(button).click(e -> …)` — no
   controller endpoint per action;
-- the framework keeps the state between requests, re-renders after every
+- the framework keeps the model between requests, renders again after every
   event and sends **only the difference** as a `UiPatch`.
 
 The browser client, the SSR renderer and the JavaFX client need nothing new:
@@ -32,61 +33,94 @@ an ordinary patch. A view even works without JavaScript.
 
 ```java
 @SuiRoute("/products")
-public class ProductsView extends SuiView<ProductsView.State> {
+public class ProductsPage extends SuiView<ProductsPage.Model> {
 
-    /** Everything that lives between requests. Plain JSON-able class. */
-    public static class State {
+    static final TableBinding<Product> PRODUCT_TABLE = TableBinding.of(product -> product.id().toString(),
+            TableColumn.of("sku", "SKU", Product::sku).sortable(),
+            TableColumn.editable(ProductEditor.NAME).sortable(),     // a FormField: edited in the row
+            TableColumn.editable(ProductEditor.PRICE).sortable())
+        .pageSize(8).loadMore();                                     // leave loadMore() out for pages
+
+    /** What the page shows. Stored between requests; a plain JSON-able class. */
+    public static class Model {
         String query = "";
-        int page = 1;
-        String editing;      // product id in the dialog, null = closed
+        TableState table = new TableState();
+        TablePage<Product> products;
+        Product editing;                       // the product in the dialog, null = closed
     }
 
-    private final ProductRepository products;   // from the factory, never persisted
+    private final ProductRepository products;  // from the factory, never stored
+    private final ProductEditor editor;
 
-    public ProductsView(ProductRepository products) { this.products = products; }
-
-    @Override protected State initialState(RouteParams params) {
-        State s = new State();
-        s.query = params.query("q", "");
-        return s;
+    public ProductsPage(ProductRepository products) {
+        this.products = products;
+        this.editor = new ProductEditor(products);
+        on(editor.saved, (model, product) -> {
+            products.save(product.id() == null ? product.withId(UUID.randomUUID()) : product);
+            toast(UiToast.success("Saved."));
+            model.editing = null;
+            reload(model);
+        });
+        on(editor.cancelled, (model, product) -> model.editing = null);
     }
 
-    @Override protected UiNode render(State s) {
-        if (s.editing != null) dialog(editDialog(s));          // an open dialog is state
+    @Override
+    protected Model initialModel(RouteParams params) {
+        Model model = new Model();
+        model.query = params.query("q", "");
+        reload(model);
+        return model;
+    }
 
+    @Override
+    protected void refresh(Model model) {      // on a reload, the back button and a push
+        reload(model);
+    }
+
+    private void reload(Model model) {
+        model.products = PRODUCT_TABLE.load(model.table, (offset, limit, sort) ->
+                new TablePage<>(products.find(model.query, sort, offset, limit), products.count(model.query)));
+    }
+
+    @Override
+    protected UiNode render(Model model) {
+        subscribe("products");
         UiForm search = UiForm.of("search", null)
-            .field(UiField.text("q", "Search", s.query).asEditable())
-            .action(on(UiAction.primary("go", "Search")).click(e -> {
-                s.query = e.value("q", "");                    // the form travels with the event
-                s.page = 1;
-            }));
-
-        UiTable table = UiTable.of("products", "Products")
-            .column(UiColumn.of("sku", "SKU"))
-            .column(UiColumn.of("name", "Name"))
-            .rowAction(onRow(UiAction.secondary("edit", "Edit")).click(e -> s.editing = e.rowId()))
-            .rowAction(onRow(UiAction.danger("del", "Delete").confirm("Delete?")).click(e -> {
-                products.delete(UUID.fromString(e.rowId()));
-                toast(UiToast.success("Deleted."));
-            }))
-            .paginate(s.page, 8, products.count(s.query));
-        on(table).page(e -> s.page = e.intValue("page", 1));
-        products.find(s.query, s.page, 8).forEach(p -> table.row(Map.of(
-            "id", p.id().toString(), "sku", p.sku(), "name", p.name())));
-
-        return UiStack.of("products-page").child(search).child(table);
+                .field(UiField.text("q", "Search", model.query).asEditable())
+                .action(on(UiAction.primary("Search")).click(e -> {
+                    model.query = e.value("q", "");                 // the form travels with the event
+                    model.table.page(1).stopEditing();
+                    reload(model);
+                }));
+        return UiStack.of(
+                search,
+                table(PRODUCT_TABLE, model.table, model.products, () -> reload(model),
+                        (row, values) -> products.byId(UUID.fromString(row.id())).ifPresent(product ->
+                                products.save(ProductEditor.PRODUCT_FORM.writeRecord(values, product))))
+                        .title("Products (" + model.products.total() + ")")
+                        .action(on(UiAction.primary("New product")).click(e ->
+                                model.editing = new Product(null, "", "", BigDecimal.ZERO)))
+                        .rowAction(onRow(UiAction.secondary("Edit")).click(e ->
+                                model.editing = products.byId(UUID.fromString(e.rowId())).orElse(null)))
+                        .rowAction(onRow(UiAction.danger("Delete").confirm("Delete this product?")).click(e -> {
+                            products.delete(UUID.fromString(e.rowId()));
+                            toast(UiToast.success("Deleted."));
+                            reload(model);
+                        })),
+                on(dialog("Edit product", editor.of(model.editing))).close(e -> model.editing = null));
     }
 }
 ```
 
-Views are registered with a factory — nothing is scanned — on a
+`ProductEditor` is the form in the dialog, a [component](#components) with
+two events. Views are registered with a factory — nothing is scanned — on a
 `SuiViewEndpoint`, which mounts on the endpoint framework like any other
 endpoints, so the same views run on Spring and on the JDK's own server:
 
 ```java
-var views = new SuiViewEndpoint()
-        .register(CounterView::new)
-        .register(() -> new ProductsView(products));
+var views = new SuiViewEndpoint()                       // defaults, in-memory store
+        .register(CounterPage::new)                      // path from @SuiRoute
+        .register(() -> new ProductsPage(products));     // collaborators through the constructor
 var router = new UiRouter().add(views);               // JDK: UiHttpServer.on(router).start()
 ```
 
@@ -100,41 +134,130 @@ per changed text plus the table's changed rows.
 
 ## The model
 
-**`render(state)` is a pure function of the state.** It is called again after
-every event and re-binds every listener while it runs. Listeners therefore
-never have to survive between requests — they are ordinary lambdas — and only
-the state does, as JSON. This is what makes the mode cluster-capable: any node
-can load the state, render, and apply the event.
+**The model holds what the page shows.** Not only the query and the page
+number, but the application's own objects: the page of products in the
+table, the product in the dialog. `initialModel` loads what the page shows
+first; a listener that changes what the page shows loads that too — the
+search above sets the query and calls `reload`. `render` reads the model and
+nothing else: no repository, no service. Collaborators come through the
+constructor and are never stored; the factory makes a view per request.
 
-**Handlers change state and return nothing.** Toasts, navigation and dialogs
-are not return values: `toast(...)` and `navigate(...)` are intents recorded
-for this one response, and a dialog is declared in `render` because "open" is
-a fact about the state. Closing one is an event: the ×, the backdrop and
-Escape fire `on(dialog).close(e -> s.editing = null)`; a dialog without a
-close listener stays open (`UiDialog.withId(id, title, node)` builds one
-with its id).
+**The model is stored as JSON** — its fields, whatever their visibility, by
+Jackson — as the instance's view state, between requests. That is what makes
+the mode cluster-capable: any node can load it, render, and apply the event.
+Listeners never have to survive between requests: `render` binds them anew
+every time, and they are ordinary lambdas. Records, beans, lists and maps of
+them are fine; a `BigDecimal` keeps its scale.
 
-**The diff runs on the JSON.** After the handler, the new tree is compared
+**`refresh(model)`** runs when the page is shown again — a reload, the back
+button — and when a [push](#push) says the data changed: load what may have
+changed elsewhere. It does nothing by default, which is right for a model
+that holds nothing loaded.
+
+**Listeners change the model and return nothing.** Toasts, navigation and
+dialogs are not return values: `toast(...)` and `navigate(...)` are intents
+recorded for this one response, and a dialog is declared in `render`, open
+while it has content — `dialog("Edit product", editor.of(model.editing))` is
+closed while `model.editing` is `null`. Closing one is an event: the ×, the
+backdrop and Escape fire `on(dialog(...)).close(e -> model.editing = null)`;
+a dialog without a close listener stays open.
+
+**The diff runs on the JSON.** After the listener, the new tree is compared
 with the one the client has: the one it last received, with what the user
-typed into the fields the handler read — so a form the handler cleared is
+typed into the fields the listener read — so a form the listener cleared is
 cleared on the screen, and input nobody read is left alone. Property by
-property: a changed
-attribute is a `MERGE` naming just that attribute, a child appended to a
-stack or a row appended to a table is an `APPEND`, a removed child a `REMOVE`,
-anything structural a `REPLACE` of the parent. Because it looks at the JSON
-shape, it works for every node type — extensions included — with no per-type
-code. If the patch would be bigger than 60 % of the page, the page is sent.
-
-**Ids are the addresses.** Every node that receives events needs an id, and
-ids should be unique on the page and stable across renders: derive them from
-your data (`"order-" + order.id()`), never from a counter. A node whose id
-changes on every render costs a `REPLACE` on every event.
+property: a changed attribute is a `MERGE` naming just that attribute, a
+child appended to a stack or a row appended to a table is an `APPEND`, a
+removed child a `REMOVE`, anything structural a `REPLACE` of the parent.
+Because it looks at the JSON shape, it works for every node type —
+extensions included — with no per-type code. If the patch would be bigger
+than 60 % of the page, the page is sent.
 
 **One instance per tab.** The instance id travels in the URL (`?_v=…`). A
-reload keeps the state; the back button lands on the instance the URL names;
+reload keeps the model; the back button lands on the instance the URL names;
 two tabs on the same route are two instances. Idle instances are dropped
 after 30 minutes (configurable); an event on a gone instance reopens the
 route and says so in a toast.
+
+### What an event does
+
+1. Load the stored model.
+2. `beforeRender(model)`, then render #1 — it finds the listener; with the
+   state in the client it is also the page the client shows.
+3. Run the listener; a push runs `refresh(model)` instead.
+4. `beforeRender(model)`, then render #2.
+5. Diff the two trees, store the model, answer with the patch.
+
+### Data the model does not store
+
+A field marked `transient` is not stored. Fill it in `beforeRender`, which
+runs before every render:
+
+```java
+public static class Model {
+    String query = "";
+    TableState table = new TableState();
+    transient TablePage<Product> products;     // not stored: read before every render
+}
+
+@Override
+protected void beforeRender(Model model) {
+    model.products = LIST.load(model.table, (offset, limit, sort) ->
+            new TablePage<>(products.find(model.query, sort, offset, limit), products.count(model.query)));
+}
+
+@Override
+protected UiNode render(Model model) {
+    return table(LIST, model.table, model.products);
+}
+```
+
+No listener and no `refresh` has to load anything, and the stored model
+stays small. The price is the data source, asked twice per event because an
+event renders twice:
+
+| Rows | Open | Click elsewhere | Sort | Push |
+|---|---|---|---|---|
+| stored in the model, loaded by the listeners | 1 | 0 | 1 | 1 |
+| `transient`, read in `beforeRender` | 1 | 2 | 2 | 2 |
+
+The counts are the same in both [state locations](#where-the-state-lives).
+Keep the data in the model unless it is too big to store or must be read
+fresh on every render.
+
+What is stored, typically: a counter is 310 B as a client packet, the
+supplier form 361 B; a table page of 8 stored rows next to a click counter is
+378 characters of JSON on the server and 457 as a packet; the demo's product
+page is 823 B with 8 rows and 1,625 B with all 25 loaded.
+
+## Ids
+
+A listener needs an id to post to, and the diff matches nodes by id. Almost
+none have to be written:
+
+- **Bound nodes** without an id get one from their label and kind: `+1` →
+  `plus-1-action`, *New product* → `new-product-action`, *Save* →
+  `save-action`. A second one with the same label in the same part gets
+  `-2`, `-3`.
+- **Forms and tables** are named after where their object sits in the
+  model: `form(SUPPLIER_FORM, model.supplier)` is `supplier`, a table over
+  `model.table` is `table`. When the object is the part's whole model, they
+  are `form` and `table`.
+- **Everything else** without an id is named after its place:
+  `<parent id>~<n>`, counting only the siblings without an id, under the root
+  `sui-root`. The counter's text is `sui-root~0`.
+- **Data ids** — rows, columns, list items, tree nodes — are the ones you
+  give them, page-wide: two tables showing the same items need different
+  row ids.
+- **In a component** every id gets the component's prefix, its part's path
+  in the parent's model: `apples.plus-1-action`, `editing.form`,
+  `baskets.0.plus-1-action`. The component's root, without an id, is the
+  prefix itself (`apples`). Data ids keep theirs.
+
+An id you set yourself is kept (prefixed in a component). Two nodes with the
+same id fail the render with a message naming it. Ids derived from labels and
+places stay the same across renders; a label that changes changes the id,
+which costs a `REPLACE` of that node.
 
 ## Binding events
 
@@ -142,97 +265,168 @@ route and says so in a toast.
 |---|---|
 | `on(node).click(h)` | Also `.dblClick`, `.change`, `.input`, `.hover`, `.leave`. Returns the node, so it chains into the builders. |
 | `onRow(action).click(h)` | Table row action; `e.rowId()` is the row. |
-| `on(table).page(h)` | Pagination; `e.intValue("page", 1)` is the target page. Call `table.paginate(...)` first. |
-| `on(table).sort(h)` | Sortable headers; `e.sortColumn()` and `e.sortDirection()` are what the header asks for. |
+| `on(dialog(title, content)).close(h)` | The user closed the dialog — ×, backdrop, Escape. Without it the dialog cannot be closed by the user. |
+| `on(component.event, (model, value) -> …)` | What a component tells its parent, see [Components](#components). Once, in the constructor. |
+| `on(table).page(h)` | Pagination of a hand-built `UiTable`; `e.intValue("page", 1)` is the target page. Call `table.paginate(...)` first. |
+| `on(table).sort(h)` | Sortable headers of a hand-built table; `e.sortColumn()` and `e.sortDirection()` are what the header asks for. |
 | `on(upload).upload(h)` | `UiUpload` drop zone or `FILE` field; `e.attachments()` has the files. |
-| `on(dialog).close(h)` | The user closed the `UiDialog` — ×, backdrop, Escape. Without it the dialog cannot be closed by the user. |
 | `on(drawer).close(h)` / `.stateChange(h)` | `UiDrawer`; `e.value("state")` is `OPEN`, `MINIMIZED` or `CLOSED`. `on(group).activeChange(h)` for a `UiDrawerGroup`, `e.value("drawer")` is the drawer in front. |
 | `on(node).payload("other-form").click(h)` | Send another node's form values instead of the enclosing form's. |
 
 `UiEvent` gives you the node, the event, the row, the harvested form
 (`value`, `intValue`, `boolValue`, `values`), the attachments and the
-principal; `e.child("address")` is the event as the child component named
-`address` sees it, so a parent can submit a child's form.
+principal; `e.child("address")` is the event as the component mounted at
+`address` sees it, so a parent can read a child's form.
 
 ## Components
 
 A private method of the view is enough for a part of one page. A part with
-state and listeners of its own, used in several views or several times on
-one page, is a `SuiComponent<S>` — the same `render(state)`, `on`, `onRow`,
-`dialog`, `toast`, `navigate` and `context()` as a view:
+listeners of its own, used in several views or several times on one page, is
+a `SuiComponent<M>` — the same `render(model)`, `beforeRender`, `on`,
+`onRow`, `form`, `table`, `dialog`, `toast`, `navigate` and `context()` as a
+view, over a part of the page's model:
 
 ```java
-public class ClickCounter extends SuiComponent<ClickCounter.State> {
-    public static class State { int count; }
-    private final String label;
-    public ClickCounter(String label) { this.label = label; }
+public class Counter extends SuiComponent<Counter.Model> {
 
-    @Override protected UiNode render(State s) {
-        return UiStack.of(id("root"))
-            .child(UiText.of(id("count"), label + ": " + s.count))
-            .child(on(UiAction.secondary(id("inc"), "+1")).click(e -> s.count++));
+    public static class Model {
+        String label;
+        int count;
+        Model() { }
+        Model(String label) { this.label = label; }
+    }
+
+    @Override protected UiNode render(Model model) {
+        return UiStack.of(
+                UiText.of(model.label + ": " + model.count),
+                on(UiAction.secondary("+1")).click(e -> model.count++));
     }
 }
-
-// in the view, State has `ClickCounter.State apples = new ClickCounter.State(), pears = …`
-page.child(child("apples", s.apples, new ClickCounter("Apples")))
-    .child(child("pears", s.pears, new ClickCounter("Pears")));
 ```
 
-**State is a field of the parent's state**, so the page stays one JSON tree;
-the parent creates it, and drops it to remove the component. **Ids** come
-from `id(...)`: `child("apples", …)` makes `id("inc")` the page-wide
-`apples.inc`, and nesting goes on (`editor.line-7.save`). A field's id is its
-form name, so two instances never mix their values, and the component's
-handlers read them by the local name — `e.value("name")`. **Upwards**, a
-component calls plain callbacks its parent set while building it
-(`new ProductEditor(products).onFinished(() -> s.editor = null)`); a change
-to the parent's state shows in the same patch. **Lists**: one component per
-item, named after the data — `child("line-" + line.id(), …)` — with the
-states in a map or list of the parent's state. Each wire, step by step with a
-running example, is in [Components: wiring parent and child](./stateful-components.md).
+```java
+public static class Model {
+    Counter.Model apples = new Counter.Model("Apples");
+    Counter.Model pears = new Counter.Model("Pears");
+    List<Counter.Model> baskets = new ArrayList<>(List.of(new Counter.Model("Basket")));
+}
+
+private final Counter counter = new Counter();   // created with the view, mounted per render
+
+@Override protected UiNode render(Model model) {
+    UiStack page = UiStack.of(
+            counter.of(model.apples),            // ids apples.plus-1-action, …
+            counter.of(model.pears));            // ids pears.plus-1-action, …
+    model.baskets.forEach(basket -> page.child(counter.of(basket)));   // baskets.0.plus-1-action
+    return page;
+}
+```
+
+- **The component is a field of the view**, created with it; one object can
+  be mounted any number of times. **Its model is a part of the page's
+  model**, so the page stays one JSON tree: the parent creates the part, and
+  drops it to remove the component — `of(null)` renders nothing.
+- **The prefix is the part's path** in the parent's model — field names,
+  list indexes, map keys, joined with `.` — found by identity. Where the
+  same object sits at two places, the shorter path wins (the product being
+  edited is `editing`, not a row of the table); two equally short ones are an
+  error. Nested components chain: `editing.address`.
+- **`of("name", part)`** names the mount yourself — segments of letters,
+  digits, `-` and `_`, joined with `.`. It is needed where no path can be
+  found: a `String`, number, enum or date as the part, an object that is not
+  in the model, or the parent's whole model. The error says so.
+
+**Upwards**, a component declares events and fires them from its listeners;
+the parent listens once, in its constructor:
+
+```java
+final Event<Product> saved = event();
+final Event<Product> cancelled = event();
+// …
+.action(on(UiAction.secondary("Cancel")).click(e -> cancelled.fire(product)));
+```
+
+```java
+on(editor.saved, (model, product) -> {
+    products.save(product.id() == null ? product.withId(UUID.randomUUID()) : product);
+    toast(UiToast.success("Saved."));
+    model.editing = null;
+    reload(model);
+});
+on(editor.cancelled, (model, product) -> model.editing = null);
+```
+
+The parent's listener gets the parent's model — of the mount that fired,
+when the parent is itself a component mounted twice — and the value. What it
+changes shows in the same patch. `fire` works only in a listener of the
+component that declares the event; in `render` or anywhere else it throws.
+
+**A component in a dialog** is the usual case:
+`on(dialog("Edit product", editor.of(model.editing))).close(e -> model.editing = null)`.
+The dialog's id is the component's prefix and `-dialog` (`editing-dialog`).
+Each wire, step by step with a running example, is in
+[Components: wiring parent and child](./stateful-components.md).
 
 ## Forms
 
 A `FormBinding` declares a form's fields once — name, label, kind, how to read
-the value from an object, rules — and does the rest: the fields with the
-user's last input and a message each, reading and converting a submit,
-checking it.
+the value from an object, rules — and does the rest: the fields showing the
+object, reading and converting a submit, checking it, and keeping what the
+user typed until it is valid.
 
 ```java
+static final FormField<Product, String> SKU = FormField.text("sku", "SKU", Product::sku).required();
 static final FormField<Product, String> NAME = FormField.text("name", "Name", Product::name).required();
 static final FormField<Product, BigDecimal> PRICE = FormField.decimal("price", "Price", Product::price)
         .required().min(BigDecimal.ZERO, "Price must be ≥ 0.");
-static final FormBinding<Product> PRODUCT_FORM = FormBinding.of(NAME, PRICE);
+static final FormBinding<Product> PRODUCT_FORM = FormBinding.ofRecord(Product.class, SKU, NAME, PRICE);
 
-// State has `FormState form`, opened with PRODUCT_FORM.stateOf(product)
-return form("form", PRODUCT_FORM, s.form)
-    .action(on(UiAction.primary(id("save"), "Save")).click(e -> PRODUCT_FORM.submit(e, s.form)
-        .ifPresent(v -> products.save(product.with(v.get(NAME), v.get(PRICE))))));
+@Override
+protected UiNode render(Product product) {
+    return form(PRODUCT_FORM, product)
+            .action(on(UiAction.primary(product.id() == null ? "Create" : "Save")).click(e ->
+                    PRODUCT_FORM.writeRecordIfValid(e, product).ifPresent(changed -> {
+                        if (products.skuTaken(changed)) PRODUCT_FORM.fieldError(e, SKU, "Already taken.");
+                        else saved.fire(changed);
+                    })))
+            .action(on(UiAction.secondary("Cancel")).click(e -> cancelled.fire(product)));
+}
 ```
 
-The `FormState` in your state is plain JSON: the input as sent and the
-messages, so `abc` in a number field comes back as typed with *Enter a
-number.* beneath it. `submit` returns the typed values when every field and
-every cross-field rule (`PRODUCT_FORM.check(...)`) passes, and clears the
-messages; otherwise it leaves them in the state. A message only the
-application can know goes in by field — `s.form.fieldError(EMAIL, "Taken.")`
-—, and `s.form.input(COUNTRY, "DE")` pre-fills one field in the field's own
-spelling (string variants by name exist for adapters). `submit` never writes
-into your object — build a record from `v.get(...)` or call a bean's setters,
-or let the binding write ([Two-way binding](#two-way-binding)).
+`form(binding, object)` shows an object of the model; its id is the object's
+path (see [Ids](#ids)), `form(id, binding, object)` sets one yourself.
+**Input that is not valid yet is kept by the framework**, not in your model:
+`abc` in a number field comes back as typed with *Enter a number.* beneath
+it, until a valid submit, or until something else changes the object the
+form shows — then the form shows the object again. `writeRecordIfValid`
+returns the changed copy only when every field and every cross-field rule
+(`PRODUCT_FORM.check(...)`) passes; assign it where the record was, or fire
+it. A message only the application can know goes in afterwards:
+`fieldError(e, FIELD, message)` or `formError(e, message)` — the form then
+shows the input as sent again.
+
+For values that go somewhere else than into the object, `submit(e)` hands
+them out:
+
+```java
+.action(on(UiAction.primary("Send")).click(e -> MESSAGE_FORM.submit(e).ifPresent(values -> {
+    mail.accept(values.get(EMAIL), values.get(TEXT));
+    model.sent = true;
+})));
+```
+
 Kinds are text, textarea, password, richtext, hidden, integer, decimal,
 currency, percent, bool, date, time, dateTime, select and multiselect, read
 in the browser's own format; rules are `required`, `min`/`max`,
 `minLength`/`maxLength`, `pattern` and `check(predicate, message)`. Inside
-a component the ids are namespaced like any other, so the same form can sit
-on a page twice.
+a component the ids are prefixed like any other, so the same form can sit on
+a page twice.
 
 ## Two-way binding
 
-`submit` hands back values and leaves the object alone. To have the binding
-write them, as Vaadin's `Binder` does, give every field a setter after its
-getter — each kind has that overload — and write into a bean:
+To have the binding write into a bean, as Vaadin's `Binder` does, give every
+field a setter after its getter — each kind has that overload — and keep the
+bean in the model:
 
 ```java
 static final FormField<Supplier, String> NAME =
@@ -241,58 +435,46 @@ static final FormField<Supplier, Integer> LEAD_DAYS =
         FormField.integer("leadDays", "Lead time", Supplier::getLeadDays, Supplier::setLeadDays).min(1);
 static final FormBinding<Supplier> SUPPLIER_FORM = FormBinding.of(NAME, LEAD_DAYS);
 
-// click: writes only if every check passed; on any message the bean is untouched
-if (SUPPLIER_FORM.writeBeanIfValid(e, s.form, supplier)) suppliers.save(supplier);
-```
-
-`writeBean(values, bean)` writes without asking; `hasChanges(formState, bean)`
-says whether the input means other values than the bean holds. A field
-without a setter is read-only for the bean.
-
-**Records.** Declare the binding with the record's class; fields are matched
-to components by name and checked when the binding is declared — a name
-that matches no component, a `BigDecimal` for a `long`, a field that can be
-empty for a primitive (mark it `required()`) fail at once:
-
-```java
-static final FormBinding<Product> PRODUCT_FORM = FormBinding.ofRecord(Product.class, SKU, NAME, PRICE);
-
-PRODUCT_FORM.writeRecordIfValid(e, s.form, existing).ifPresent(products::save);  // a copy with changes
-```
-
-Components without a field are copied from `existing`; without one (`null`)
-they are `null`, `0` or `false`.
-
-**The bean in the state.** A view may keep the bean it edits in its own
-state, next to the form state, and show it:
-
-```java
-public static class State {
-    public Supplier supplier = new Supplier();   // a plain bean: Jackson keeps it by getters and setters
-    public FormState form = new FormState();
+public static class Model {
+    Supplier supplier = new Supplier();     // a plain bean, stored with the model
 }
 
-form("supplier", SUPPLIER_FORM, s.form, s.supplier)
-        .action(on(UiAction.primary("save", "Save")).click(e -> SUPPLIER_FORM.writeBeanIfValid(e, s.form, s.supplier)));
+@Override protected UiNode render(Model model) {
+    return form(SUPPLIER_FORM, model.supplier)
+            .action(on(UiAction.primary("Save")).click(e -> {
+                // writes only if every check passed; on any message the bean is untouched
+                if (SUPPLIER_FORM.writeBeanIfValid(e, model.supplier)) suppliers.accept(model.supplier);
+            }));
+}
 ```
 
-The fields show the bean — a change a handler makes to it shows too —,
-except while the form state has messages: then they show the input as
-typed, so nothing is lost. Invalid input lives only in the `FormState`,
-never in the bean.
+The fields show the bean — a change a listener makes to it shows too —,
+except while input is kept: then they show it as typed, so nothing is lost.
+Invalid input never reaches the bean. `writeBean(values, bean)` writes
+without asking; `hasChanges(e, bean)` says whether the input means other
+values than the bean holds. A field without a setter is read-only for the
+bean.
+
+**Records.** Declare the binding with the record's class, as `PRODUCT_FORM`
+above; fields are matched to components by name and checked when the binding
+is declared — a name that matches no component, a `BigDecimal` for a
+`long`, a field that can be empty for a primitive (mark it `required()`)
+fail at once. `writeRecordIfValid(e, existing)` builds a copy with the
+changes; components without a field are copied from `existing`, without one
+(`null`) they are `null`, `0` or `false`.
 
 **Validate on change.** `FormBinding.of(...).validateOnChange()` gives every
 field a change listener whose payload is that field alone: leaving a field
-sends one small request, the field's message appears or goes, and in a form
-shown with a bean a valid value is written into it. Only that field (and what
-renders from the bean) is patched; what the user typed in other fields and
-has not sent stays as it is. Rules across fields wait for the submit. Needs
-the SPA; off by default.
+sends one small request, the field's message appears or goes, and a valid
+value is written into the bean (a record cannot be written to, so its form
+keeps the input). Only that field (and what renders from the bean) is
+patched; what the user typed in other fields and has not sent stays as it
+is. Rules across fields wait for the submit. Needs the SPA; off by default.
 
-**In a row.** `onRowSave` hands over the row's values;
-`writeBeanIfValid(values, table.rowForm(), bean)` writes them into the row's
-bean (only the editable columns), `writeRecordIfValid(values, …, existing)`
-builds the changed record.
+**In a row.** A table's row save hands over the `EditedRow` and the row's
+values; `writeBeanIfValid(values, row, bean)` writes them into the row's
+bean (only the editable columns), `writeRecordIfValid(values, row, existing)`
+builds the changed record — a validator's messages land on the row.
 
 ## Bean Validation
 
@@ -313,8 +495,8 @@ provider.
 ```
 
 ```java
-static final FormBinding<Supplier> SUPPLIER_FORM = BeanValidation.of(validator)
-        .bind(Supplier.class, FormBinding.of(NAME, EMAIL, LEAD_DAYS).validateOnChange());
+static final FormBinding<Supplier> SUPPLIER_FORM = BeanValidation.of(VALIDATOR)
+        .bind(Supplier.class, FormBinding.of(NAME, EMAIL, LEAD_DAYS, PREFERRED).validateOnChange());
 ```
 
 - **Per field**: the constraints of the property named like the field, on
@@ -341,60 +523,68 @@ there.
 ## Tables
 
 A `TableBinding` declares a table once — columns with name, label, how to
-read the cell and whether it sorts, and the row id — and renders it from a
-data source that is asked only for the rows on screen. Page, sort and the row
-being edited live in a small `TableState`; the rows never go into the state.
+read the cell and whether it sorts, and the row id. The model holds a small
+`TableState` — page, sort, the row being edited — and the rows shown, a
+`TablePage` (items and total) that `load` fills from a data source asked
+only for the rows on screen:
 
 ```java
-static final TableBinding<Product> PRODUCT_TABLE = TableBinding.of(p -> p.id().toString(),
+static final TableBinding<Product> PRODUCT_TABLE = TableBinding.of(product -> product.id().toString(),
         TableColumn.of("sku", "SKU", Product::sku).sortable(),
-        TableColumn.editable(NAME).sortable(),                  // a FormField: edited in the row
-        TableColumn.editable(PRICE).sortable())
-    .pageSize(8).loadMore();                                    // leave loadMore() out for pages
+        TableColumn.editable(ProductEditor.NAME).sortable(),     // a FormField: edited in the row
+        TableColumn.editable(ProductEditor.PRICE).sortable())
+    .pageSize(8).loadMore();                                     // leave loadMore() out for pages
 
-// State has `TableState table = new TableState()`
-BoundTable products = table("products", PRODUCT_TABLE, s.table, (offset, limit, sort) ->
-        new TableDataSource.Page<>(repo.find(sort, offset, limit), repo.count()))
-    .onRowSave((rowId, v) -> repo.update(rowId, v.get(NAME), v.get(PRICE)));
-products.table().rowAction(onRow(UiAction.danger("delete", "Delete")).click(e -> repo.delete(e.rowId())));
-page.child(products.node());
+private void reload(Model model) {
+    model.products = PRODUCT_TABLE.load(model.table, (offset, limit, sort) ->
+            new TablePage<>(products.find(model.query, sort, offset, limit), products.count(model.query)));
+}
+// …
+table(PRODUCT_TABLE, model.table, model.products, () -> reload(model),
+        (row, values) -> products.byId(UUID.fromString(row.id())).ifPresent(product ->
+                products.save(ProductEditor.PRODUCT_FORM.writeRecord(values, product))))
 ```
 
-- **Sorting.** A sortable header sends its column and the next direction —
-  the sorted one flips —; the table goes back to page 1 and shows the marker.
-  The source gets a `TableSort` (`null` while unsorted).
-- **Data source.** `(offset, limit, sort) → items + total`, asked once per
-  render. With pages it is the page shown; the pagination footer appears
-  once there is more than one page.
-- **Load more.** With `loadMore()` a button below the table asks for one page
-  more; the source is asked for everything loaded so far, and the patch
-  appends only the new rows. Place `node()` — table and button. Loading on
-  scroll would need a scroll trigger in the core client, which it does not
-  have yet.
+`table(...)` returns the `UiTable` — add a title, actions and row actions to
+it. Its id is the `TableState`'s path in the model (`table`).
+
+- **Sorting, pages, *Load more*** change the `TableState` and then call the
+  `reload` you pass, which loads the rows anew. A sortable header sends its
+  column and the next direction — the sorted one flips —; the table goes back
+  to page 1 and shows the marker. The source gets a `TableSort` (`null`
+  while unsorted). `load` also moves a page past the end back to the last
+  one. With rows read in `beforeRender`, leave `reload` out:
+  `table(LIST, model.table, model.products)`.
+- **Pages or *Load more*.** With pages the pagination footer appears once
+  there is more than one page. With `loadMore()` a button below the table
+  (`table-more`, the two in a stack `table-block`) asks for one page more;
+  the source is asked for everything loaded so far, and the patch appends
+  only the new rows. Loading on scroll would need a scroll trigger in the
+  core client, which it does not have yet.
 - **Editing in the row.** An editable column names its `FormField`. *Edit*
   turns that row's editable cells into the fields; *Save* checks and converts
   like a `FormBinding` — errors under the field in the cell, input kept —
-  and hands the typed values and the row id to `onRowSave`; *Cancel*
-  restores the row. One row at a time: editing another row, sorting or
-  paging drops unsaved input. Entering and leaving edit mode is a `MERGE` of
-  that row only. A save handler keeps the row in edit mode by putting a
-  message into `s.table.rowForm()`. `editWith(FORM)` edits rows with the
-  rules and validator of the form the fields are declared in — cross-field
-  rules and Bean Validation included; a rule reading a field that is not an
-  editable column is skipped in the row, and a message for the whole form
-  shows on the row's first editable cell.
-- **Limits.** Row ids are page-wide: two tables with the same items need
-  different row ids. Editing in a row needs the SPA — a `<form>` cannot span
-  a table row's cells, so without JavaScript use a binding without editable
-  columns; sorting, paging and *Load more* work without JavaScript.
+  and calls the row save handler with the `EditedRow` and the typed values.
+  A message put on the row there (`row.fieldError("name", "Taken.")`,
+  `row.formError(...)`) keeps it in edit mode; otherwise it leaves edit mode
+  and `reload` runs. *Cancel* restores the row. One row at a time: editing
+  another row, sorting or paging drops unsaved input. Entering and leaving
+  edit mode is a `MERGE` of that row only. `editWith(FORM)` edits rows with
+  the rules and validator of the form the fields are declared in —
+  cross-field rules and Bean Validation included; a rule reading a field that
+  is not an editable column is skipped in the row, and a message for the
+  whole form shows on the row's first editable cell.
+- **Limits.** Editing in a row needs the SPA — a `<form>` cannot span a table
+  row's cells, so without JavaScript use a binding without editable columns;
+  sorting, paging and *Load more* work without JavaScript.
 
 ## Without JavaScript
 
 The SSR renderer turns the same trigger into a native `<form method="post">`.
 The endpoint applies the event and answers `303 See Other` back to the
-instance, whose `GET` renders the new state; toasts wait in the store for
-that page. This needs the state on the server (see below). Nothing to configure beyond what renders any page as HTML on
-your host. The
+instance, whose `GET` renders the new model; toasts wait in the store for
+that page. This needs the state on the server (see below). Nothing to
+configure beyond what renders any page as HTML on your host. The
 [stateful demo](https://github.com/mindconnect-ai/mc-semantic-ui/tree/main/demo/mc-sui-stateful-demo)
 switches between the two with a cookie.
 
@@ -410,34 +600,38 @@ view class does not change and does not know.
 - **`CLIENT`** — the server keeps nothing. Every answer carries the whole
   instance as a signed packet in the `Sui-View-State` header, every page asks
   the SPA to send it back with its triggers (`UiPage.requestHeaders`), and
-  the next event brings it along. Render #1 of the incoming state is the page
+  the next event brings it along. Render #1 of the incoming model is the page
   the client is showing; if the data behind the view moved on since, the
   answer is the whole page instead of a patch. No store, no sweeping, no
   per-owner limit, no version conflicts.
 
 ```java
-byte[] key = …;   // ≥ 32 random bytes, the same on every node, from your secrets
+byte[] key = secrets.get();   // ≥ 32 random bytes, the same on every node, from your secrets
 var views = new SuiViewEndpoint(SuiViewSettings.defaults()
                 .withStateLocation(SuiViewSettings.StateLocation.CLIENT)
                 .withClientStateKey(key),
         new InMemoryViewStateStore(), mapper)            // the store stays empty
-        .register(CounterView::new);
+        .register(CounterPage::new);
 ```
 
-Pick `CLIENT` for small states and many users — nothing to store, nothing to
-share between nodes. Stay on `SERVER` when the state is large, must not be
+Pick `CLIENT` for small models and many users — nothing to store, nothing to
+share between nodes. Stay on `SERVER` when the model is large, must not be
 seen, must survive a reload, or no-JS browsers matter. The limits:
 
 - **Size.** The packet is capped (`maxClientStateBytes`, 4096 encoded, to fit
-  the 8 KB header limit of Tomcat with room for cookies). A bigger state is a
-  programming error: the call fails naming the view and the size.
+  the 8 KB header limit of Tomcat with room for cookies). A bigger model
+  fails the call with a message naming the view, the size and the remedy:
+  mark the model's fields with loaded data `transient` and fill them in
+  [`beforeRender`](#data-the-model-does-not-store), keep fewer rows in it, or
+  keep the state on the server. Typical sizes are listed there.
 - **Nothing secret.** The packet is signed (HMAC-SHA256), not encrypted: the
-  user can read the state, but not change it. It is bound to the owner, the
+  user can read the model, but not change it. It is bound to the owner, the
   route's view class and the idle timeout; anything else finds the page
   expired, the same answer the server mode gives.
 - **Reload.** The address names the view, not an instance: a reload starts
-  from `initialState`, with the route's query parameters.
-- **Push.** A push that changed something is answered with the whole page, see [Push](#push).
+  from `initialModel`, with the route's query parameters.
+- **Push.** A push that changed something is answered with the whole page,
+  see [Push](#push).
 - **JavaScript.** It needs the browser SPA. A form post without JavaScript
   has no packet to send and lands on a fresh page; the JavaFX client does not
   send the packet either. Without a key the endpoint refuses to be built.
@@ -445,36 +639,43 @@ seen, must survive a reload, or no-JS browsers matter. The limits:
 ## Push
 
 A change made elsewhere reaches the open pages that show it, without a click.
-The view declares its interest in `render`; the application announces the
-change:
+The view declares its interest in `render` and loads in `refresh`; the
+application announces the change:
 
 ```java
-@Override protected UiNode render(State s) {
-    subscribe("products");                  // like dialog(...): declared again every render
+@Override
+protected UiNode render(Model model) {
+    subscribe("products");
     …
+}
+
+@Override
+protected void refresh(Model model) {      // on a reload, the back button and a push
+    reload(model);
 }
 
 products.onChange(() -> views.publish("products"));   // any thread; returns at once
 ```
 
-A topic is a plain string — `"order-" + id` for one order — matched exactly.
-Components call `subscribe` the same way.
+A topic is a plain string — `"order-" + id` for one order — matched exactly,
+and declared again by every render. Components call `subscribe` the same way.
 
 **Notify, then fetch.** `publish` renders nothing on its own. It tells every
 subscribed page to refresh, over one SSE stream per page (a `trigger`
 event); the page fires its refresh event like a click, and the normal path
-renders, diffs and answers with the patch — an empty one when nothing on the
-page changed. This works the same in both state locations (with the state in
-the client the server has nothing to render from until the page sends its
-packet), goes through the client's trigger queue so it cannot race a click,
-and keeps the version check meaningful. It costs one round trip per push.
-Publishes in a burst before the page refreshed are one refresh.
+runs `refresh(model)`, renders, diffs and answers with the patch — an empty
+one when nothing on the page changed. This works the same in both state
+locations (with the state in the client the server has nothing to render
+from until the page sends its packet), goes through the client's trigger
+queue so it cannot race a click, and keeps the version check meaningful. It
+costs one round trip per push. Publishes in a burst before the page
+refreshed are one refresh.
 
 **The stream** is named in the page's `activeStreams`, so the SPA opens it,
 and follows on the server when a later render declares other topics; a page
 that subscribes for the first time is answered with the whole page. It is
 served to the page's owner only and only for the topics its render declared:
-on the server by rendering the stored state when the stream is opened, in the
+on the server by rendering the stored model when the stream is opened, in the
 client through a token in its address signed with the packet's key. A
 heartbeat every 20 seconds keeps it open and frees the connection of a page
 that has gone. A stream lost to sleep or the network is opened again by the
@@ -495,7 +696,7 @@ without JavaScript, and no polling fallback.
 ## Configuration and clustering
 
 ```java
-new SuiViewEndpoint(SuiViewSettings.defaults()      // /sui/s, _v, 30 min idle, 50 per owner, 0.6, sweep every minute
+return new SuiViewEndpoint(SuiViewSettings.defaults()      // /sui/s, _v, 30 min idle, 50 per owner, 0.6, sweep every minute
                 .withIdleTimeout(Duration.ofMinutes(10)),
         new InMemoryViewStateStore(), mapper);
 ```
@@ -503,7 +704,7 @@ new SuiViewEndpoint(SuiViewSettings.defaults()      // /sui/s, _v, 30 min idle, 
 `ViewStateStore` is the SPI for where instances live. A shared store lets
 every node of a cluster serve every event — no sticky sessions. The
 store's version check catches a lost race; the event is applied once more
-against the fresh state before the client is told to reload. Idle instances
+against the fresh model before the client is told to reload. Idle instances
 are swept by the next call once the reap interval has passed; no thread is
 started. Instances are bound to the principal (or a random token in the
 session when anonymous) and invisible to anyone else.
@@ -532,12 +733,12 @@ The **PostgreSQL store** is plain JDBC on a `DataSource`: one table
 (`sui_view_instance` unless named otherwise), created only by an explicit
 `createSchema()` or your own migration. `update` is a single `UPDATE … WHERE
 id = ? AND version = ?`, so of two nodes racing from one version one wins;
-the idle sweep and the per-owner limit are one indexed `DELETE` each. State
+the idle sweep and the per-owner limit are one indexed `DELETE` each. Model
 and page are `text` — nothing queries inside them. The DDL is in the module's
 README.
 
 **Sizing.** Every open tab is one instance, holding the last page it got next
-to the state — a table view can be tens of kilobytes per tab. The idle
+to the model — a table view can be tens of kilobytes per tab. The idle
 timeout and `maxInstancesPerOwner` bound the total; the usual idle sweep
 cleans up with any store.
 
@@ -560,37 +761,88 @@ public class StatefulViewConfiguration {
 
     @ConfigurationProperties("demo.views")
     public record ViewProperties(@DefaultValue("SERVER") StateLocation stateLocation,
-                                 String clientStateKey, @DefaultValue("30m") Duration idleTimeout) { }
+                                 String clientStateKey,
+                                 @DefaultValue("30m") Duration idleTimeout) {
+    }
 
-    @Bean SuiViewSettings suiViewSettings(ViewProperties p) {
-        var settings = SuiViewSettings.defaults().withStateLocation(p.stateLocation()).withIdleTimeout(p.idleTimeout());
-        if (p.clientStateKey() != null && !p.clientStateKey().isBlank()) {
-            settings = settings.withClientStateKey(Base64.getDecoder().decode(p.clientStateKey()));  // from an env variable
+    @Bean
+    SuiViewSettings suiViewSettings(ViewProperties properties) {
+        var settings = SuiViewSettings.defaults()
+                .withStateLocation(properties.stateLocation())
+                .withIdleTimeout(properties.idleTimeout());
+        if (properties.clientStateKey() != null && !properties.clientStateKey().isBlank()) {
+            settings = settings.withClientStateKey(Base64.getDecoder().decode(properties.clientStateKey()));
         }
         return settings;
     }
 
-    @Bean ViewStateStore viewStateStore() { return new InMemoryViewStateStore(); }
+    @Bean
+    ViewStateStore viewStateStore() {
+        return new InMemoryViewStateStore();
+    }
 
-    @Bean BeanValidation beanValidation(jakarta.validation.Validator validator) {   // Spring Boot's own
+    @Bean
+    BeanValidation beanValidation(Validator validator) {
         return BeanValidation.of(validator);
     }
 
-    @Bean SuiViewEndpoint suiViewEndpoint(SuiViewSettings settings, ViewStateStore store, ObjectMapper mapper,
-                                          CustomerService customers, BeanValidation beanValidation) {
+    @Bean
+    SuiViewEndpoint suiViewEndpoint(SuiViewSettings settings, ViewStateStore store, ObjectMapper mapper,
+                                    CustomerService customers, BeanValidation beanValidation) {
         return new SuiViewEndpoint(settings, store, mapper)
                 .register(() -> new CustomerPage(customers, beanValidation));
     }
 
-    @Bean ApplicationListener<PayloadApplicationEvent<CustomerChangedEvent>> pushCustomerChanges(SuiViewEndpoint views) {
+    @Bean
+    ApplicationListener<PayloadApplicationEvent<CustomerChangedEvent>> pushCustomerChanges(SuiViewEndpoint views) {
         return ApplicationListener.forPayload(changed -> views.publish(CustomerPage.TOPIC));
     }
 
-    @Bean UiAppShell spaShell(SuiServerRenderer renderer) {
+    @Bean
+    UiAppShell spaShell(SuiServerRenderer renderer) {
         var document = new SuiHtmlDocument(renderer);
         var withSpa = new SuiHtmlDocument.Options(null, "/spa/spa-bootstrap.js", null);
         return (request, page) -> UiResponse.html(document.render(page, withSpa));
     }
+}
+```
+
+The demo's `CustomerPage` is an ordinary view whose collaborators are Spring
+beans, handed in by the factory; its edit dialog is a component,
+`CustomerEditComponent`, checked by the bean's annotations through Spring's
+own validator:
+
+```java
+public CustomerPage(CustomerService customers, BeanValidation beanValidation) {
+    this.customers = customers;
+    this.editor = new CustomerEditComponent(beanValidation);
+    on(editor.saved, (model, customer) -> {
+        customers.save(customer);
+        toast(UiToast.success("Customer saved."));
+        model.editing = null;
+        model.customers = customers.findAll();
+    });
+    on(editor.cancelled, (model, customer) -> model.editing = null);
+}
+
+@Override
+protected void refresh(Model model) {
+    model.customers = customers.findAll();
+}
+```
+
+```java
+public CustomerEditComponent(BeanValidation beanValidation) {
+    this.customerForm = beanValidation.bind(Customer.class, FormBinding.of(NAME, EMAIL));
+}
+
+@Override
+protected UiNode render(Customer customer) {
+    return form(customerForm, customer)
+            .action(on(UiAction.primary("Save")).click(e -> {
+                if (customerForm.writeBeanIfValid(e, customer)) saved.fire(customer);
+            }))
+            .action(on(UiAction.secondary("Cancel")).click(e -> cancelled.fire(customer)));
 }
 ```
 
@@ -600,6 +852,8 @@ public class StatefulViewConfiguration {
   Spring matches by the declared type, and whoever calls `publish` needs it.
 - **Push without a cycle**: the service publishes a Spring event, a listener
   bean forwards it to `views.publish(...)`; the service never sees the views.
+  The page subscribes to `CustomerPage.TOPIC` and loads the list again in
+  `refresh`.
 - **HTML for a browser** needs Handlebars and
   `mindconnect.sui.ssr.enabled=true`, which gives the `SuiServerRenderer`
   bean. Without a `UiAppShell` the page is plain server-rendered HTML — the
@@ -615,9 +869,9 @@ public class StatefulViewConfiguration {
 
 Stateless pages and stateful views coexist in one application, page by page;
 a view can `navigate("/admin/products")` to a controller page and a
-controller page can link to a route. Compared with Vaadin Flow, the state is
+controller page can link to a route. Compared with Vaadin Flow, the model is
 a JSON document rather than a Java object graph on a sticky node, the
-listeners are re-bound rather than serialised, and the same view is also a
+listeners are bound again rather than serialised, and the same view is also a
 no-JS site. The same screen written in Swing, in Vaadin Flow and as a view is
 in [Compared with Vaadin and Swing](./stateful-compared.md).
 

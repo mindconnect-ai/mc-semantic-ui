@@ -3,64 +3,63 @@ package ai.mindconnect.ui.stateful;
 import ai.mindconnect.ui.model.UiDialog;
 import ai.mindconnect.ui.model.UiForm;
 import ai.mindconnect.ui.model.UiNode;
+import ai.mindconnect.ui.model.UiTable;
 import ai.mindconnect.ui.model.UiToast;
 
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.util.HashSet;
 import java.util.Map;
 import java.util.Objects;
-import java.util.Set;
-import java.util.regex.Pattern;
+import java.util.function.BiConsumer;
 
 /**
  * What a {@link SuiView} and a {@link SuiComponent} have in common: a
- * {@link #render(Object)} of their own state, listeners bound with
- * {@link #on(UiNode)} into the one listener table of the page, dialogs,
- * toasts, navigation, and {@link #child} to place a component.
+ * {@link #render} of their model, listeners bound with {@link #on(UiNode)}
+ * into the one listener table of the page, forms, tables, dialogs, toasts and
+ * navigation.
  *
- * <p>Every part has an id namespace: a view's is empty, a component's is the
- * chain of {@code child} names that led to it, joined by
- * {@link #ID_SEPARATOR}. {@link #id(String)} spells a local id in it.
+ * <p>Every part renders under an id prefix: a view's is empty, a mounted
+ * component's is the path of its model in its parent's, joined by
+ * {@link #ID_SEPARATOR} down the chain ({@code "apples"},
+ * {@code "editing.address"}). Every id in a component's tree gets it —
+ * nodes, fields, dialogs —, so the same component can be mounted twice.
  *
  * <p>Not extended directly: write a {@link SuiView} or a {@link SuiComponent}.
  */
-public abstract class SuiStatefulPart<S> {
+public abstract class SuiStatefulPart<M> {
 
     /**
-     * Joins child names and a local id. Kept by the event URL's path segment,
-     * {@code getElementById}, the client's quoted attribute selectors and
-     * form field names alike; never part of a child name.
+     * Joins the steps of an id prefix and a local id. Kept by the event URL's
+     * path segment, {@code getElementById}, the client's quoted attribute
+     * selectors and form field names alike.
      */
     public static final String ID_SEPARATOR = ".";
 
-    private static final Pattern CHILD_NAME = Pattern.compile("[A-Za-z0-9_-]+");
+    /** The page rendering on this thread. */
+    static final ThreadLocal<SuiView<?>> RENDERING = new ThreadLocal<>();
+    /** The mount whose listener runs on this thread. */
+    static final ThreadLocal<Mount> HANDLING = new ThreadLocal<>();
 
     /** The page this part renders into; a view is its own. */
     private SuiView<?> page;
-    /** Empty for a view, {@code "editor"} or {@code "editor.line-7"} for a component. */
-    private String idPrefix = "";
-    private boolean rendering;
-    private Set<String> childNames;
 
     SuiStatefulPart() {
     }
 
-    /** The tree for this state. Bind listeners with {@link #on(UiNode)} while building it. */
-    protected abstract UiNode render(S state);
-
-    // ── ids ────────────────────────────────────────────────────────────────
+    /**
+     * The tree for this model. Reads the model and nothing else — no service,
+     * no repository: what the page shows is in the model. Bind listeners with
+     * {@link #on(UiNode)} while building it; a listener changes the model,
+     * and the framework renders again.
+     */
+    protected abstract UiNode render(M model);
 
     /**
-     * The page-wide id for {@code localId}: itself in a view, prefixed with
-     * the component's namespace in a component ({@code "editor.save"}). Every
-     * id inside a component goes through here — nodes, fields, dialogs — so
-     * two instances of it on one page never clash.
+     * Runs before every {@link #render} — also the one that finds the
+     * listener of an event — to fill what the model does not store:
+     * {@code transient} fields, read fresh each time. Empty by default.
      */
-    protected final String id(String localId) {
-        requireRendering();
-        Objects.requireNonNull(localId, "localId");
-        return idPrefix.isEmpty() ? localId : idPrefix + ID_SEPARATOR + localId;
+    protected void beforeRender(M model) {
     }
 
     // ── binding ────────────────────────────────────────────────────────────
@@ -68,13 +67,16 @@ public abstract class SuiStatefulPart<S> {
     /**
      * Binds listeners to {@code node}. Each binder method sets the matching
      * trigger on the node, registers the handler for this render, and hands
-     * the node back so the call slots into the existing builders:
+     * the node back so the call slots into the builders:
      *
      * <pre>{@code
-     * form.action(on(UiAction.primary("save", "Save")).click(e -> save(s, e)));
+     * on(UiAction.primary("+1")).click(e -> model.count++)
      * }</pre>
      *
-     * <p>To listen for two events on one node, call {@code on(...)} twice.
+     * <p>A node without an id gets one from its label and kind ({@code "+1"}
+     * → {@code "plus-1-action"}, {@code "New product"} → {@code "new-product-action"}),
+     * made unique in this part by a number ({@code "delete-action-2"}). To listen for two events on one node, call
+     * {@code on(...)} twice.
      */
     protected final <N extends UiNode> Binder<N> on(N node) {
         return new Binder<>(this, node, false);
@@ -89,137 +91,147 @@ public abstract class SuiStatefulPart<S> {
         return new Binder<>(this, node, true);
     }
 
-    // ── components ─────────────────────────────────────────────────────────
-
     /**
-     * Renders {@code component} here, with {@code state} — a field of this
-     * part's own state, created by this part — and returns its tree to place
-     * in this one. {@code name} is the component's namespace: unique among
-     * this part's children in one render, stable across renders, and made of
-     * letters, digits, {@code -} and {@code _}; derive it from data in a list
-     * ({@code "line-" + line.id()}).
-     *
-     * <p>The component is made fresh in every render, so whatever the parent
-     * hands it — collaborators, labels, callbacks like
-     * {@code onSaved(() -> s.editing = false)} — is set right here.
+     * Listens to what a component this part mounts tells it — once, where the
+     * component is created, typically the constructor:
+     * {@code on(editor.saved, (model, customer) -> model.editing = null)}.
+     * {@code listener} gets this part's model of the mount the event came
+     * from, and the value fired.
      */
-    protected final <C> UiNode child(String name, C state, SuiComponent<C> component) {
-        requireRendering();
-        Objects.requireNonNull(component, "component");
-        if (name == null || !CHILD_NAME.matcher(name).matches()) {
-            throw new IllegalArgumentException("a child name is made of letters, digits, '-' and '_', got \""
-                    + name + "\"");
-        }
-        if (!childNames.add(name)) {
-            throw new IllegalStateException("two children named \"" + name + "\" in " + describe()
-                    + " — child names must be unique within their parent");
-        }
-        if (state == null) {
-            throw new IllegalArgumentException("child \"" + name + "\" got no state: create it in "
-                    + describe() + "'s state before rendering the child");
-        }
-        SuiStatefulPart<C> part = component;
-        if (part.page != null) {
-            throw new IllegalStateException("this " + component.getClass().getSimpleName()
-                    + " was already rendered as \"" + part.idPrefix + "\"; make a new one per child");
-        }
-        part.page = page;
-        part.idPrefix = id(name);
-        return part.renderPart(state);
+    protected final <T> void on(Event<T> event, BiConsumer<M, T> listener) {
+        event.listen(this, listener);
     }
 
     // ── forms ──────────────────────────────────────────────────────────────
 
     /**
-     * A form with the fields of {@code binding} as {@code state} has them:
-     * the user's last input, each field's message, the form's message above
-     * them. Ids go through {@link #id(String)} — the form's and every
-     * field's —, so the form works in a component as in a view. Add the
-     * buttons to the returned form; read the submit with
-     * {@link FormBinding#submit}.
+     * A form with the fields of {@code binding} showing {@code bean} — an
+     * object of this part's model. The form's id is the bean's place in the
+     * model ({@code "supplier"}), or {@code "form"} when the bean is the
+     * part's whole model. Input that did not reach the bean yet — text that
+     * cannot be read, a value a rule refused — is kept by the framework and
+     * shown with its message until it is fixed. Add the buttons to the
+     * returned form; read it in their listeners with
+     * {@link FormBinding#writeBeanIfValid}, {@link FormBinding#writeRecordIfValid}
+     * or {@link FormBinding#submit}.
      */
-    protected final UiForm form(String localId, FormBinding<?> binding, FormState state) {
-        return boundForm(localId, binding, state, null);
+    protected final <T> UiForm form(FormBinding<T> binding, T bean) {
+        Mount mount = currentMount();
+        requireBean(bean);
+        String path = mount.pathOf(bean, "form(...)", "form(\"id\", binding, bean)");
+        return boundForm(mount, path.isEmpty() ? "form" : path, binding, bean);
     }
 
-    /**
-     * {@link #form(String, FormBinding, FormState)} showing {@code bean} —
-     * typically kept in this part's own state next to {@code state}: each
-     * field shows the bean's value, except while {@code state} has messages,
-     * when it shows the input as typed. Write into the bean with
-     * {@link FormBinding#writeBeanIfValid}; with
-     * {@link FormBinding#validateOnChange()} each valid field is written as
-     * the user leaves it.
-     */
-    protected final <T> UiForm form(String localId, FormBinding<T> binding, FormState state, T bean) {
-        return boundForm(localId, binding, state, Objects.requireNonNull(bean, "bean"));
+    /** {@link #form(FormBinding, Object)} with an id of its own, for a bean the model holds at no single place. */
+    protected final <T> UiForm form(String id, FormBinding<T> binding, T bean) {
+        Mount mount = currentMount();
+        requireBean(bean);
+        return boundForm(mount, Objects.requireNonNull(id, "id"), binding, bean);
     }
 
-    private <T> UiForm boundForm(String localId, FormBinding<T> binding, FormState state, T bean) {
-        requireRendering();
-        Objects.requireNonNull(state, "a bound form needs its FormState — create it in the state before rendering");
-        UiForm form = UiForm.of(id(localId), null);
-        binding.render(state, bean, this::id, (field, rendered) -> {
+    private static void requireBean(Object bean) {
+        if (bean == null) {
+            throw new IllegalArgumentException("a form needs the object it shows — put one into the model before rendering the form");
+        }
+    }
+
+    private <T> UiForm boundForm(Mount mount, String localId, FormBinding<T> binding, T bean) {
+        String formId = mount.id(localId);
+        PageForms forms = page.forms();
+        forms.rendered(mount.prefix, formId, binding);
+        FormState shown = forms.shown(formId, binding.basisOf(bean));
+        UiForm form = UiForm.of(formId, null);
+        mount.namespaced(form);
+        binding.render(shown, bean, mount::id, (field, rendered) -> {
+            mount.namespaced(rendered);
             if (binding.validatesOnChange()) {
                 // Only this field's value travels: the others keep what the user has typed and not yet sent.
-                on(rendered).payload(rendered.getId()).change(e -> binding.changed(field, e, state, bean));
+                new Binder<>(this, rendered, false).payloadOf(rendered.getId())
+                        .change(e -> binding.changed(field, e, forms.pendingFor(formId), bean));
             }
             form.field(rendered);
         });
-        return form.error(state.formError());
+        return form.error(shown == null ? null : shown.formError());
     }
 
     // ── tables ─────────────────────────────────────────────────────────────
 
     /**
-     * A table with the columns of {@code binding} and the rows {@code source}
-     * has for {@code state}'s page and sort; page and sort listeners are
-     * bound and update {@code state}. Ids go through {@link #id(String)}, so
-     * the table works in a component as in a view. Add actions and row
-     * actions to {@link BoundTable#table()}; place {@link BoundTable#node()}.
+     * A table with the columns of {@code binding} and the rows of
+     * {@code rows} — a page the model holds, see {@link TableBinding#load} —,
+     * as {@code state}, a {@link TableState} of the model, has page and sort.
+     * Its id is the state's place in the model, or {@code "table"} when the
+     * state is the part's whole model. The sort and paging listeners only
+     * update {@code state}: use this for rows filled in {@link #beforeRender}.
      */
-    protected final <T> BoundTable table(String localId, TableBinding<T> binding, TableState state,
-                                         TableDataSource<T> source) {
-        requireRendering();
-        Objects.requireNonNull(state, "a bound table needs its TableState — create it in the state before rendering");
-        Objects.requireNonNull(source, "source");
-        return binding.render(this, localId, state, source);
+    protected final <T> UiTable table(TableBinding<T> binding, TableState state, TablePage<T> rows) {
+        return table(binding, state, rows, null, null);
+    }
+
+    /**
+     * {@link #table(TableBinding, TableState, TablePage)} whose sort, page and
+     * "load more" listeners call {@code reload} after updating {@code state}
+     * — typically {@code () -> model.products = PRODUCTS.load(model.table, source)}.
+     */
+    protected final <T> UiTable table(TableBinding<T> binding, TableState state, TablePage<T> rows, Runnable reload) {
+        return table(binding, state, rows, reload, null);
+    }
+
+    /**
+     * {@link #table(TableBinding, TableState, TablePage, Runnable)} for a table
+     * with editable columns: a valid Save of an edited row calls
+     * {@code rowSave}, then {@code reload}; the row stays in edit mode when
+     * {@code rowSave} put a message on the {@link EditedRow}.
+     */
+    protected final <T> UiTable table(TableBinding<T> binding, TableState state, TablePage<T> rows, Runnable reload,
+                                      RowSaveHandler rowSave) {
+        Mount mount = currentMount();
+        Objects.requireNonNull(state, "a table needs its TableState — keep one in the model");
+        if (rows == null) {
+            throw new IllegalArgumentException("table(...) got no rows: fill them into the model when it is made and "
+                    + "in the listeners that change them, or in beforeRender for a transient field");
+        }
+        String path = mount.pathOf(state, "table(...)", "keep the TableState at one place in the model");
+        return binding.render(this, mount, path.isEmpty() ? "table" : path, state, rows,
+                reload == null ? () -> { } : reload, rowSave);
     }
 
     // ── render-time declarations ───────────────────────────────────────────
 
     /**
-     * Declares a dialog as open for this render. Call it from {@code render}
-     * whenever the state says the dialog is open; leave it out to close it.
-     * In a component, its id comes from {@link #id(String)}.
+     * A dialog showing {@code content} — open while there is content: a
+     * component mounted with {@code null} ({@code editor.of(model.editing)})
+     * renders nothing, and so the dialog is closed. Place it anywhere in the
+     * tree, or leave it out of the tree; it opens over the page either way.
      *
      * <p>The user closing it — its ×, the backdrop, Escape — is an event:
-     * bind it with {@code on(dialog).close(e -> s.editor = null)}, and the
-     * next render leaves the dialog out. A dialog declared without a close
-     * listener cannot be closed by the user alone: its close is answered
-     * with a fresh render, which still has it open. The client never removes
-     * a stateful dialog on its own, so the screen and the state cannot
-     * disagree — not after a reload, not on the stored page.
+     * {@code on(dialog(...)).close(e -> model.editing = null)}. Without a
+     * close listener the user cannot close it alone: the next render still has
+     * it. Its id is the mounted component's prefix and {@code -dialog}
+     * ({@code "editing-dialog"}), or made from the title.
      */
-    protected final void dialog(UiDialog dialog) {
-        requireRendering();
-        Objects.requireNonNull(dialog.getId(), "a dialog needs an id");
-        requireOwnId(dialog.getId());
-        if (dialog.getOnClose() == null) on(dialog).close(e -> { });
-        page.declareDialog(dialog);
+    protected final UiDialog dialog(String title, UiNode content) {
+        Mount mount = currentMount();
+        String childPrefix = content == null ? null : mount.childPrefixOf(content);
+        String slug = Mount.slug(title);
+        UiDialog dialog = UiDialog.withId(childPrefix != null ? childPrefix + "-dialog"
+                : mount.id(mount.generatedId((slug.isEmpty() ? "" : slug + "-") + "dialog")), title, content);
+        mount.namespaced(dialog);
+        page.declareDialog(dialog, content != null);
+        if (content != null) mount.dialog(dialog);
+        return dialog;
     }
 
     /**
      * Declares that this render shows what {@code topic} names: while the
      * page is open in the browser, a {@code publish(topic)} anywhere in the
-     * application makes it fetch a fresh render of its state. Call it from
-     * {@code render} like {@link #dialog}: every render says again what it is
-     * interested in, and leaving the call out ends the interest. A topic is a
-     * plain string — {@code "products"}, {@code "order-" + id} — matched
-     * exactly. Needs the browser client.
+     * application makes it fetch itself again — {@link SuiView#refresh} runs,
+     * then a render. Every render says again what it is interested in.
+     * A topic is a plain string — {@code "products"}, {@code "order-" + id} —
+     * matched exactly. Needs the browser client.
      */
     protected final void subscribe(String topic) {
-        requireRendering();
+        currentMount();
         if (topic == null || topic.isBlank()) throw new IllegalArgumentException("a topic needs a name");
         page.declareTopic(topic);
     }
@@ -269,64 +281,69 @@ public abstract class SuiStatefulPart<S> {
 
     // ── framework side ─────────────────────────────────────────────────────
 
-    /** Makes a view the page it renders into. */
     final void becomePage(SuiView<?> view) {
         this.page = view;
     }
 
-    /** Runs {@link #render} with this part marked as rendering. */
-    final UiNode renderPart(S state) {
-        rendering = true;
-        childNames = new HashSet<>();
-        try {
-            return render(state);
-        } finally {
-            rendering = false;
-            childNames = null;
-        }
+    final SuiView<?> page() {
+        return page;
     }
 
     /**
-     * Registers a listener in the page's table. A component's handler sees
-     * the form values under their local names: {@code e.value("name")} for
-     * the field {@code id("name")}.
+     * Renders this part as {@code mount}: {@link #beforeRender}, {@link #render},
+     * then every id in the tree that is not page-wide yet gets the prefix.
      */
-    final void bind(UiNode node, String event, UiEventHandler handler) {
-        requireRendering();
-        Objects.requireNonNull(handler, "handler");
-        if (node.getId() == null || node.getId().isBlank()) {
-            throw new IllegalStateException("a node needs an id to receive events: " + node);
+    @SuppressWarnings("unchecked")
+    final UiNode renderAt(Mount mount) {
+        page.enter(mount);
+        try {
+            M model = (M) mount.model;
+            beforeRender(model);
+            UiNode root = render(model);
+            mount.namespaceTree(root);
+            return root;
+        } finally {
+            page.leave(mount);
         }
-        requireOwnId(node.getId());
-        String scope = idPrefix + ID_SEPARATOR;
-        page.addHandler(node.getId(), event, idPrefix.isEmpty() ? handler : e -> handler.handle(e.within(scope)));
     }
 
-    final void requireRendering() {
-        if (!rendering) {
-            throw new IllegalStateException(page == null && this instanceof SuiComponent<?>
-                    ? getClass().getSimpleName() + " is not rendered yet — pass it to child(...) in a parent's render"
-                    : "only allowed while " + describe() + ".render() runs");
+    /** Registers a listener in the page's table; it runs as this mount, and sees the values under local names. */
+    final void bind(UiNode node, String event, UiEventHandler handler) {
+        Mount mount = currentMount();
+        Objects.requireNonNull(handler, "handler");
+        mount.ensureId(node);
+        page.addHandler(node.getId(), event, e -> {
+            Mount before = HANDLING.get();
+            HANDLING.set(mount);
+            try {
+                handler.handle(e.within(mount.prefix));
+            } finally {
+                HANDLING.set(before);
+            }
+        });
+    }
+
+    /** The page-wide id of a node this part names by its local id — a payload node, say. */
+    final String pageWideId(String localId) {
+        return currentMount().id(localId);
+    }
+
+    /** The mount this part renders as right now; anything else is a mistake worth a clear message. */
+    final Mount currentMount() {
+        SuiView<?> rendering = RENDERING.get();
+        Mount mount = rendering == null ? null : rendering.topMount();
+        if (mount == null || mount.part != this) {
+            throw new IllegalStateException("only allowed while " + getClass().getSimpleName() + ".render() runs"
+                    + (this instanceof SuiComponent<?> ? " — mount it with of(...) in a parent's render" : ""));
         }
+        return mount;
     }
 
     private SuiView<?> requirePage() {
         if (page == null) {
             throw new IllegalStateException(getClass().getSimpleName()
-                    + " is not part of a page yet — pass it to child(...) in a parent's render");
+                    + " is not part of a page yet — mount it with of(...) in a parent's render");
         }
         return page;
-    }
-
-    /** In a component, an id that did not come from {@link #id(String)} would clash with a second instance. */
-    private void requireOwnId(String id) {
-        if (!idPrefix.isEmpty() && !id.startsWith(idPrefix + ID_SEPARATOR)) {
-            throw new IllegalStateException("\"" + id + "\" is not an id of " + describe()
-                    + " — spell it id(\"" + id + "\")");
-        }
-    }
-
-    private String describe() {
-        return getClass().getSimpleName() + (idPrefix.isEmpty() ? "" : " \"" + idPrefix + "\"");
     }
 }

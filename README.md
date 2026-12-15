@@ -285,28 +285,28 @@ tokens) without re-shipping the full tree.
 ### Stateful views — listeners in Java, only the diff on the wire
 
 The add-on `mc-semantic-ui-stateful` adds a second way to program the same
-UI. A view class holds a small state object and a `render` method; listeners
-are bound to nodes while rendering, and the framework keeps the state,
-re-renders after every event and sends only what changed:
+UI. A page class holds a model — a plain object with what the page shows —
+and a `render` method; listeners bound while rendering change the model,
+and the framework keeps it, renders again and sends only what changed:
 
 ```java
 @SuiRoute("/counter")
-public class CounterView extends SuiView<CounterView.State> {
-    public static class State { int count; }
+public class CounterPage extends SuiView<CounterPage.Model> {
+    public static class Model { int count; }
 
-    @Override protected State initialState(RouteParams params) { return new State(); }
+    @Override protected Model initialModel(RouteParams params) { return new Model(); }
 
-    @Override protected UiNode render(State s) {
-        return UiStack.of("counter")
-            .child(UiText.of("count", "Clicked " + s.count + " times"))
-            .child(on(UiAction.primary("inc", "+1")).click(e -> s.count++));
+    @Override protected UiNode render(Model model) {
+        return UiStack.of(
+            UiText.of("Clicked " + model.count + " times"),
+            on(UiAction.primary("+1")).click(e -> model.count++));
     }
 }
 ```
 
 Registered by hand and mounted on the endpoint framework, so it runs on
 Spring and on the JDK's own server alike:
-`new UiRouter().add(new SuiViewEndpoint().register(CounterView::new))`.
+`new UiRouter().add(new SuiViewEndpoint().register(CounterPage::new))`.
 No controller per action, no new client code — the click is an ordinary
 trigger to one generic endpoint and the answer an ordinary `UiPatch`, so it
 also works without JavaScript. See

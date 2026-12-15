@@ -22,7 +22,7 @@ import java.util.function.Function;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Declaring, rendering, converting and checking a bound form, without the engine. */
+/** Declaring, rendering, converting and checking a bound form, without the engine: the kept input is a plain {@link FormState} here. */
 class FormBindingTest {
 
     record Event(String title, Integer seats, BigDecimal fee, LocalDate day, LocalTime start, LocalDateTime opens,
@@ -69,7 +69,7 @@ class FormBindingTest {
 
     /** One field alone, submitted with {@code input}. */
     private static <V> Optional<FormValues> submitOne(FormField<Object, V> field, Object input, FormState state) {
-        return FormBinding.of(field).submit(submitted(input == null ? Map.of() : Map.of(field.name(), input)), state);
+        return FormBinding.of(field).submitInto(submitted(input == null ? Map.of() : Map.of(field.name(), input)), state);
     }
 
     private static <V> V valueOf(FormField<Object, V> field, Object input) {
@@ -217,19 +217,19 @@ class FormBindingTest {
                     .check(v -> v.get(from) != null || v.get(to) == null, "Give From when you give To.");
             FormState state = new FormState();
 
-            assertThat(range.submit(submitted(payload("from", "2026-03-02", "to", "2026-03-01")), state)).isEmpty();
+            assertThat(range.submitInto(submitted(payload("from", "2026-03-02", "to", "2026-03-01")), state)).isEmpty();
             assertThat(state.fieldError("to")).isEqualTo("Must not be before From.");
 
-            assertThat(range.submit(submitted(payload("from", "", "to", "2026-03-01")), state)).isEmpty();
+            assertThat(range.submitInto(submitted(payload("from", "", "to", "2026-03-01")), state)).isEmpty();
             assertThat(state.fieldError("to")).isNull();
             assertThat(state.formError()).isEqualTo("Give From when you give To.");
 
             // A field that cannot be read stops the cross-field rules.
-            assertThat(range.submit(submitted(payload("from", "x", "to", "2026-03-01")), state)).isEmpty();
+            assertThat(range.submitInto(submitted(payload("from", "x", "to", "2026-03-01")), state)).isEmpty();
             assertThat(state.formError()).isNull();
             assertThat(state.fieldError("from")).isEqualTo("Enter a date.");
 
-            assertThat(range.submit(submitted(payload("from", "2026-03-01", "to", "2026-03-01")), state)).isPresent();
+            assertThat(range.submitInto(submitted(payload("from", "2026-03-01", "to", "2026-03-01")), state)).isPresent();
             assertThat(state.hasErrors()).isFalse();
         }
     }
@@ -240,13 +240,13 @@ class FormBindingTest {
         @Test
         void theInputStaysAsSentWhenItCannotBeRead_theMessagesGoWhenItCan() {
             FormState state = EVENT_FORM.stateOf(SAMPLE);
-            assertThat(EVENT_FORM.submit(submitted(payload("title", "Launch", "seats", "forty", "fee", "-")), state)).isEmpty();
+            assertThat(EVENT_FORM.submitInto(submitted(payload("title", "Launch", "seats", "forty", "fee", "-")), state)).isEmpty();
             assertThat(state.input("seats")).isEqualTo("forty");
             assertThat(state.fieldError("seats")).isEqualTo("Enter a whole number.");
             assertThat(state.fieldError("fee")).isEqualTo("Enter a number.");
             assertThat(state.fieldError("title")).isNull();
 
-            Optional<FormValues> valid = EVENT_FORM.submit(submitted(payload("title", "Launch", "seats", "40")), state);
+            Optional<FormValues> valid = EVENT_FORM.submitInto(submitted(payload("title", "Launch", "seats", "40")), state);
             assertThat(valid).isPresent();
             assertThat(state.hasErrors()).isFalse();
             assertThat(state.input("seats")).isEqualTo("40");
@@ -277,7 +277,7 @@ class FormBindingTest {
             ObjectMapper mapper = new ObjectMapper();
             FormState state = new FormState();
             FormBinding.of(FormField.integer("n", "N", none()))
-                    .submit(submitted(Map.of("n", "abc")), state);
+                    .submitInto(submitted(Map.of("n", "abc")), state);
             String json = mapper.writeValueAsString(state);
             assertThat(json).isEqualTo("{\"input\":{\"n\":\"abc\"},\"errors\":{\"n\":\"Enter a whole number.\"}}");
             FormState back = new ObjectMapper().setVisibility(PropertyAccessor.FIELD, JsonAutoDetect.Visibility.ANY)
@@ -296,9 +296,11 @@ class FormBindingTest {
             FormField<Event, BigDecimal> fee = FormField.decimal("fee", "Fee", Event::fee).required().min(BigDecimal.ZERO)
                     .customize(f -> f.step("0.01").hint("in euro"));
             FormBinding<Event> binding = FormBinding.of(TITLE, fee, PUBLISHED, ROOM);
-            FormState state = binding.stateOf(SAMPLE).input("fee", "abc").fieldError("fee", "Enter a number.");
+            FormState state = binding.stateOf(SAMPLE).input("fee", "abc");
+            state.fieldError("fee", "Enter a number.");
 
-            List<UiField> fields = binding.fields(state, local -> "editor." + local);
+            List<UiField> fields = new java.util.ArrayList<>();
+            binding.render(state, null, local -> "editor." + local, (field, ui) -> fields.add(ui));
             assertThat(fields).extracting(UiField::getId)
                     .containsExactly("editor.title", "editor.fee", "editor.published", "editor.room");
             UiField rendered = fields.get(1);
@@ -331,7 +333,7 @@ class FormBindingTest {
             FormState state = GUEST_FORM.stateOf(guest);
             assertThat(state.input("name")).isEqualTo("Ann");
 
-            GUEST_FORM.submit(submitted(payload("name", "Bea", "age", "31")), state).ifPresent(v -> {
+            GUEST_FORM.submitInto(submitted(payload("name", "Bea", "age", "31")), state).ifPresent(v -> {
                 guest.setName(v.get(NAME));
                 guest.setAge(v.get(AGE));
             });
@@ -344,7 +346,7 @@ class FormBindingTest {
             Map<String, Object> sent = new HashMap<>(payload("title", "Relaunch", "seats", "50", "fee", "0",
                     "day", "2026-04-01", "start", "10:00", "opens", "2026-03-01T09:00", "published", false,
                     "room", "a", "tags", List.of("x", "y")));
-            Event updated = EVENT_FORM.submit(submitted(sent), EVENT_FORM.stateOf(SAMPLE))
+            Event updated = EVENT_FORM.submitInto(submitted(sent), EVENT_FORM.stateOf(SAMPLE))
                     .map(v -> new Event(v.get(TITLE), v.get(SEATS), v.get(FEE), v.get(DAY), v.get(START), v.get(OPENS),
                             v.get(PUBLISHED), v.get(ROOM), v.get(TAGS)))
                     .orElseThrow();
@@ -354,7 +356,7 @@ class FormBindingTest {
 
         @Test
         void aFieldOfAnotherFormIsNotInTheValues() {
-            FormValues values = GUEST_FORM.submit(submitted(payload("name", "Ann")), new FormState()).orElseThrow();
+            FormValues values = GUEST_FORM.submitInto(submitted(payload("name", "Ann")), new FormState()).orElseThrow();
             assertThatThrownBy(() -> values.get(TITLE)).isInstanceOf(IllegalArgumentException.class);
         }
     }

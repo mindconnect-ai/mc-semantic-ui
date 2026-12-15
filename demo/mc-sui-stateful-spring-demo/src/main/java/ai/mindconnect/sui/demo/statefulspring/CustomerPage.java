@@ -2,16 +2,17 @@ package ai.mindconnect.sui.demo.statefulspring;
 
 import ai.mindconnect.ui.model.UiAction;
 import ai.mindconnect.ui.model.UiColumn;
-import ai.mindconnect.ui.model.UiDialog;
 import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiStack;
 import ai.mindconnect.ui.model.UiTable;
 import ai.mindconnect.ui.model.UiText;
+import ai.mindconnect.ui.model.UiToast;
 import ai.mindconnect.ui.stateful.RouteParams;
 import ai.mindconnect.ui.stateful.SuiRoute;
 import ai.mindconnect.ui.stateful.SuiView;
 import ai.mindconnect.ui.stateful.validation.BeanValidation;
 
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -20,51 +21,58 @@ import java.util.Map;
  * {@link #TOPIC}, so a save in another tab shows here without a click.
  */
 @SuiRoute("/customers")
-public class CustomerPage extends SuiView<CustomerPage.State> {
+public class CustomerPage extends SuiView<CustomerPage.Model> {
 
     /** What a change to the customers is published as. */
     static final String TOPIC = "customers";
 
-    public static class State {
-        /** The dialog's state; {@code null} while it is closed. */
-        CustomerEditComponent.State editor;
+    public static class Model {
+        List<Customer> customers;
+        /** The customer in the dialog; {@code null} while it is closed. */
+        Customer editing;
     }
 
     private final CustomerService customers;
-    private final BeanValidation beanValidation;
+    private final CustomerEditComponent editor;
 
     public CustomerPage(CustomerService customers, BeanValidation beanValidation) {
         this.customers = customers;
-        this.beanValidation = beanValidation;
+        this.editor = new CustomerEditComponent(beanValidation);
+        on(editor.saved, (model, customer) -> {
+            customers.save(customer);
+            toast(UiToast.success("Customer saved."));
+            model.editing = null;
+            model.customers = customers.findAll();
+        });
+        on(editor.cancelled, (model, customer) -> model.editing = null);
     }
 
     @Override
-    protected State initialState(RouteParams params) {
-        return new State();
+    protected Model initialModel(RouteParams params) {
+        Model model = new Model();
+        model.customers = customers.findAll();
+        return model;
     }
 
     @Override
-    protected UiNode render(State s) {
+    protected void refresh(Model model) {
+        model.customers = customers.findAll();
+    }
+
+    @Override
+    protected UiNode render(Model model) {
         title("Customers · stateful Spring demo");
         subscribe(TOPIC);
-        if (s.editor != null) dialog(editDialog(s));
-
         UiTable table = UiTable.of("customers", "Customers")
                 .column(UiColumn.of("name", "Name"))
                 .column(UiColumn.of("email", "Email"))
-                .rowAction(onRow(UiAction.secondary("edit", "Edit")).click(e -> customers.findById(e.rowId())
-                        .ifPresent(customer -> s.editor = CustomerEditComponent.State.editing(customer))));
-        customers.findAll().forEach(customer -> table.row(Map.of(
+                .rowAction(onRow(UiAction.secondary("Edit")).click(e ->
+                        model.editing = customers.findById(e.rowId()).orElse(null)));
+        model.customers.forEach(customer -> table.row(Map.of(
                 "id", customer.getId(), "name", customer.getName(), "email", customer.getEmail())));
-
-        return UiStack.of("customer-page")
-                .child(UiText.of("intro", "Edit a customer here; another tab on this page follows by push."))
-                .child(table);
-    }
-
-    private UiDialog editDialog(State s) {
-        UiNode form = child("editor", s.editor,
-                new CustomerEditComponent(customers, beanValidation).onFinished(() -> s.editor = null));
-        return on(UiDialog.withId("edit-dialog", "Edit customer", form)).close(e -> s.editor = null);
+        return UiStack.of(
+                UiText.of("Edit a customer here; another tab on this page follows by push."),
+                table,
+                on(dialog("Edit customer", editor.of(model.editing))).close(e -> model.editing = null));
     }
 }
