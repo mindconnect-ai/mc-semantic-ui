@@ -75,8 +75,9 @@ not move with the directory.
   `ext/mc-semantic-ui-ext-chart` (`chart`),
   `ext/mc-semantic-ui-ext-kanban` (`kanban`, `kanban-lane`, `kanban-card`),
   `ext/mc-semantic-ui-ext-calendar` (`calendar`, `calendar-event`) — each adds node types
-- `stateful/mc-semantic-ui-stateful` — server-side stateful views: `SuiView<S>`
-  with Java listeners bound during `render(state)`, a JSON-level `TreeDiff`
+- `stateful/mc-semantic-ui-stateful` — server-side stateful views: `SuiView<Model>`
+  with Java listeners bound during `render(model)` (the model holds the data, components are
+  fields mounted with `component.of(part)`, events go up with `Event<T>`), a JSON-level `TreeDiff`
   that turns two renders into a `UiPatch`, a `ViewStateStore` SPI (in-memory
   and file stores shipped) and the one generic event endpoint, mounted on a `UiRouter` by
   `SuiViewEndpoint` (views registered with a factory, no scanning). Free of
