@@ -8,8 +8,8 @@ import java.util.Map;
 /**
  * What the address carried when a view was opened: the query parameters of
  * the {@code GET} that created the instance. Handed to
- * {@link SuiView#initialState(RouteParams)} and to nothing else — after that
- * the view has its state, and the address only names the instance.
+ * {@link SuiView#initialModel(RouteParams)} and to nothing else — after that
+ * the view has its model, and the address only names the instance.
  */
 public final class RouteParams {
 

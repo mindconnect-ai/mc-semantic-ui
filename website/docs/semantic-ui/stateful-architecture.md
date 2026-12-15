@@ -12,12 +12,27 @@ click to a patch. To build a page, start with the
 
 ## The idea
 
-A view is a function from state to tree. On every request the framework
-loads the state, makes a fresh view object, runs `render`, and throws the
-view away again. Listeners are lambdas bound while `render` runs, so they
-are rebuilt on every request and never stored. Only two things survive
-between requests: the **state**, as JSON, and the **page the client was last
-sent**, which the next diff runs against. Everything else is made per call.
+A view is a function from model to tree. On every request the framework
+loads the stored state, makes a fresh view object (and with it its
+components), runs `render`, and throws the view away again. Listeners are
+lambdas bound while `render` runs, so they are rebuilt on every request and
+never stored. Only two things survive between requests: the **state**, as
+JSON, and the **page the client was last sent**, which the next diff runs
+against. Everything else is made per call.
+
+The state is the view's **model** plus the **form input the framework
+keeps** (what the user typed that did not pass its checks yet):
+
+```json
+{"model": {"customers": […], "editing": {"id": "c1", "name": "Ada Lovelace", …}, "calls": {"label": "Calls", "count": 10}},
+ "forms": {"editing.form": {"input": {"name": "A", "email": "ada@example.com"},
+                            "errors": {"name": "At least 2 characters."}, "basis": "c7005ef1"}}}
+```
+
+`forms` is keyed by form id and left out while no form keeps anything.
+`basis` is a fingerprint of the bean the input was typed against: when a
+listener changes or replaces the bean, the kept input is dropped. Fields
+marked `transient` are not stored.
 
 ## The parts
 
@@ -26,12 +41,12 @@ sent**, which the next diff runs against. Everything else is made per call.
 | Browser client (core `SuiEventBus` + renderer) | Fires triggers one after the other (`UiPage.sequentialTriggers`), applies `UiPage`/`UiPatch` answers, opens push streams | The DOM; the page's `requestHeaders` (the client-state packet) | The page's lifetime |
 | `SuiViewEndpoint` | Mounts the views on the endpoint framework: a `GET` per route, one `POST` for all events, one `GET` per push stream. Turns engine results into HTTP answers (JSON, or a redirect for no-JS) | Nothing | — |
 | `SuiViewEngine` | Opens, shows and applies events to instances: load, render, handler, render, diff, keep | The registered views, 64 striped locks, the `TreeDiff`, the push broker | The application's lifetime |
-| View and component classes | `initialState`, `render`, listeners | Nothing between requests (a new object per call) | One request |
+| View and component classes | `initialModel`, `refresh`, `beforeRender`, `render`, listeners, `Event`s | Nothing between requests (a new object per call, components as its fields) | One request |
 | Listener table | Maps `nodeId/event` to the handler bound in this render, for the view and every component in it | Lambdas | One render |
 | `TreeDiff` | Compares the old and new page JSON and returns `MERGE`/`APPEND`/`REMOVE`/`REPLACE`, or "send the page" | Nothing | — |
-| `IdStabilizer` | Renames the nonce-carrying column ids the core hands out per call, so two renders produce equal JSON | Nothing | — |
+| `IdStabilizer`, `PageIds` | Rename the nonce-carrying column ids the core hands out per call; give every node without an id one (`parent~n`); fail on an id used twice | Nothing | — |
 | `ViewStateHolder` | Where an instance lives: `ServerViewStateHolder` (a store and an id in the address) or `ClientViewStateHolder` (a signed packet in a header) | See [Where the state lives](#where-the-state-lives) | — |
-| `ViewStateStore` | SPI for server-side instances: `load`, `insert`, `update` (compare-and-set on the version), `delete`, `expireIdle`, `trimOwner`. `InMemoryViewStateStore` ships | Per instance: route, view class, owner, version, state JSON, last page JSON, pending toasts | Until idle for 30 minutes (default), or trimmed past 50 per owner |
+| `ViewStateStore` | SPI for server-side instances: `load`, `insert`, `update` (compare-and-set on the version), `delete`, `expireIdle`, `trimOwner`. `InMemoryViewStateStore` ships | Per instance: route, view class, owner, version, state JSON (model and kept form input), last page JSON, pending toasts | Until idle for 30 minutes (default), or trimmed past 50 per owner |
 | `PushBus` | SPI between `publish(topic)` and the nodes. `InMemoryPushBus` ships | Its listeners | Application |
 | `PushBroker` | This node's open push streams: page id, topics, sink; heartbeats | Open connections | While the stream is open |
 
@@ -41,14 +56,15 @@ sent**, which the next diff runs against. Everything else is made per call.
    principal's name, or a random token kept in the `UiSession` for an
    anonymous caller.
 2. With an instance reference in the address (`?_v=…`, server state only),
-   the engine **shows** that instance: it loads it, renders the stored state
-   again (the data may have moved on), stores the new page and bumps the
+   the engine **shows** that instance: it loads it, calls `refresh(model)`
+   (the data may have moved on), renders, stores model and page and bumps the
    version. An unknown, expired or foreign reference falls through to step 3.
 3. Otherwise the engine **opens** one: the holder creates an instance (a
    random 128-bit id on the server, a page id in the client), the factory
-   makes the view, `initialState(params)` makes the state, `render` builds the
-   tree, and the page JSON is stabilised. State and page are kept: inserted
-   into the store, or sealed into a packet.
+   makes the view, `initialModel(params)` makes the model and loads the data
+   it shows first, `beforeRender` and `render` build the tree, and the page
+   JSON gets its ids completed. State and page are kept: inserted into the
+   store, or sealed into a packet.
 4. The answer is a `UiPage` whose `navigate` is the instance's address
    (`/customers?_v=<id>` on the server; the route and its query in the
    client), plus `Sui-View-State` in the client (on the server,
@@ -66,11 +82,11 @@ flowchart LR
   before["Browser<br/>the user clicks"]
   subgraph server["Server"]
     direction TB
-    load["2 · Load the state"]
-    bind["3 · render(state)<br/>binds the listeners"]
-    listener["5 · Run the listener<br/>it changes the state"]
-    again["6 · render(state) again"]
-    keep["7 · Keep the new state"]
+    load["2 · Load the stored state<br/>model + kept form input"]
+    bind["3 · beforeRender, render #1<br/>binds the listeners"]
+    listener["5 · Run the listener<br/>it changes the model, loads data"]
+    again["6 · beforeRender, render #2"]
+    keep["7 · Store model, forms, page"]
     diff["8 · Compare old page and new page"]
     load --> bind --> listener --> again --> keep --> diff
   end
@@ -80,7 +96,7 @@ flowchart LR
 ```
 
 A click goes to the server with the form's values. The server loads the
-state, renders once to find the listener, runs it, renders again and sends
+model, renders once to find the listener, runs it, renders again and sends
 back only the difference. The numbers are the steps below; step 4 says
 where the old page for the comparison comes from.
 
@@ -108,11 +124,12 @@ where the old page for the comparison comes from.
    the HMAC signature, the owner tag and the age. Both check that the route
    still names the same view class. Anything that fails is an "unknown instance": the
    answer reopens the route with a toast saying the page had expired.
-3. **Render #1.** A fresh view renders the loaded state. This is how the
-   listener table for the click is rebuilt: handlers are never stored, so the
-   only way to find the one for `editor.save/click` is to render the page
-   the client was looking at. No handler under that key means the control is
-   gone, and the answer says so.
+3. **Render #1.** A fresh view reads the stored model and the kept form
+   input, runs `beforeRender` and renders. This is how the listener table for
+   the click is rebuilt: handlers are never stored, so the only way to find
+   the one for `editing.save-action/click` is to render the page the client
+   was looking at. No handler under that key means the control is gone, and
+   the answer says so.
 4. **The old page.** The diff needs the page the client has. On the server
    it is the page JSON stored with the instance. In the client, render #1
    *is* that page, as long as the data did not change: its hash is compared
@@ -121,13 +138,17 @@ where the old page for the comparison comes from.
    their fields on this page: that is what the screen shows. So a form the
    handler cleared is patched empty, and a field showing what was typed is
    left alone; input no handler read stays as the user left it.
-5. **Handler.** The listener runs with a `UiEvent` (node, event, row, form
-   values, uploads, principal). It changes the state and may record intents:
-   toasts and a navigation. An exception leaves the stored state untouched
-   and comes back as an error toast.
-6. **Render #2** of the changed state is the page the client should see,
-   including its dialogs and topics.
-7. **Keep.** The version is bumped, and state and page are written back.
+5. **Listener.** The listener runs with a `UiEvent` (node, event, row,
+   form values, uploads, principal, kept form input). It changes the model,
+   loads the data the change needs (a table's reload, a list after a save),
+   fires component `Event`s, whose parent listeners run right here, and may
+   record intents: toasts and a navigation. An exception leaves the stored
+   state untouched and comes back as an error toast. For the page's
+   `refresh` event, the listener is `refresh(model)`.
+6. **Render #2** runs `beforeRender` again and renders the changed model:
+   the page the client should see, including its dialogs and topics.
+7. **Keep.** The version is bumped, and the state (model and kept form
+   input) and page are written back.
    On the server, `store.update` is a compare-and-set on the version. If
    another node won the race, the engine applies the event once more to the
    fresh state, and a second loss answers "please reload". In the client, a
@@ -152,8 +173,49 @@ there.
 **Why twice?** Because listeners are not state. Keeping handlers between
 requests would mean serialising lambdas, or pinning the view object to one
 node. Rendering again is cheap, and it makes any node able to serve any
-event. The cost is that `render`, and every data source it calls, runs twice
-per event.
+event. The cost is that `render` and `beforeRender` run twice per event.
+
+### Where the data is loaded
+
+`render` reads only the model; it loads nothing. The data a page shows is
+loaded in one of two places:
+
+- **Into the model**, by whatever changes it: `initialModel` for the first
+  page, the listener that sorts or saves, `refresh` for a push or a reload.
+  The rows are stored with the model.
+- **Into a `transient` field in `beforeRender`**, before every render. Nothing
+  is stored, and nothing needs reloading by hand, but every render loads.
+
+```java
+model.items = ITEM_TABLE.load(model.table, (offset, limit, sort) ->
+        new TablePage<>(repository.find(sort, offset, limit), repository.count()));
+```
+
+```java
+transient TablePage<Item> items;
+```
+
+```java
+@Override
+protected void beforeRender(Model model) {
+```
+
+Data-source calls per event, measured for a page with a 5-row table, a
+*+1* button and a topic:
+
+| Rows held | State on | open | click *+1* | sort | push | Stored |
+|---|---|---|---|---|---|---|
+| In the model | server | 1 | 0 | 1 | 1 | 307 chars of JSON, rows included |
+| In the model | client | 1 | 0 | 1 | 1 | a 412-byte packet |
+| `transient`, `beforeRender` | server | 1 | 2 | 2 | 2 | 75 chars of JSON |
+| `transient`, `beforeRender` | client | 1 | 2 | 2 | 2 | a 320-byte packet |
+
+A reload (`show`) costs one call in both styles. Stored rows cost space:
+in the client the packet is capped at 4096 bytes, and a page over it fails,
+naming the view and the remedies (transient fields read in `beforeRender`,
+fewer rows, or the state on the server). They can also
+be older than the database until a listener or `refresh` loads them again;
+a page that subscribes to its topic gets that refresh pushed.
 
 ## Where the state lives
 
@@ -164,47 +226,71 @@ per event.
 | Packet | — | `1.<body>.<signature>`: deflated JSON of route, view class, address, keyed owner tag, version, issue time, page hash, page id, state; HMAC-SHA256; base64url |
 | Checked on load | Owner equal; idle timeout; the route still maps to that view class | Signature; owner tag; issue time within the idle timeout; the route still maps to that view class |
 | Old page for the diff | The stored page | Render #1, if its hash equals the packet's |
+| State | `{"model":…,"forms":…}` as JSON | The same JSON inside the packet |
 | Concurrent events | Version compare-and-set, one retry | Nothing to detect: the client queues its triggers, and the server keeps nothing. An older packet sent again is accepted while it is within the idle timeout |
 | Size | Store's business | Capped at 4096 encoded bytes |
-| Reload | Same instance | Fresh instance from `initialState` |
+| Reload | Same instance, `refresh(model)` then render | Fresh instance from `initialModel` |
 
 The packet is signed, not encrypted. The user can read the state but cannot
 change it, and the owner appears in it only as a keyed hash.
 
 ## Components
 
-A component is not a separate thing on the page. `child(name, state,
-component)` renders it inside its parent's render, into the same page:
+A component is not a separate thing on the page. It is a field of the view,
+made with it, and `child.of(part)` renders it inside its parent's render,
+into the same page:
 
-- **State** is a field of the parent's state, so the page still has one
-  JSON document. The engine never sees component states on their own.
-- **Ids** get a prefix: the chain of child names joined by `.`
-  (`editor`, `editor.line-7`). `id("save")` spells `editor.save`. Binding a
-  listener or declaring a dialog with an id outside the component's prefix
-  is refused, which keeps two instances of a component apart.
+- **Model.** Its part is an object of the parent's model, so the page still
+  has one JSON document. The engine never sees component models on their
+  own.
+- **Ids** get a prefix: the path of the part in the parent's model, found
+  by identity (field name, list index, map key), or the name given to
+  `of("name", part)`; prefixes chain with `.` (`editing`, `editing.tags`).
+  Every id in the component's tree gets it; rows, list items and tree nodes
+  keep their data's ids. A listener node without an id is named after its
+  label and kind (`save-action`), so most nodes need no id at all.
 - **Listeners** go into the **one listener table** of the page, under their
-  full ids. A component's handler is wrapped with `UiEvent.within(prefix)`,
-  which presents form values named `editor.name` as `name`. That is why the
-  same `FormBinding.submit` works in a view and in a component.
-- **Intents** (`toast`, `navigate`, `dialog`, `subscribe`) are recorded on the
-  page the component renders into. Callbacks to the parent are plain Java
-  calls within the same handler, so they change the parent's state in the
-  same event.
+  full ids. A component's handler runs with the event as the component sees
+  it (`UiEvent.child(prefix)`), which presents form values named
+  `editing.name` as `name`. That is why the same `FormBinding.submit` works
+  in a view and in a component.
+- **Events** go up. `saved.fire(customer)` in the component's listener runs
+  the parent's `on(editor.saved, ...)` listener right away, in the same
+  event, with the parent's model of the mount that fired. Firing while
+  rendering is refused.
+- **Intents** (`toast`, `navigate`, `dialog`, `subscribe`) are recorded on
+  the page the component renders into.
+
+After `render`, `PageIds` completes the page JSON: a node without an id gets
+`parent~n`, n counting its id-less siblings, and a root without one is
+`sui-root`. An id used twice fails the render, naming both places. See
+[Components](./stateful-components.md) for the wiring from the
+application's side.
 
 ## Forms and tables
 
 `FormBinding` and `TableBinding` are helpers built on the same primitives
-any view uses. The engine knows nothing about them. A form is a state type
-(`FormState`: input and messages), a render (`form(...)` turns the fields
-into `UiField`s with ids through `id(...)`), and a reader (`submit` reads the
-event's values, converts, checks, and writes messages into the state).
+any view uses. The engine knows nothing about them, except that it stores
+the kept form input next to the model.
 
-A table is a state type (`TableState`: page, sort, row being edited and its
-`FormState`), a render (`table(...)` asks the data source for the rows on
-screen and binds `sort`, `page`, *Load more*, *Edit*, *Save* and *Cancel*
-with `on`/`onRow`), and the row-save callback. Rows never go into the state.
-They are part of the rendered page, which is why the diff can append or
-merge single rows.
+A form is bound to an object of the model: `form(BINDING, bean)` shows the
+bean's values, and its id is the bean's path (`form` for the part's own
+root). A submit reads the event's values, converts and checks them. Valid
+values are written into the bean (`writeBeanIfValid`) or built into a new
+record (`writeRecordIfValid`, which the listener assigns). Invalid input is
+kept per form id in the state, with its messages, and shown instead of the
+bean's values until it is valid. A listener that changes or replaces the
+bean drops it.
+
+A table is a `TableState` (page, sort, row being edited) and a `TablePage`
+of rows in the model. `TableBinding.load(state, source)` asks the data
+source for the rows on screen. `table(...)` binds `sort`, `page`, *Load
+more*, *Edit*, *Save* and *Cancel*; the sort and page listeners change the
+`TableState` and call the reload function the view passed, which loads the
+rows into the model again. The diff then appends or merges single rows.
+
+Numbers are stored exactly: `BigDecimal` values keep their scale
+(`19.90` stays `19.90`) in the server store and in the packet.
 
 ## Push
 
@@ -249,7 +335,9 @@ listens. The broker finds the connections whose page declared the topic and
 sends each an SSE `trigger` event, on a virtual thread. The event carries
 the page's refresh trigger, `POST /sui/s/{instance}/sui-page/refresh`. The
 event bus fires it through `dispatch`, like a click. The engine runs the
-normal event path with an empty handler: render, render, diff. Publishes
+normal event path with `refresh(model)` as the listener: render, refresh,
+render, diff. A view that does not override `refresh` relies on
+`beforeRender` to read fresh data. Publishes
 that arrive while a page has been told but has not refreshed yet are merged
 into one signal. A heartbeat every 20 seconds finds streams whose client is
 gone.
@@ -275,13 +363,27 @@ Without JavaScript there is:
 - no editing in a table row: a `<form>` cannot span a row's cells;
 - no form with several buttons: the post goes to the first action's URL;
 
+## What changed, what did not
+
+The model rework changed what the view and its components look like and
+what is stored, not how the pieces talk:
+
+- **Changed:** the stored state is `{"model":…,"forms":…}`; ids are
+  completed on the page JSON (`parent~n`, plus the duplicate check); the
+  refresh event and `show()` run `refresh(model)`; `beforeRender` runs before
+  every render; `BigDecimal`s are stored exactly.
+- **Unchanged:** the client protocol (triggers, `UiPage`, `UiPatch`, the
+  `Sui-View-State` header and packet format), `TreeDiff`, the
+  `ViewStateStore` SPI and its stores, push.
+
 ## What runs where
 
 - **Per request:** the view object, its components, the listener table, the
   `UiEvent`, the rendered trees. Nothing of it is shared, so views need not
   be thread-safe. Collaborators handed to the factory are shared, and those
   must be.
-- **Per instance:** state JSON and page JSON, in the store or the packet.
+- **Per instance:** state JSON (model and kept form input) and page JSON,
+  in the store or the packet.
   Events on one instance are serialised within a JVM by a striped lock.
 - **Per node:** the engine, the in-memory store if used, the push broker
   with its streams, one daemon thread for heartbeats (started with the first

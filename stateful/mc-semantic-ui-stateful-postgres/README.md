@@ -12,7 +12,7 @@ driver and the pool.
 var store = new PostgresViewStateStore(dataSource);          // table sui_view_instance
 store.createSchema();                                         // or the DDL below in your migrations
 var views = new SuiViewEndpoint(SuiViewSettings.defaults(), store, mapper)
-        .register(CounterView::new);
+        .register(CounterPage::new);
 ```
 
 ## The table

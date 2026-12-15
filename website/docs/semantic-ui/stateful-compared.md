@@ -14,11 +14,12 @@ who knows **Vaadin Flow** or **Swing** and wants to see how
 
 Swing and Vaadin keep **component objects** alive between two clicks, and
 you command them: `label.setText(...)`, `dialog.open()`,
-`grid.getDataProvider().refreshAll()`. A stateful view keeps only a **small
-state object** alive (a few fields, stored as JSON). After every event,
-`render(state)` builds the whole tree again, and the framework sends the
-browser the difference. You never change a component; you change the state.
-Listeners look the same in all three: a lambda on a button.
+`grid.getDataProvider().refreshAll()`. A stateful view keeps only its
+**model** alive: a plain object holding the application's own records and
+beans, stored as JSON. After every event, `render(model)` builds the whole
+tree again, and the framework sends the browser the difference. You never
+change a component; you change the model. Listeners look the same in all
+three: a lambda on a button.
 
 ## The same screen three times
 
@@ -189,22 +190,22 @@ component tree lives in the user's session until it ends.
 
 ```java
 @SuiRoute("/contacts")
-public class ContactsView extends SuiView<ContactsView.State> {
+public class ContactsView extends SuiView<ContactsView.Model> {
 
     static final FormField<Contact, String> NAME = FormField.text("name", "Name", Contact::name)
             .required().minLength(2);
     static final FormField<Contact, String> EMAIL = FormField.text("email", "E-mail", Contact::email)
             .required().pattern("[^@\\s]+@[^@\\s]+\\.[A-Za-z]{2,}", "Enter an e-mail address.");
-    static final FormBinding<Contact> FORM = FormBinding.of(NAME, EMAIL);
+    static final FormBinding<Contact> FORM = FormBinding.ofRecord(Contact.class, NAME, EMAIL);
 
     static final TableBinding<Contact> TABLE = TableBinding.of(c -> c.id().toString(),
             TableColumn.of("name", "Name", Contact::name).sortable(),
             TableColumn.of("email", "E-mail", Contact::email));
 
-    public static class State {
+    public static class Model {
         TableState table = new TableState();
-        FormState form;      // null = dialog closed
-        UUID editing;        // null = a new contact
+        TablePage<Contact> contacts;
+        Contact editing;
     }
 
     private final ContactRepository contacts;
@@ -214,64 +215,67 @@ public class ContactsView extends SuiView<ContactsView.State> {
     }
 
     @Override
-    protected State initialState(RouteParams params) {
-        return new State();
+    protected Model initialModel(RouteParams params) {
+        Model model = new Model();
+        reload(model);
+        return model;
+    }
+
+    private void reload(Model model) {
+        model.contacts = TABLE.load(model.table, (offset, limit, sort) ->
+                new TablePage<>(contacts.find(sort, offset, limit), contacts.count()));
     }
 
     @Override
-    protected UiNode render(State s) {
-        if (s.form != null) dialog(contactDialog(s));
-
-        BoundTable table = table("contacts", TABLE, s.table, (offset, limit, sort) ->
-                new TableDataSource.Page<>(contacts.find(sort, offset, limit), contacts.count()));
-        table.table()
-                .action(on(UiAction.primary("new", "New")).click(e -> {
-                    s.editing = null;
-                    s.form = FORM.stateOf(null);
-                }))
-                .rowAction(onRow(UiAction.secondary("edit", "Edit")).click(e -> {
-                    Contact contact = contacts.get(UUID.fromString(e.rowId()));
-                    s.editing = contact.id();
-                    s.form = FORM.stateOf(contact);
-                }));
-        return table.node();
+    protected UiNode render(Model model) {
+        return UiStack.of(
+                table(TABLE, model.table, model.contacts, () -> reload(model))
+                        .action(on(UiAction.primary("New")).click(e -> model.editing = new Contact(null, "", "")))
+                        .rowAction(onRow(UiAction.secondary("Edit")).click(e ->
+                                model.editing = contacts.get(UUID.fromString(e.rowId())))),
+                on(dialog("Contact", contactForm(model))).close(e -> model.editing = null));
     }
 
-    private UiDialog contactDialog(State s) {
-        UiForm form = form("contact-form", FORM, s.form)
-                .action(on(UiAction.primary("save", "Save")).click(e ->
-                        FORM.submit(e, s.form).ifPresent(v -> {
-                            UUID id = s.editing != null ? s.editing : UUID.randomUUID();
-                            contacts.save(new Contact(id, v.get(NAME), v.get(EMAIL)));
-                            s.form = null;
+    private UiForm contactForm(Model model) {
+        Contact contact = model.editing;
+        if (contact == null) return null;
+        return form(FORM, contact)
+                .action(on(UiAction.primary("Save")).click(e ->
+                        FORM.writeRecordIfValid(e, contact).ifPresent(saved -> {
+                            contacts.save(saved.id() == null ? saved.withId(UUID.randomUUID()) : saved);
+                            model.editing = null;
+                            reload(model);
                         })))
-                .action(on(UiAction.secondary("cancel", "Cancel")).click(e -> s.form = null));
-        return on(UiDialog.withId("contact-dialog", s.editing == null ? "New contact" : "Edit contact", form))
-                .close(e -> s.form = null);
+                .action(on(UiAction.secondary("Cancel")).click(e -> model.editing = null));
     }
 }
 ```
 
-`Contact` is a record. What survives between clicks is `State`: a table
-state, a form state and an id, about a hundred bytes of JSON. The dialog is
-open because `s.form` is not `null`; its ×, the backdrop and Escape are an
-event like *Cancel*, and `close(...)` clears it. A valid *Save* comes back as two patch
-operations: one `APPEND` of the new row, one `REMOVE` of the dialog.
+`Contact` is a record, and the model holds it directly: the contact being
+edited, and the page of rows on screen. That is what survives between
+clicks, as JSON, together with any input the form keeps while it is
+invalid. No node has an id written by hand: the buttons are `new-action`,
+`save-action` and `cancel-action`, the table is `table` after its
+`TableState`, the form `editing` after the record it shows. The dialog is
+open because `model.editing` is not `null`; its ×, the backdrop and Escape
+are an event like *Cancel*, and `close(...)` clears it. A valid *Save*
+writes a new record, stores it, closes the dialog and loads the rows again;
+the answer brings the new row and removes the dialog.
 
 ## Side by side
 
 | | **Swing** | **Vaadin Flow** | **Stateful views** |
 |---|---|---|---|
-| Unit of UI | `JFrame`/`JPanel` with child components | `@Route` component (often a layout) | `SuiView<State>` with `render(state)` |
-| What lives between two clicks | The whole component tree, in the JVM | The whole component tree, in the `VaadinSession` | The state object (JSON) and the last page sent |
-| Changing a text | `label.setText(...)` | `span.setText(...)` | Change a state field; `render` shows it |
-| Opening a dialog | `dialog.setVisible(true)` | `dialog.open()` | Set a state field; `render` calls `dialog(...)` |
+| Unit of UI | `JFrame`/`JPanel` with child components | `@Route` component (often a layout) | `SuiView<Model>` with `render(model)` |
+| What lives between two clicks | The whole component tree, in the JVM | The whole component tree, in the `VaadinSession` | The model (the app's own objects, as JSON), kept form input and the last page sent |
+| Changing a text | `label.setText(...)` | `span.setText(...)` | Change a model field; `render` shows it |
+| Opening a dialog | `dialog.setVisible(true)` | `dialog.open()` | Set a model field; `render` passes its form or component to `dialog(...)` |
 | Listeners | `addActionListener(e -> …)` | `addClickListener(e -> …)` or a constructor lambda | `on(node).click(e -> …)`, rebuilt on every render |
-| Form binding and validation | None built in (`InputVerifier`, or a library) | `Binder`: converters, validators, Bean Validation, reads and writes beans | `FormBinding`: kinds, rules, cross-field rules, input kept on error; writes beans through setters or builds records (`writeBeanIfValid`, `writeRecordIfValid`); Bean Validation in its own module |
-| Tables | `JTable` + `TableModel`, all rows in memory; `TableRowSorter` | `Grid`: lazy loading, sorting, editor, selection, drag and drop, column features | `TableBinding`: one page per render, sorting, pages or *Load more*, editing in the row |
-| Reusable parts | Subclass a component | Subclass `Composite` or a layout | `SuiComponent<State>`, placed with `child(...)` |
-| Ids | Object references | Generated, `setId` optional | Required on every node with a listener; stable, from your data |
-| Where state lives | The desktop process | The server session; a restart loses it, a cluster needs sticky sessions or session replication | A `ViewStateStore` (in memory, in files or in PostgreSQL) or a signed packet in the client; any node can serve any event |
+| Form binding and validation | None built in (`InputVerifier`, or a library) | `Binder`: converters, validators, Bean Validation, reads and writes beans | `FormBinding`: a form bound to a bean or record of the model; kinds, rules, cross-field rules; invalid input kept by the framework; writes beans through setters or builds records (`writeBeanIfValid`, `writeRecordIfValid`); Bean Validation in its own module |
+| Tables | `JTable` + `TableModel`, all rows in memory; `TableRowSorter` | `Grid`: lazy loading, sorting, editor, selection, drag and drop, column features | `TableBinding`: one page of rows in the model, loaded by the listeners that change it; sorting, pages or *Load more*, editing in the row |
+| Reusable parts | Subclass a component | Subclass `Composite` or a layout | `SuiComponent<M>` as a field, mounted with `of(part)`; tells its parent through `Event`s |
+| Ids | Object references | Generated, `setId` optional | Generated and stable: from the model path, the label, the data's row ids; your own where you want one |
+| Where the model lives | The desktop process | The server session; a restart loses it, a cluster needs sticky sessions or session replication | A `ViewStateStore` (in memory, in files or in PostgreSQL) or a signed packet in the client; any node can serve any event |
 | Push | Not needed (same process) | `@Push` + `ui.access(...)`, a websocket per UI | `subscribe(topic)` in `render`, `publish(topic)` anywhere; the page fetches its patch over SSE |
 | Without JavaScript | Not applicable | No | Yes, by form post and redirect (with the state on the server) |
 | Threading | Single EDT; `SwingUtilities.invokeLater` from other threads | Session lock; `ui.access(...)` from other threads | None to manage: one request at a time per instance, views made per request |
@@ -283,18 +287,18 @@ operations: one `APPEND` of the new row, one `REMOVE` of the dialog.
 A screen test without a browser, driving the engine directly:
 
 ```java
-var engine = new SuiViewEngine(new ObjectMapper(), new InMemoryViewStateStore(), SuiViewSettings.defaults());
+var engine = new SuiViewEngine(new ObjectMapper(), states, SuiViewSettings.defaults());
 engine.register(() -> new ContactsView(new ContactRepository()));
 
 String address = engine.open("/contacts", RouteParams.empty(), "tester", null).page().getNavigate();
 String id = address.substring(address.indexOf("_v=") + 3);
-engine.event(id, "new", "click", null, Map.of(), List.of(), "tester", SuiViewEngine.ToastDelivery.INLINE, null);
-var answer = (SuiViewEngine.PatchResponse) engine.event(id, "save", "click", null,
+engine.event(id, "new-action", "click", null, Map.of(), List.of(), "tester", SuiViewEngine.ToastDelivery.INLINE, null);
+var answer = (SuiViewEngine.PatchResponse) engine.event(id, "save-action", "click", null,
         Map.of("name", "A", "email", "nope"), List.of(), "tester", SuiViewEngine.ToastDelivery.INLINE, null);
 ```
 
-The answer's first operation is a `MERGE` on `name` with *At least 2
-characters.*
+The answer is two `MERGE`s: *At least 2 characters.* on `name`, *Enter an
+e-mail address.* on `email`.
 
 ## Coming from Swing
 
@@ -302,12 +306,12 @@ characters.*
 |---|---|
 | `JFrame`, `JPanel` | A `SuiView`; `UiStack` for layout |
 | `ActionListener` | `on(node).click(e -> …)` |
-| `label.setText(...)` | Change the state; `render` reads it |
-| `JDialog.setVisible(true)` | A state field, and `dialog(...)` in `render` while it is set |
-| `TableModel` | `TableDataSource`: one page per call, never all rows |
+| `label.setText(...)` | Change the model; `render` reads it |
+| `JDialog.setVisible(true)` | A model field, and `dialog(...)` in `render` with what it shows |
+| `TableModel` | `TableDataSource`: one page per call, never all rows; the page goes into the model |
 | `fireTableRowsInserted(...)` | Nothing: the diff finds the new row |
 | `SwingUtilities.invokeLater` from a worker | `publish(topic)` from any thread; subscribed pages refresh |
-| Model/view separation | The state *is* the view model; `render` is the view |
+| Model/view separation | The model holds your objects; `render` is the view |
 
 The biggest change is that there is no object to hold on to. A field that
 points at a `JTextField` has no counterpart: the next render makes a new
@@ -326,19 +330,20 @@ server to run the view.
 | Vaadin Flow | Stateful views |
 |---|---|
 | `@Route` view class | `@SuiRoute` on a `SuiView`, registered with a factory |
-| Component fields of the view | Fields of `State` (values, not components) |
-| `Binder` | `FormBinding` + `FormState` in the state |
+| Component fields of the view | Fields of the model (data, not components); components are fields of the view |
+| `Binder` | `FormBinding`, bound to a bean of the model with `form(FORM, bean)` |
 | `binder.forField(name).bind(getter, setter)` | `FormField.text("name", "Name", getter, setter)` |
-| `binder.writeBeanIfValid(bean)` | `FORM.writeBeanIfValid(e, s.form, bean)`; records: `writeRecordIfValid` |
-| `binder.setBean(bean)` | The bean in the state, `form(id, FORM, s.form, s.bean)`; `validateOnChange()` |
+| `binder.writeBeanIfValid(bean)` | `FORM.writeBeanIfValid(e, bean)`; records: `writeRecordIfValid(e, record)` |
+| `binder.setBean(bean)` | `form(FORM, bean)` with `validateOnChange()`: valid values go into the bean at once |
 | `BeanValidationBinder` | `BeanValidation.of(validator).bind(Customer.class, FORM)` |
 | `Grid` + `DataProvider` / `setItems(query -> …)` | `TableBinding` + `TableDataSource` |
 | `Grid` editor | `TableColumn.editable(field)` |
-| `dialog.open()` / `close()` | Set or clear a state field |
+| `dialog.open()` / `close()` | Set or clear a model field |
 | `dialog.addDialogCloseActionListener(...)` | `on(dialog).close(e -> …)` |
 | `@Push` + `UI.access(...)` | `subscribe(topic)` + `publish(topic)` |
-| Session-scoped UI state | The page state: in a server store or a client packet, one per browser tab |
-| `Composite<T>` / custom component | `SuiComponent<State>` with `child(...)` |
+| Session-scoped UI state | The page's model: in a server store or a client packet, one per browser tab |
+| `Composite<T>` / custom component | `SuiComponent<M>` as a field, `of(part)` in `render` |
+| `ComponentEvent` + `addListener` | `final Event<T> saved = event();` and `on(editor.saved, ...)` in the parent's constructor |
 | `Notification.show(...)` | `toast(...)` |
 | `UI.navigate(...)` | `navigate(...)` |
 
@@ -374,9 +379,11 @@ What has no counterpart yet:
 **Stateful views**, when:
 
 - you want server-side Java listeners but not server-side component trees:
-  the state is a small JSON document, so a cluster needs a shared store
-  instead of sticky sessions, or no server state at all (state in the
-  client);
+  the model is a JSON document, so a cluster needs a shared store instead of
+  sticky sessions, or no server state at all (state in the client);
+- your pages work on your own records and beans: the model holds them,
+  forms bind to them, and components are mounted with parts of them,
+  without names, callbacks or ids written by hand;
 - pages must also work without JavaScript;
 - the screen should be data: the same tree is read by an agent, rendered as
   HTML, as an SPA or in JavaFX, and diffed for patches;
@@ -384,7 +391,23 @@ What has no counterpart yet:
   server is enough), no websocket, no frontend build;
 - you mix it with stateless semantic-ui pages in the same application.
 
-And its limits, from the [reference](./stateful-views.md): a bound table loads more with a
-button, not on scroll; editing in a table row needs the SPA; state in the
-client is capped at 4096 bytes and is readable by the user; push needs
-JavaScript and reaches only one node with the in-memory bus.
+And its limits, from the [reference](./stateful-views.md):
+
+- **The model holds what the page shows.** Stored rows make the state
+  bigger. In the client the packet is capped at 4096 bytes and readable by
+  the user (the demo's product table: 823 bytes with 8 rows, 1625 with 25);
+  for more, keep the state on the server, or read the rows in
+  `beforeRender` into a `transient` field.
+- **The data can be older than the database** until a listener or
+  `refresh` loads it again. A page that subscribes to a topic gets that
+  refresh pushed; without one, a change made elsewhere shows on the next
+  reload or the next event that loads.
+- **Mounts are found by identity.** A value (a string, a number) or an
+  object held at two places of the same depth needs a name:
+  `of("name", part)`.
+- **Two renders per event.** The listener table is rebuilt by rendering, so
+  a page that reads its rows in `beforeRender` loads them twice per event.
+  Stored rows load only when a listener asks.
+- A bound table loads more with a button, not on scroll; editing in a table
+  row needs the SPA; push needs JavaScript and reaches only one node with
+  the in-memory bus.
