@@ -17,7 +17,8 @@
         Skeleton of stateful views under Spring Boot: one configuration class
         wires the view endpoint, its settings from application.yaml, the state
         store, Bean Validation with Spring's validator and push from a Spring
-        service; one page with a table and an edit dialog shows it working.
+        service; a start page, a table with an edit dialog and a chat that
+        shows push at work.
     </description>
 
     <dependencies>

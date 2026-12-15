@@ -129,7 +129,9 @@ On Spring Boot the endpoint is a bean and no router is built by hand, see
 `GET /products` opens an instance and lands on `/products?_v=<id>`. From
 then on every listener posts to `/sui/s/<id>/<node>/<event>` and gets back the
 patch that brings the page up to date — a click on *Search* is one `MERGE`
-per changed text plus the table's changed rows.
+per changed text plus the table's changed rows. A page can live at `/` as
+well, `@SuiRoute("/")`: it lands on `/?_v=<id>`, and its events and stream
+stay under `/sui/s/…`.
 
 ## The model
 
@@ -772,6 +774,9 @@ drawn anew and unsent input is lost.
 node; a cluster passes a `PushBus` over something all nodes share. No push
 without JavaScript, and no polling fallback.
 
+To watch one message go through all of this, run the chat in the Spring demo
+(`/chat`; its README follows one message step by step).
+
 ## Configuration and clustering
 
 ```java
@@ -831,7 +836,7 @@ With `mc-semantic-ui-endpoint-spring` on the classpath, every `UiEndpoints`
 bean is mounted on Spring MVC by itself — and `SuiViewEndpoint` is one. The
 rest is ordinary Spring configuration; the
 [stateful Spring demo](https://github.com/mindconnect-ai/mc-semantic-ui/tree/main/demo/mc-sui-stateful-spring-demo)
-has all of it in one class:
+has all of it in one class, and a chat (`/chat`) that shows push at work:
 
 ```java
 @Configuration

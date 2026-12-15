@@ -2,6 +2,7 @@ package ai.mindconnect.sui.demo.statefulspring;
 
 import ai.mindconnect.ui.model.UiAction;
 import ai.mindconnect.ui.model.UiColumn;
+import ai.mindconnect.ui.model.UiLink;
 import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiStack;
 import ai.mindconnect.ui.model.UiTable;
@@ -69,6 +70,8 @@ public class CustomerPage extends SuiView<CustomerPage.Model> {
                 "id", customer.getId(), "name", customer.getName(), "email", customer.getEmail())));
 
         return UiStack.of(
+                UiStack.of(UiLink.of("home", "/", "Home"), UiLink.of("chat", "/chat", "Chat"))
+                        .direction(UiStack.Direction.HORIZONTAL),
                 UiText.of("Edit a customer here; another tab on this page follows by push."),
                 table,
                 dialog("Edit customer", editor));

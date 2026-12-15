@@ -56,6 +56,27 @@ class CustomerPageWiringTest {
         assertThat(bob.post(refresh, "{}").toString()).contains("Grace B. Hopper");
     }
 
+    @Test
+    void theStartPageAtTheRootLinksToBothPages_andLeavesTheAssetsAlone() throws Exception {
+        var browser = new Browser();
+        JsonNode home = browser.open("/");
+        assertThat(home.get("title").asText()).isEqualTo("Stateful Spring demo");
+        assertThat(home.findValuesAsText("href")).contains("/customers", "/chat");
+        assertThat(browser.open("/customers").findValuesAsText("href")).contains("/", "/chat");
+
+        var html = browser.http.send(browser.to("/").header("Accept", "text/html").build(), HttpResponse.BodyHandlers.ofString());
+        assertThat(html.statusCode()).isEqualTo(303);
+        String address = html.headers().firstValue("Location").orElseThrow();
+        assertThat(URI.create(address).getPath()).isEqualTo("/");
+        assertThat(URI.create(address).getQuery()).startsWith("_v=");
+        var shown = browser.http.send(browser.to("/?" + URI.create(address).getRawQuery()).header("Accept", "text/html").build(),
+                HttpResponse.BodyHandlers.ofString());
+        assertThat(shown.statusCode()).isEqualTo(200);
+        assertThat(shown.body()).contains("href=\"/chat\"");
+        assertThat(browser.http.send(browser.to("/sui/sui.css").build(), HttpResponse.BodyHandlers.ofString()).statusCode())
+                .isEqualTo(200);
+    }
+
     private String nextTrigger(BlockingQueue<String> stream) throws Exception {
         for (String event; (event = stream.poll(5, TimeUnit.SECONDS)) != null; ) {
             if (event.startsWith("trigger ")) return mapper.readTree(event.substring(8)).get("url").asText();

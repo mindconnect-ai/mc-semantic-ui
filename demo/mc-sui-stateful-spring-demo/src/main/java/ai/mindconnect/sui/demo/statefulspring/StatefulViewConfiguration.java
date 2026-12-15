@@ -66,15 +66,23 @@ public class StatefulViewConfiguration {
     /** The views as one UiEndpoints bean; each factory closes over the Spring beans its page needs. */
     @Bean
     SuiViewEndpoint suiViewEndpoint(SuiViewSettings settings, ViewStateStore store, ObjectMapper mapper,
-                                    CustomerService customers, BeanValidation beanValidation) {
+                                    CustomerService customers, BeanValidation beanValidation, ChatService chat) {
         return new SuiViewEndpoint(settings, store, mapper)
-                .register(() -> new CustomerPage(customers, beanValidation));
+                .register(HomePage::new)
+                .register(() -> new CustomerPage(customers, beanValidation))
+                .register(() -> new ChatPage(chat));
     }
 
     /** Push: a saved customer, announced as a Spring event, tells every open customer page. */
     @Bean
     ApplicationListener<PayloadApplicationEvent<CustomerChangedEvent>> pushCustomerChanges(SuiViewEndpoint views) {
         return ApplicationListener.forPayload(changed -> views.publish(CustomerPage.CUSTOMERS));
+    }
+
+    /** Push: a posted chat message, announced as a Spring event, tells every open chat page. */
+    @Bean
+    ApplicationListener<PayloadApplicationEvent<ChatMessagePostedEvent>> pushChatMessages(SuiViewEndpoint views) {
+        return ApplicationListener.forPayload(posted -> views.publish(ChatPage.MESSAGES));
     }
 
     /** A browser loading a page gets it server-rendered plus the SPA, which push and the client state need. */
