@@ -668,6 +668,7 @@ a checkbox is `true` or `false`, a list is one field per entry, an empty field
 is not sent. A field named like the files' own part is left out. Without a
 `payload` the request holds the files and nothing else. On the server they are
 ordinary form fields — see [reading an upload](./endpoints.md#reading-the-request).
+The JavaFX client sends them the same way.
 
 :::tip Client-only uploads
 Point the upload at an **`INVOKE`** handler instead, and the bus hands it the

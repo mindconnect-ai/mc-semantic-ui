@@ -1026,6 +1026,67 @@ class SuiFxRendererTest {
     }
 
     @Test
+    void anUploadSendsANamedPayloadBesideTheFiles() throws Exception {
+        var file = java.nio.file.Files.createTempFile("sui-upload-", ".txt");
+        java.nio.file.Files.writeString(file, "file-content");
+
+        var server = com.sun.net.httpserver.HttpServer.create(
+                new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        var bodies = new java.util.concurrent.LinkedBlockingQueue<String>();
+        server.createContext("/files", exchange -> {
+            var contentType = exchange.getRequestHeaders().getFirst("Content-Type");
+            var boundary = contentType.substring(contentType.indexOf("boundary=") + 9);
+            var sent = new String(exchange.getRequestBody().readAllBytes(), java.nio.charset.StandardCharsets.UTF_8);
+            exchange.sendResponseHeaders(204, -1);
+            exchange.close();
+            bodies.add(sent.replace(boundary, "B"));
+        });
+        server.start();
+
+        try {
+            var url = "http://127.0.0.1:" + server.getAddress().getPort() + "/files";
+            var upload = ai.mindconnect.ui.model.UiUpload.of("docs", "Docs").name("attachment");
+            var options = new java.util.LinkedHashMap<String, Object>();
+            options.put("index", true);
+            options.put("silent", false);
+            options.put("note", "Q3 report");
+            options.put("folder", "");
+            options.put("owner", null);
+            options.put("tags", List.of("a", "c"));
+            options.put("attachment", "C:\\fakepath\\a.txt");
+            var bus = new SuiFxEventBus().registerPayloadSource("options", () -> options);
+
+            onFxThread(() -> {
+                bus.mount(upload);
+                bus.dispatch(UiTrigger.upload("POST", url, "options"), upload, bus.context(), List.of(file.toFile()));
+                return null;
+            });
+            var withPayload = bodies.poll(10, TimeUnit.SECONDS);
+            assertThat(withPayload).isNotNull();
+            // The file part first, untouched; then one text part per value.
+            assertThat(withPayload)
+                    .startsWith("--B\r\nContent-Disposition: form-data; name=\"attachment\"; filename=\"")
+                    .endsWith("\r\n\r\nfile-content\r\n"
+                            + "--B\r\nContent-Disposition: form-data; name=\"index\"\r\n\r\ntrue\r\n"
+                            + "--B\r\nContent-Disposition: form-data; name=\"silent\"\r\n\r\nfalse\r\n"
+                            + "--B\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nQ3 report\r\n"
+                            + "--B\r\nContent-Disposition: form-data; name=\"tags\"\r\n\r\na\r\n"
+                            + "--B\r\nContent-Disposition: form-data; name=\"tags\"\r\n\r\nc\r\n"
+                            + "--B--\r\n");
+
+            // Without a named payload: the files alone, as before.
+            onFxThread(() -> {
+                bus.dispatch(UiTrigger.upload(url), upload, bus.context(), List.of(file.toFile()));
+                return null;
+            });
+            assertThat(bodies.poll(10, TimeUnit.SECONDS)).endsWith("\r\n\r\nfile-content\r\n--B--\r\n");
+        } finally {
+            server.stop(0);
+            java.nio.file.Files.deleteIfExists(file);
+        }
+    }
+
+    @Test
     void unknownTypesPaintAPlaceholderInsteadOfFailing() {
         // iframe is the one type the default renderer deliberately leaves out:
         // it needs a WebView, and that lives in mc-semantic-ui-javafx-iframe.

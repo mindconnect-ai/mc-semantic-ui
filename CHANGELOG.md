@@ -109,7 +109,7 @@ fresh empty one, so nothing has to be moved by hand at release time.
   field per entry, nothing for an empty field. Until now the payload of an
   upload trigger was collected and dropped. An endpoint reads them with
   `form()` or `body(type)`; an upload without a payload sends what it always
-  sent.
+  sent. The JavaFX client does the same for a trigger that names its payload.
 
 ### Fixed
 
