@@ -27,45 +27,60 @@ All of it is compiled and running code. The full classes are
 flowchart LR
   parent["Parent<br/>CustomersPage"]
   child["Child<br/>CustomerEditor"]
-  parent -- "the model part goes down<br/>editor.of(model.editing)" --> child
+  parent -- "the model part goes down<br/>counter.of(model.calls), openDialog(editor, customer)" --> child
   child -- "events go up<br/>saved.fire(customer)" --> parent
-  ids["The model path is the id prefix<br/>save-action becomes editing.save-action"]
+  ids["The model path or dialog name is the id prefix<br/>save-action becomes edit-customer.save-action"]
   child -.- ids
 ```
 
 - **The model part goes down.** The parent mounts the child with a part of
-  its own model: `editor.of(model.editing)`.
-- **Events go up.** The child fires an `Event`; the parent listens to it
-  once, in its constructor.
-- **The model path is the id prefix.** The part sits at `editing` in the
-  parent's model, so every id in the child starts with `editing.`. Two
-  mounts never clash, and you never write a name for them.
+  its own model, `counter.of(model.calls)`, or opens it in a dialog with
+  the object to edit, `openDialog(editor, customer)`.
+- **Events go up.** The child fires an `Event`; the parent listens to it in
+  `render`, right where it creates the child.
+- **The model path or dialog name is the id prefix.** The calls counter sits
+  at `calls`, so its ids start with `calls.`; the editor's dialog is called
+  `edit-customer`, so its ids start with `edit-customer.`. Two mounts never
+  clash, and you rarely write a name for them.
 
-That is all the wiring there is.
+That is all the wiring there is. The rule behind it: **`render` declares
+everything that reacts; listeners change the model.**
 
-## 2. Components are fields
+## 2. Components are created in render
 
-A component is an object made **with the view**, as a field:
+A component is created in `render`, where it is used, and its events are
+listened to right next to it:
 
 ```java
-private final CustomerStore customers;
-private final CustomerEditor editor = new CustomerEditor();
-private final CustomerCard card = new CustomerCard();
-private final ClickCounter counter = new ClickCounter();
+var editor = new CustomerEditor();
+on(editor.saved, customer -> {
+    customers.save(customer);
+    closeDialog(editor);
+    model.customers = customers.findAll();
+    toast(UiToast.success("Saved " + customer.getName() + "."));
+});
+on(editor.cancelled, customer -> closeDialog(editor));
 ```
 
-The factory you register makes a new view for every request, so the
-components are new for every request too. Between two clicks only the
-page's **model** is kept, as JSON. A component therefore holds
-collaborators (services, other components), never data. Everything it
-shows lives in the part of the model it is mounted with.
+Between two clicks only the page's **model** is kept, as JSON. The view and
+its components are made new for every request, so a component holds
+collaborators (services, other components), never data. Everything it shows
+lives in the part of the model it is mounted with. Creating it in each
+render is cheap for the same reason: it holds nothing worth keeping.
 
 A component that needs a service takes it in its constructor, and the view
-hands it over from its own:
+hands over its own:
+
+```java
+var customerCount = new CustomerCount(customers);
+```
+
+The view itself keeps only its collaborators:
 
 ```java
 public CustomersPage(CustomerStore customers) {
     this.customers = customers;
+}
 ```
 
 ## 3. The model part goes down
@@ -75,7 +90,6 @@ The page has **one** model. The children's parts are fields in it:
 ```java
 public static class Model {
     List<Customer> customers;
-    Customer editing;
     ClickCounter.Model calls = new ClickCounter.Model("Calls");
     ClickCounter.Model mails = new ClickCounter.Model("Mails");
 }
@@ -107,12 +121,10 @@ on(UiAction.secondary("+1")).click(e -> {
 ```
 
 **`of(null)` renders nothing.** It returns `null`, and `UiStack.of(...)`
-skips it. So "no editor open" is simply `model.editing == null`, and the
-parent mounts the editor without an `if`:
+skips it, so a part that is not loaded yet needs no `if`.
 
-```java
-on(dialog("Edit customer", editor.of(model.editing))).close(e -> model.editing = null));
-```
+The customer editor gets its part differently: it is not in the page's
+model at all. A dialog keeps its own model, see [Dialogs](#11-dialogs).
 
 ## 4. Events go up
 
@@ -130,25 +142,16 @@ It fires them from its own listeners:
 if (CUSTOMER_FORM.writeBeanIfValid(e, customer)) saved.fire(customer);
 ```
 
-The parent listens **once, in its constructor**, where it made the child:
+The parent listens in `render`, where it created the child (the block in
+[section 2](#2-components-are-created-in-render)). The listener gets the
+value the child fired, and it closes over `model` like any other listener
+in `render`. One listener is enough for a component mounted twice: the
+counter fires `reachedTen`, and the page listens once, whichever counter
+reached ten:
 
 ```java
-on(editor.saved, (model, customer) -> {
-    customers.save(customer);
-    model.editing = null;
-    model.customers = customers.findAll();
-    toast(UiToast.success("Saved " + customer.getName() + "."));
-});
-on(editor.cancelled, (model, customer) -> model.editing = null);
-```
-
-The listener gets two things: the value the child fired, and the parent's
-own **model of the mount that fired**. That is what makes one listener
-enough for a component mounted twice: the counter fires `reachedTen`, and
-the page listens once, whichever counter reached ten:
-
-```java
-on(counter.reachedTen, (model, count) -> toast("Ten contacts today."));
+var counter = new ClickCounter();
+on(counter.reachedTen, count -> toast("Ten contacts today."));
 ```
 
 The event runs in the same request as the click, so what the parent's
@@ -165,13 +168,14 @@ parent's model, joined with `.`. The open `/customers` page has these ids:
 | Calls counter | `calls` |
 | Its *+1* button | `calls.plus-1-action` |
 | Mails counter's *+1* | `mails.plus-1-action` |
-| The editor | `editing` |
-| Its form, its fields | `editing.form`, `editing.name`, `editing.email` |
-| Its *Save* | `editing.save-action` |
-| The tag picker's *VIP* | `editing.tags.vip-action` |
-| The editor's dialog | `editing-dialog` |
+| The editor's dialog | `edit-customer-dialog` |
+| The editor | `edit-customer` |
+| Its form, its fields | `edit-customer.form`, `edit-customer.name`, `edit-customer.email` |
+| Its *Save* | `edit-customer.save-action` |
+| The tag picker's *VIP* | `edit-customer.tags.vip-action` |
 
-Three rules make these:
+The editor's ids exist while its dialog is open; they are the same each
+time it opens. Three rules make these:
 
 - **A node with a listener and no id** gets one from its label and kind:
   *+1* becomes `plus-1-action`, *Save* becomes `save-action`. A second one
@@ -185,7 +189,7 @@ node without an id is numbered on the page (`calls~0` is the counter's
 text), and an id used twice on one page is an error that names it.
 
 A listener reads the form values under their **local** names. The editor's
-form reads `name`, not `editing.name`, so the same `FormBinding` works in a
+form reads `name`, not `edit-customer.name`, so the same `FormBinding` works in a
 view and in a component.
 
 ## 6. Two mounts of one component
@@ -204,10 +208,10 @@ click on `mails.plus-1-action` runs the listener the counter bound in the
 ## 7. Children of children
 
 A component mounts other components the same way a view does. The editor
-holds the tag picker as a field:
+creates the tag picker in its own `render`:
 
 ```java
-private final TagPicker tagPicker = new TagPicker();
+var tagPicker = new TagPicker();
 ```
 
 and mounts it with a part of **its own** model, the customer's tag list:
@@ -217,8 +221,8 @@ tagPicker.of(customer.getTags()));
 ```
 
 The prefixes chain: the list sits at `tags` in the customer, the customer
-at `editing` in the page, so the picker's button is
-`editing.tags.vip-action`. The picker's model is the list itself:
+in the dialog `edit-customer`, so the picker's button is
+`edit-customer.tags.vip-action`. The picker's model is the list itself:
 
 ```java
 public class TagPicker extends SuiComponent<List<String>> {
@@ -262,12 +266,10 @@ The customer list is sorted by name, so the page does this: the cards are
 object, not an equal one. It walks fields, list items, map values and array
 items breadth-first. Some cases need care:
 
-- **The shortest path wins.** An object held at `editing` and at
-  `customers.0` is found at `editing`. A card mounted with `card.of(customer)`
-  for that very object would get the prefix `editing` too, and its ids would
-  clash with the editor's. The page avoids this twice: it loads a **copy**
-  into `editing` (`customers.get(id)`), and it names the card mounts. Two
-  places at the same depth are ambiguous, and `of(part)` refuses.
+- **The shortest path wins.** An object held at `current` and at
+  `customers.0` is found at `current`, so two mounts of it get the same
+  prefix and their ids clash. Two places at the same depth are ambiguous,
+  and `of(part)` refuses. In both cases, name the mounts.
 - **Values have no place.** A string, number, boolean, enum, date or UUID
   cannot be found by identity. Name the mount:
 
@@ -291,7 +293,7 @@ on(UiAction.secondary("Shout")).click(e -> changed.fire(motto.toUpperCase())));
 ```
 
 ```java
-on(mottoBanner.changed, (model, motto) -> model.motto = motto);
+on(mottoBanner.changed, motto -> model.motto = motto);
 ```
 
 ## 10. Your own objects as the model
@@ -322,24 +324,54 @@ does a valid submit.
 
 ## 11. Dialogs
 
-A dialog shows a mounted component while its part is set:
+A dialog is **declared** in `render` and **opened** by a listener. The
+declaration shows nothing; it says which dialog the page has:
 
 ```java
-on(dialog("Edit customer", editor.of(model.editing))).close(e -> model.editing = null));
+dialog("Edit customer", editor));
 ```
 
-`dialog(title, content)` returns the dialog every time. It opens when the
-content is not `null`, which is when `model.editing` is set. Its id comes
-from the content: `editing-dialog` for the component mounted at `editing`.
-The ×, the backdrop and Escape fire `close`, where the parent clears the
-field. Opening the dialog is setting the field:
+A listener opens it with the object to edit, like Vaadin's
+`dialog.open()`:
 
 ```java
-on(card.editRequested, (model, customer) -> model.editing = customers.get(customer.getId()));
+on(card.editRequested, customer -> openDialog(editor, customers.get(customer.getId())));
 ```
 
-A valid *Save* answers with a `MERGE` of the changed card and a `REMOVE` of
-`editing-dialog`.
+```java
+on(UiAction.primary("New customer")).click(e -> openDialog(editor, new Customer())),
+```
+
+and closes it again, here from the editor's own events:
+
+```java
+on(editor.cancelled, customer -> closeDialog(editor));
+```
+
+The ×, the backdrop and Escape close it by themselves. A listener of your
+own, `on(dialog(...)).close(e -> ...)`, runs first if you need one.
+
+- **The dialog keeps its own model.** The customer passed to `openDialog`
+  is not a field of the page's model; it is stored next to it, under the
+  dialog's name, as the editor's `M`. A reload shows the open dialog with
+  that customer and with what was typed.
+- **The name comes from the title.** "Edit customer" is `edit-customer`:
+  the dialog is `edit-customer-dialog`, everything in it starts with
+  `edit-customer.`. Two dialogs with one title, or one component in two
+  dialogs, need a name of their own: `dialog("other", "Edit customer", other)`.
+  The title cannot depend on the dialog's model.
+- **Only declared dialogs open.** `openDialog` for a dialog the last render
+  did not declare fails at once. A dialog that a render no longer declares
+  is closed. Opening an open dialog replaces its model; closing a closed one
+  changes nothing.
+- **A dialog without a component** needs no model: declare it with
+  `UiDialog notice = dialog("Notice", UiText.of("..."));` and open it with
+  `openDialog(notice)`. A button inside it closes it with `closeDialog()`,
+  which closes the dialog that holds the clicked control.
+
+Clicking *Edit* answers with an `APPEND` of `edit-customer-dialog`. A
+valid *Save* answers with a `MERGE` of the changed card and a `REMOVE` of
+the dialog. A second close of a closed dialog answers with an empty patch.
 
 ## 12. A parent reads a child's form
 
@@ -370,19 +402,18 @@ form whose values are not written shows its old object again.
 
 An `Event` is how a child tells its parent. A `Topic` is how the rest of the
 application tells open pages: a save in another tab, a job, a message from
-another system. Both are listened to the same way, once, in the
-constructor:
+another system. Both are listened to the same way, in `render`:
 
 ```java
 public static final Topic CUSTOMERS = Topic.of("customers");
 ```
 
 ```java
-on(editor.saved, (model, customer) -> {
+on(editor.saved, customer -> {
 ```
 
 ```java
-on(CUSTOMERS, model -> model.customers = customers.findAll());
+on(CUSTOMERS, () -> model.customers = customers.findAll());
 ```
 
 Whoever changes the customers says so with `views.publish(CustomersPage.CUSTOMERS)`,
@@ -391,12 +422,12 @@ listener and shows the difference.
 
 | | `Event` | `Topic` |
 |---|---|---|
-| Between whom | A child and the part that mounts it, in one request | Any code in the application and every open page that listens |
+| Between whom | A child and the part that creates it, in one request | Any code in the application and every open page that listens |
 | Carries data | Yes, the value fired (`saved.fire(customer)`) | No: it only says something changed; the listener loads it |
 | When it runs | Right away, inside the child's listener that fired it | When the browser fetches after a push, and when the page is shown again |
-| Where you react | `on(child.saved, (model, value) -> ...)` | `on(TOPIC, model -> ...)` |
+| Where you react | `on(child.saved, value -> ...)` in `render` | `on(TOPIC, () -> ...)` in `render` |
 
-A component can listen to a topic too. Its listener gets the component's own
+A component can listen to a topic too, in its own `render`, with its own
 part of the model:
 
 ```java
@@ -404,12 +435,9 @@ public class CustomerCount extends SuiComponent<CustomerCount.Model> {
 ```
 
 ```java
-    public CustomerCount(CustomerStore customers) {
-        on(CustomersPage.CUSTOMERS, count -> count.count = customers.findAll().size());
-    }
-
     @Override
     protected UiNode render(Model count) {
+        on(CustomersPage.CUSTOMERS, () -> count.count = customers.findAll().size());
         return UiText.of(count.count + " customers");
     }
 ```
@@ -422,12 +450,12 @@ on(UiAction.secondary("Show count")).click(e ->
 customerCount.of(model.customers));
 ```
 
-A page listens to its own topics and to those of the components its last
-render mounted. While `model.customers` is `null` the counter is not mounted,
-nobody on the page listens to `customers`, and a publish changes nothing
-there. The click that mounts it answers with the whole page, so the browser
-opens the page's push stream; from then on `customers` reaches it as a patch
-(`MERGE customers "3 customers"`).
+A page listens to the topics its last render listened to, its own and those
+of the components it mounted. While `model.customers` is `null` the counter
+is not rendered, nobody on the page listens to `customers`, and a publish
+changes nothing there. The click that mounts it answers with the whole page,
+so the browser opens the page's push stream; from then on `customers`
+reaches it as a patch (`MERGE customers "3 customers"`).
 
 ## 14. Common mistakes
 
@@ -438,7 +466,8 @@ opens the page's push stream; from then on `customers` reaches it as a patch
 | Listening to a child from a part that does not mount it | Refused when the event fires, naming the real parent |
 | A value or the whole model in `of(part)` | Refused with the hint `of("name", part)` |
 | One object at two places of the same depth | Refused: name the mount |
-| Keeping data in a component field | Lost after the request: the component is made new with the view |
+| Keeping data in a component field | Lost after the request: the component is made new in every render |
+| `openDialog` for a dialog `render` does not declare | Refused at once: *not declared by the page's last render* |
 | Reading a child's form without `e.child(...)` | Refused; the error says to use `e.child(name)` |
 
 ## Checklist
@@ -450,16 +479,17 @@ For a component:
 - [ ] Collaborators in the constructor, data only in `M`.
 - [ ] `final Event<T> x = event();` for each thing it tells its parent;
       `x.fire(value)` only in its listeners.
-- [ ] `on(TOPIC, part -> ...)` in the constructor for what others change.
+- [ ] `on(TOPIC, () -> ...)` in `render` for what others change.
 
 For the parent:
 
-- [ ] The child as a `private final` field.
+- [ ] `var child = new Child(...)` in `render`, `on(child.x, value -> ...)`
+      next to it.
 - [ ] Its part as a field of the model, created there or loaded by a
-      listener.
-- [ ] `on(child.x, (model, value) -> ...)` once, in the constructor.
-- [ ] `child.of(model.part)` in `render`; `of("name", part)` for values
-      and for lists that reorder.
+      listener; `child.of(model.part)` in `render`; `of("name", part)` for
+      values and for lists that reorder.
+- [ ] Or a dialog: `dialog("Title", child)` in `render`,
+      `openDialog(child, object)` and `closeDialog(child)` in listeners.
 
 ## The whole example
 
@@ -518,10 +548,9 @@ public class CustomerEditor extends SuiComponent<Customer> {
     final Event<Customer> saved = event();
     final Event<Customer> cancelled = event();
 
-    private final TagPicker tagPicker = new TagPicker();
-
     @Override
     protected UiNode render(Customer customer) {
+        var tagPicker = new TagPicker();
         return UiStack.of(
                 form(CUSTOMER_FORM, customer)
                         .action(on(UiAction.primary("Save")).click(e -> {
@@ -556,28 +585,14 @@ public class CustomersPage extends SuiView<CustomersPage.Model> {
 
     public static class Model {
         List<Customer> customers;
-        Customer editing;
         ClickCounter.Model calls = new ClickCounter.Model("Calls");
         ClickCounter.Model mails = new ClickCounter.Model("Mails");
     }
 
     private final CustomerStore customers;
-    private final CustomerEditor editor = new CustomerEditor();
-    private final CustomerCard card = new CustomerCard();
-    private final ClickCounter counter = new ClickCounter();
 
     public CustomersPage(CustomerStore customers) {
         this.customers = customers;
-        on(editor.saved, (model, customer) -> {
-            customers.save(customer);
-            model.editing = null;
-            model.customers = customers.findAll();
-            toast(UiToast.success("Saved " + customer.getName() + "."));
-        });
-        on(editor.cancelled, (model, customer) -> model.editing = null);
-        on(card.editRequested, (model, customer) -> model.editing = customers.get(customer.getId()));
-        on(counter.reachedTen, (model, count) -> toast("Ten contacts today."));
-        on(CUSTOMERS, model -> model.customers = customers.findAll());
     }
 
     @Override
@@ -589,6 +604,23 @@ public class CustomersPage extends SuiView<CustomersPage.Model> {
 
     @Override
     protected UiNode render(Model model) {
+        on(CUSTOMERS, () -> model.customers = customers.findAll());
+
+        var editor = new CustomerEditor();
+        on(editor.saved, customer -> {
+            customers.save(customer);
+            closeDialog(editor);
+            model.customers = customers.findAll();
+            toast(UiToast.success("Saved " + customer.getName() + "."));
+        });
+        on(editor.cancelled, customer -> closeDialog(editor));
+
+        var card = new CustomerCard();
+        on(card.editRequested, customer -> openDialog(editor, customers.get(customer.getId())));
+
+        var counter = new ClickCounter();
+        on(counter.reachedTen, count -> toast("Ten contacts today."));
+
         UiStack cards = UiStack.of("cards");
         for (Customer customer : model.customers) {
             cards.child(card.of("customer-" + customer.getId(), customer));
@@ -596,9 +628,9 @@ public class CustomersPage extends SuiView<CustomersPage.Model> {
         return UiStack.of(
                 counter.of(model.calls),
                 counter.of(model.mails),
-                on(UiAction.primary("New customer")).click(e -> model.editing = new Customer()),
+                on(UiAction.primary("New customer")).click(e -> openDialog(editor, new Customer())),
                 cards,
-                on(dialog("Edit customer", editor.of(model.editing))).close(e -> model.editing = null));
+                dialog("Edit customer", editor));
     }
 }
 ```

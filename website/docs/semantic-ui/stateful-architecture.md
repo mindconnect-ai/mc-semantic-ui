@@ -13,26 +13,31 @@ click to a patch. To build a page, start with the
 ## The idea
 
 A view is a function from model to tree. On every request the framework
-loads the stored state, makes a fresh view object (and with it its
-components), runs `render`, and throws the view away again. Listeners are
-lambdas bound while `render` runs, so they are rebuilt on every request and
-never stored. Only two things survive between requests: the **state**, as
+loads the stored state, makes a fresh view object, runs `render`, and
+throws the view away again. `render` creates the components, binds every
+listener (clicks, child events, topics) and declares the dialogs; listeners
+are lambdas, so they are rebuilt on every request and never stored. Only two things survive between requests: the **state**, as
 JSON, and the **page the client was last sent**, which the next diff runs
 against. Everything else is made per call.
 
-The state is the view's **model** plus the **form input the framework
-keeps** (what the user typed that did not pass its checks yet):
+The state is the view's **model**, the **form input the framework keeps**
+(what the user typed that did not pass its checks yet) and the **open
+dialogs** with their models:
 
 ```json
-{"model": {"customers": […], "editing": {"id": "c1", "name": "Ada Lovelace", …}, "calls": {"label": "Calls", "count": 10}},
- "forms": {"editing.form": {"input": {"name": "A", "email": "ada@example.com"},
-                            "errors": {"name": "At least 2 characters."}, "basis": "c7005ef1"}}}
+{"model": {"customers": […], "calls": {"label": "Calls", "count": 10}, "mails": {…}},
+ "forms": {"edit-customer.form": {"input": {"name": "A", "email": "ada@example.com"},
+                                  "errors": {"name": "At least 2 characters."}, "basis": "c7005ef1"}},
+ "dialogs": {"edit-customer": {"id": "c1", "name": "Ada Lovelace", "email": "ada@example.com", "tags": ["vip"]}}}
 ```
 
-`forms` is keyed by form id and left out while no form keeps anything.
-`basis` is a fingerprint of the bean the input was typed against: when a
-listener changes or replaces the bean, the kept input is dropped. Fields
-marked `transient` are not stored.
+`forms` is keyed by form id, `dialogs` by dialog name; each is left out
+while empty. A dialog's model is read back as its component's `M`; a dialog
+without a component is stored as `null`. `basis` is a fingerprint of the
+bean the input was typed against: when a listener changes or replaces the
+bean, the kept input is dropped. Fields marked `transient` are not stored.
+An open dialog costs what its model weighs: on a small test page the state
+grows from 44 to 89 characters, the client packet from 301 to 341 bytes.
 
 ## The parts
 
@@ -41,12 +46,12 @@ marked `transient` are not stored.
 | Browser client (core `SuiEventBus` + renderer) | Fires triggers one after the other (`UiPage.sequentialTriggers`), applies `UiPage`/`UiPatch` answers, opens push streams | The DOM; the page's `requestHeaders` (the client-state packet) | The page's lifetime |
 | `SuiViewEndpoint` | Mounts the views on the endpoint framework: a `GET` per route, one `POST` for all events, one `GET` per push stream. Turns engine results into HTTP answers (JSON, or a redirect for no-JS) | Nothing | — |
 | `SuiViewEngine` | Opens, shows and applies events to instances: load, render, handler, render, diff, keep | The registered views, 64 striped locks, the `TreeDiff`, the push broker | The application's lifetime |
-| View and component classes | `initialModel`, `beforeRender`, `render`, listeners, `Event`s, `Topic` listeners | Nothing between requests (a new object per call, components as its fields) | One request |
+| View and component classes | `initialModel`, `beforeRender`, `render`, listeners, `Event`s, `Topic` listeners | Nothing between requests (a new object per call; components are created in `render`) | One request |
 | Listener table | Maps `nodeId/event` to the handler bound in this render, for the view and every component in it | Lambdas | One render |
 | `TreeDiff` | Compares the old and new page JSON and returns `MERGE`/`APPEND`/`REMOVE`/`REPLACE`, or "send the page" | Nothing | — |
 | `IdStabilizer`, `PageIds` | Rename the nonce-carrying column ids the core hands out per call; give every node without an id one (`parent~n`); fail on an id used twice | Nothing | — |
 | `ViewStateHolder` | Where an instance lives: `ServerViewStateHolder` (a store and an id in the address) or `ClientViewStateHolder` (a signed packet in a header) | See [Where the state lives](#where-the-state-lives) | — |
-| `ViewStateStore` | SPI for server-side instances: `load`, `insert`, `update` (compare-and-set on the version), `delete`, `expireIdle`, `trimOwner`. `InMemoryViewStateStore` ships | Per instance: route, view class, owner, version, state JSON (model and kept form input), last page JSON, pending toasts | Until idle for 30 minutes (default), or trimmed past 50 per owner |
+| `ViewStateStore` | SPI for server-side instances: `load`, `insert`, `update` (compare-and-set on the version), `delete`, `expireIdle`, `trimOwner`. `InMemoryViewStateStore` ships | Per instance: route, view class, owner, version, state JSON (model, kept form input, open dialogs), last page JSON, pending toasts | Until idle for 30 minutes (default), or trimmed past 50 per owner |
 | `PushBus` | SPI between `publish(TOPIC)` and the nodes; carries topic names. `InMemoryPushBus` ships | Its listeners | Application |
 | `PushBroker` | This node's open push streams: page id, topics, sink; heartbeats | Open connections | While the stream is open |
 
@@ -82,11 +87,11 @@ flowchart LR
   before["Browser<br/>the user clicks"]
   subgraph server["Server"]
     direction TB
-    load["2 · Load the stored state<br/>model + kept form input"]
-    bind["3 · beforeRender, render #1<br/>binds the listeners"]
+    load["2 · Load the stored state<br/>model + kept form input + open dialogs"]
+    bind["3 · beforeRender, render #1<br/>binds the listeners, declares the dialogs"]
     listener["5 · Run the listener<br/>it changes the model, loads data"]
     again["6 · beforeRender, render #2"]
-    keep["7 · Store model, forms, page"]
+    keep["7 · Store model, forms, dialogs, page"]
     diff["8 · Compare old page and new page"]
     load --> bind --> listener --> again --> keep --> diff
   end
@@ -124,10 +129,10 @@ where the old page for the comparison comes from.
    the HMAC signature, the owner tag and the age. Both check that the route
    still names the same view class. Anything that fails is an "unknown instance": the
    answer reopens the route with a toast saying the page had expired.
-3. **Render #1.** A fresh view reads the stored model and the kept form
-   input, runs `beforeRender` and renders. This is how the listener table for
+3. **Render #1.** A fresh view reads the stored model, the kept form
+   input and the open dialogs, runs `beforeRender` and renders. This is how the listener table for
    the click is rebuilt: handlers are never stored, so the only way to find
-   the one for `editing.save-action/click` is to render the page the client
+   the one for `edit-customer.save-action/click` is to render the page the client
    was looking at. No handler under that key means the control is gone — a
    second click on a dialog's backdrop or on a Save that closed it — and the
    event changes nothing: the answer is the (empty) difference, not an error.
@@ -142,16 +147,20 @@ where the old page for the comparison comes from.
 5. **Listener.** The listener runs with a `UiEvent` (node, event, row,
    form values, uploads, principal, kept form input). It changes the model,
    loads the data the change needs (a table's reload, a list after a save),
-   fires component `Event`s, whose parent listeners run right here, and may
-   record intents: toasts and a navigation. An exception leaves the stored
+   fires component `Event`s, whose parent listeners run right here, opens
+   and closes dialogs (`openDialog`, `closeDialog`), and may record
+   intents: toasts and a navigation. Opening a dialog the render did not
+   declare fails here, like any other exception. An exception leaves the stored
    state untouched and comes back as an error toast. For a topic's event
    (`sui-topic/<topic>`), the listeners are those `on(TOPIC, ...)` the render
-   mounted, page and components alike; a topic nobody listens to any more
+   bound, page and components alike; a topic nobody listens to any more
    changes nothing.
 6. **Render #2** runs `beforeRender` again and renders the changed model:
-   the page the client should see, including its dialogs and topics.
-7. **Keep.** The version is bumped, and the state (model and kept form
-   input) and page are written back.
+   the page the client should see, including its topics and the open
+   dialogs, each with its model. A dialog this render no longer declares is
+   closed.
+7. **Keep.** The version is bumped, and the state (model, kept form input,
+   open dialogs) and page are written back.
    On the server, `store.update` is a compare-and-set on the version. If
    another node won the race, the engine applies the event once more to the
    fresh state, and a second loss answers "please reload". In the client, a
@@ -167,11 +176,11 @@ where the old page for the comparison comes from.
    and takes over the returned packet header for the next trigger.
 
 A dialog's ×, its backdrop and Escape fire the dialog's `onClose` trigger,
-an event like any other (`dialog/close`); the bus does not remove the
-overlay by itself, the answer's `REMOVE` does. A view binds it with
-`on(dialog).close(...)`; a dialog declared without one gets a listener that
-changes nothing, so the user's close is answered with the dialog still
-there.
+an event like any other (`<name>-dialog/close`); the bus does not remove
+the overlay by itself, the answer's `REMOVE` does. For every open dialog
+the view binds a close that closes it, after the view's own
+`on(dialog(...)).close(...)` if there is one. A closed dialog has no close
+listener, so a second close changes nothing and answers with an empty patch.
 
 **Why twice?** Because listeners are not state. Keeping handlers between
 requests would mean serialising lambdas, or pinning the view object to one
@@ -210,9 +219,9 @@ Data-source calls per event, measured for a page with a 5-row table, a
 | Rows held | State on | open | click *+1* | sort | push | Stored |
 |---|---|---|---|---|---|---|
 | In the model | server | 1 | 0 | 1 | 1 | 307 chars of JSON, rows included |
-| In the model | client | 1 | 0 | 1 | 1 | a 412-byte packet |
+| In the model | client | 1 | 0 | 1 | 1 | a 410-byte packet |
 | `transient`, `beforeRender` | server | 1 | 2 | 2 | 2 | 75 chars of JSON |
-| `transient`, `beforeRender` | client | 1 | 2 | 2 | 2 | a 317-byte packet |
+| `transient`, `beforeRender` | client | 1 | 2 | 2 | 2 | a 318-byte packet |
 
 A reload (`show`) on the server costs one call with stored rows (the topic's
 listener) and two with transient rows (two renders). Stored rows cost space:
@@ -231,7 +240,7 @@ listens to a topic gets that listener run by a push.
 | Packet | — | `1.<body>.<signature>`: deflated JSON of route, view class, address, keyed owner tag, version, issue time, page hash, page id, state; HMAC-SHA256; base64url |
 | Checked on load | Owner equal; idle timeout; the route still maps to that view class | Signature; owner tag; issue time within the idle timeout; the route still maps to that view class |
 | Old page for the diff | The stored page | Render #1, if its hash equals the packet's |
-| State | `{"model":…,"forms":…}` as JSON | The same JSON inside the packet |
+| State | `{"model":…,"forms":…,"dialogs":…}` as JSON | The same JSON inside the packet |
 | Concurrent events | Version compare-and-set, one retry | Nothing to detect: the client queues its triggers, and the server keeps nothing. An older packet sent again is accepted while it is within the idle timeout |
 | Size | Store's business | Capped at 4096 encoded bytes |
 | Reload | Same instance; the listeners of its topics run, then render | Fresh instance from `initialModel` |
@@ -241,33 +250,35 @@ change it, and the owner appears in it only as a keyed hash.
 
 ## Components
 
-A component is not a separate thing on the page. It is a field of the view,
-made with it, and `child.of(part)` renders it inside its parent's render,
-into the same page:
+A component is not a separate thing on the page. The parent creates it in
+`render`, and `child.of(part)` or an open dialog renders it inside its
+parent's render, into the same page:
 
 - **Model.** Its part is an object of the parent's model, so the page still
-  has one JSON document. The engine never sees component models on their
+  has one JSON document. A component in a dialog has the dialog's model,
+  stored under `dialogs`. The engine never sees component models on their
   own.
 - **Ids** get a prefix: the path of the part in the parent's model, found
-  by identity (field name, list index, map key), or the name given to
-  `of("name", part)`; prefixes chain with `.` (`editing`, `editing.tags`).
-  Every id in the component's tree gets it; rows, list items and tree nodes
-  keep their data's ids. A listener node without an id is named after its
-  label and kind (`save-action`), so most nodes need no id at all.
+  by identity (field name, list index, map key), the name given to
+  `of("name", part)`, or the dialog's name; prefixes chain with `.`
+  (`edit-customer`, `edit-customer.tags`). Every id in the component's tree
+  gets it; rows, list items and tree nodes keep their data's ids. A
+  listener node without an id is named after its label and kind
+  (`save-action`), so most nodes need no id at all.
 - **Listeners** go into the **one listener table** of the page, under their
   full ids. A component's handler runs with the event as the component sees
   it (`UiEvent.child(prefix)`), which presents form values named
-  `editing.name` as `name`. That is why the same `FormBinding.submit` works
-  in a view and in a component.
-- **Events** go up. `saved.fire(customer)` in the component's listener runs
-  the parent's `on(editor.saved, ...)` listener right away, in the same
-  event, with the parent's model of the mount that fired. Firing while
-  rendering is refused.
-- **Topics** a component listens to with `on(TOPIC, part -> ...)` count
-  for the page while the component is mounted; the listener runs with the
-  component's part of the model.
-- **Intents** (`toast`, `navigate`, `dialog`) are recorded on
-  the page the component renders into.
+  `edit-customer.name` as `name`. That is why the same `FormBinding.submit`
+  works in a view and in a component.
+- **Events** go up. The parent listens with `on(editor.saved, ...)` in
+  `render`, next to where it created the editor; the listener remembers
+  the mount that bound it. `saved.fire(customer)` in the component's
+  listener runs it right away, in the same event. Firing while rendering,
+  or from outside the component's own listeners, is refused.
+- **Topics** a component listens to with `on(TOPIC, () -> ...)` in its
+  `render` count for the page while the component is rendered.
+- **Intents** (`toast`, `navigate`, `openDialog`, `closeDialog`) are
+  recorded on the page the component renders into.
 
 After `render`, `PageIds` completes the page JSON: a node without an id gets
 `parent~n`, n counting its id-less siblings, and a root without one is
@@ -333,9 +344,9 @@ the signals of all its topics.
 
 A `Topic` is a constant both sides share,
 `public static final Topic CUSTOMERS = Topic.of("customers")`. A page or
-component listens with `on(CUSTOMERS, model -> ...)` in its constructor. A
-page listens to its own topics and to those of the components its render
-mounted, and the render collects them, just as it collects dialogs. A page
+component listens with `on(CUSTOMERS, () -> ...)` in its `render`. A page
+listens to the topics its last render listened to, its own and those of
+the components it mounted. A page
 with topics names one push stream in `UiPage.activeStreams`
 (`sui-push-<page id>`), and the SPA opens it: `GET /sui/s/{instance}/push`.
 The endpoint serves it only to the page's owner, and only for the topics
@@ -384,7 +395,9 @@ Without JavaScript there is:
 The model rework changed what the view and its components look like and
 what is stored, not how the pieces talk:
 
-- **Changed:** the stored state is `{"model":…,"forms":…}`; ids are
+- **Changed:** the stored state is `{"model":…,"forms":…,"dialogs":…}`;
+  components are created and their events and topics listened to in
+  `render`; dialogs are declared in `render` and opened by listeners; ids are
   completed on the page JSON (`parent~n`, plus the duplicate check); a push
   trigger names its topic (`sui-topic/<topic>`), and a topic's event and
   `show()` run the topic's listeners; the broker waits per topic;

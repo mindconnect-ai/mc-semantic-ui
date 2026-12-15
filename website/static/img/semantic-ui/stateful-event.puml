@@ -25,10 +25,10 @@ alt state on the server
 else state in the client
   H -> H : verify the packet's signature\ncheck owner tag and age
 end
-H --> G : instance (state JSON: model + kept form input, version)
+H --> G : instance (state JSON: model + kept form input\n+ open dialogs, version)
 deactivate H
-G -> V : new view from the factory (its components as fields),\nmodel and kept form input read from JSON
-G -> V : beforeRender, render #1 (model as loaded)
+G -> V : new view from the factory (collaborators only),\nmodel, kept form input, open dialogs read from JSON
+G -> V : beforeRender, render #1 (model as loaded):\ncreates the components, binds the listeners,\ndeclares the dialogs
 activate V
 V --> G : tree, listener table;\nids completed on the JSON (parent~n, duplicates fail)
 deactivate V
@@ -42,11 +42,11 @@ end
 deactivate H
 G -> V : listener(UiEvent)\n(a topic's event: its on(TOPIC, ...) listeners)
 activate V
-V -> V : changes the model, loads the data it needs;\ncomponent events run the parent's listeners;\ntoast(...), navigate(...)
+V -> V : changes the model, loads the data it needs;\ncomponent events run the parent's listeners;\nopenDialog / closeDialog, toast(...), navigate(...)
 deactivate V
 G -> V : beforeRender, render #2 (changed model)
 activate V
-V --> G : new tree, dialogs, topics
+V --> G : new tree, declared dialogs, topics;\nopen dialogs rendered with their models,\nundeclared ones closed
 deactivate V
 G -> H : keep(instance, expected version)
 activate H
@@ -59,7 +59,7 @@ alt state on the server
     is a "please reload" toast
   end note
 else state in the client
-  H -> H : seal a new packet\n(model + forms, version, page hash; 4096-byte cap)
+  H -> H : seal a new packet\n(model + forms + dialogs, version, page hash; 4096-byte cap)
 end
 deactivate H
 G -> G : old page + the values the listener read\n(what the screen shows)

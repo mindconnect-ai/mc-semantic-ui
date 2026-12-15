@@ -48,23 +48,12 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
         String query = "";
         TableState table = new TableState();
         TablePage<Product> products;
-        Product editing;                       // the product in the dialog, null = closed
     }
 
     private final ProductRepository products;  // from the factory, never stored
-    private final ProductEditor editor;
 
     public ProductsPage(ProductRepository products) {
         this.products = products;
-        this.editor = new ProductEditor(products);
-        on(editor.saved, (model, product) -> {
-            products.save(product.id() == null ? product.withId(UUID.randomUUID()) : product);
-            toast(UiToast.success("Saved."));
-            model.editing = null;
-            reload(model);
-        });
-        on(editor.cancelled, (model, product) -> model.editing = null);
-        on(PRODUCTS, this::reload);            // published anywhere; also runs when the page is shown again
     }
 
     @Override
@@ -82,6 +71,15 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
 
     @Override
     protected UiNode render(Model model) {
+        on(PRODUCTS, () -> reload(model));     // published anywhere; also runs when the page is shown again
+        var editor = new ProductEditor(products);
+        on(editor.saved, product -> {
+            products.save(product.id() == null ? product.withId(UUID.randomUUID()) : product);
+            toast(UiToast.success("Saved."));
+            closeDialog(editor);
+            reload(model);
+        });
+        on(editor.cancelled, product -> closeDialog(editor));
         UiForm search = UiForm.of("search", null)
                 .field(UiField.text("q", "Search", model.query).asEditable())
                 .action(on(UiAction.primary("Search")).click(e -> {
@@ -96,21 +94,25 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
                                 products.save(ProductEditor.PRODUCT_FORM.writeRecord(values, product))))
                         .title("Products (" + model.products.total() + ")")
                         .action(on(UiAction.primary("New product")).click(e ->
-                                model.editing = new Product(null, "", "", BigDecimal.ZERO)))
+                                openDialog(editor, new Product(null, "", "", BigDecimal.ZERO))))
                         .rowAction(onRow(UiAction.secondary("Edit")).click(e ->
-                                model.editing = products.byId(UUID.fromString(e.rowId())).orElse(null)))
+                                products.byId(UUID.fromString(e.rowId())).ifPresent(product -> openDialog(editor, product))))
                         .rowAction(onRow(UiAction.danger("Delete").confirm("Delete this product?")).click(e -> {
                             products.delete(UUID.fromString(e.rowId()));
                             toast(UiToast.success("Deleted."));
                             reload(model);
                         })),
-                on(dialog("Edit product", editor.of(model.editing))).close(e -> model.editing = null));
+                dialog("Product", editor));           // declared here; opened by the listeners above
     }
 }
 ```
 
 `ProductEditor` is the form in the dialog, a [component](#components) with
-two events. Views are registered with a factory — nothing is scanned — on a
+two events. `render` declares everything that reacts — the topic, the
+component and its events, the buttons, the dialog —; the listeners only
+change the model and open or close the dialog.
+
+Views are registered with a factory — nothing is scanned — on a
 `SuiViewEndpoint`, which mounts on the endpoint framework like any other
 endpoints, so the same views run on Spring and on the JDK's own server:
 
@@ -133,11 +135,18 @@ per changed text plus the table's changed rows.
 
 **The model holds what the page shows.** Not only the query and the page
 number, but the application's own objects: the page of products in the
-table, the product in the dialog. `initialModel` loads what the page shows
-first; a listener that changes what the page shows loads that too — the
-search above sets the query and calls `reload`. `render` reads the model and
-nothing else: no repository, no service. Collaborators come through the
-constructor and are never stored; the factory makes a view per request.
+table. `initialModel` loads what the page shows first; a listener that
+changes what the page shows loads that too — the search above sets the query
+and calls `reload`. `render` reads the model, not the repository; it only
+hands collaborators on to listeners and components. Collaborators come
+through the constructor and are never stored; the factory makes a view per
+request.
+
+**What is stored** is the model, the input of forms that did not reach their
+object yet, and the open dialogs with the models they show:
+`{"model":…,"forms":…,"dialogs":{"product":{…}}}`. The product being edited
+is not a field of `Model`: `openDialog(editor, product)` hands it to the
+dialog, which keeps it until it is closed.
 
 **The model is stored as JSON** — its fields, whatever their visibility, by
 Jackson — as the instance's view state, between requests. That is what makes
@@ -147,7 +156,7 @@ every time, and they are ordinary lambdas. Records, beans, lists and maps of
 them are fine; a `BigDecimal` keeps its scale.
 
 **Topics** say what the rest of the application changes:
-`on(PRODUCTS, this::reload)` in the constructor runs when anybody calls
+`on(PRODUCTS, () -> reload(model))` in `render` runs when anybody calls
 `views.publish(ProductsPage.PRODUCTS)` while the page is open (see
 [Push](#push)), and when the page is shown again — a reload, the back
 button —, since it may have missed a publish meanwhile. Data no topic covers
@@ -155,11 +164,8 @@ is as old as the last listener that loaded it.
 
 **Listeners change the model and return nothing.** Toasts, navigation and
 dialogs are not return values: `toast(...)` and `navigate(...)` are intents
-recorded for this one response, and a dialog is declared in `render`, open
-while it has content — `dialog("Edit product", editor.of(model.editing))` is
-closed while `model.editing` is `null`. Closing one is an event: the ×, the
-backdrop and Escape fire `on(dialog(...)).close(e -> model.editing = null)`;
-a dialog without a close listener stays open.
+recorded for this one response, and `openDialog(...)` / `closeDialog(...)`
+open and close a dialog that `render` declared (see [Dialogs](#dialogs)).
 
 **The diff runs on the JSON.** After the listener, the new tree is compared
 with the one the client has: the one it last received, with what the user
@@ -211,11 +217,11 @@ protected UiNode render(Model model) {
 }
 ```
 
-A page in this style that should be pushed to still listens to the topic,
-with nothing to load:
+A page in this style that should be pushed to still listens to the topic in
+`render`, with nothing to load:
 
 ```java
-on(ProductsPage.PRODUCTS, model -> { });   // pushed to; nothing to load, beforeRender reads
+on(ProductsPage.PRODUCTS, () -> { });      // pushed to; nothing to load, beforeRender reads
 ```
 
 No listener has to load anything, and the stored model
@@ -234,7 +240,8 @@ fresh on every render.
 What is stored, typically: a counter is 310 B as a client packet, the
 supplier form 361 B; a table page of 8 stored rows next to a click counter is
 378 characters of JSON on the server and 457 as a packet; the demo's product
-page is 823 B with 8 rows and 1,625 B with all 25 loaded.
+page is 808 B with 8 rows (848 B while its dialog shows a new product) and
+about 1.6 kB with all 25 loaded.
 
 ## Ids
 
@@ -255,10 +262,14 @@ none have to be written:
 - **Data ids** — rows, columns, list items, tree nodes — are the ones you
   give them, page-wide: two tables showing the same items need different
   row ids.
-- **In a component** every id gets the component's prefix, its part's path
-  in the parent's model: `apples.plus-1-action`, `editing.form`,
-  `baskets.0.plus-1-action`. The component's root, without an id, is the
-  prefix itself (`apples`). Data ids keep theirs.
+- **In a component** every id gets the component's prefix: its part's path
+  in the parent's model (`apples.plus-1-action`, `baskets.0.plus-1-action`),
+  or in a dialog the dialog's name (`product.form`, `product.create-action`).
+  The component's root, without an id, is the prefix itself (`apples`). Data
+  ids keep theirs.
+- **Dialogs** are named after their title: *Product* is `product-dialog`,
+  *Edit customer* `edit-customer-dialog`. The ids are the same whether the
+  dialog is open or closed.
 
 An id you set yourself is kept (prefixed in a component). Two nodes with the
 same id fail the render with a message naming it. Ids derived from labels and
@@ -271,8 +282,9 @@ which costs a `REPLACE` of that node.
 |---|---|
 | `on(node).click(h)` | Also `.dblClick`, `.change`, `.input`, `.hover`, `.leave`. Returns the node, so it chains into the builders. |
 | `onRow(action).click(h)` | Table row action; `e.rowId()` is the row. |
-| `on(dialog(title, content)).close(h)` | The user closed the dialog — ×, backdrop, Escape. Without it the dialog cannot be closed by the user. |
-| `on(component.event, (model, value) -> …)` | What a component tells its parent, see [Components](#components). Once, in the constructor. |
+| `on(dialog(...)).close(h)` | The user closed the dialog — ×, backdrop, Escape. Optional: the dialog closes by itself, `h` runs first. |
+| `on(component.event, value -> …)` | What a component tells its parent, see [Components](#components). In `render`, where the component is created. |
+| `on(topic, () -> …)` | Something the rest of the application changed, see [Push](#push). In `render`. |
 | `on(table).page(h)` | Pagination of a hand-built `UiTable`; `e.intValue("page", 1)` is the target page. Call `table.paginate(...)` first. |
 | `on(table).sort(h)` | Sortable headers of a hand-built table; `e.sortColumn()` and `e.sortDirection()` are what the header asks for. |
 | `on(upload).upload(h)` | `UiUpload` drop zone or `FILE` field; `e.attachments()` has the files. |
@@ -317,9 +329,8 @@ public static class Model {
     List<Counter.Model> baskets = new ArrayList<>(List.of(new Counter.Model("Basket")));
 }
 
-private final Counter counter = new Counter();   // created with the view, mounted per render
-
 @Override protected UiNode render(Model model) {
+    var counter = new Counter();                 // created where it is used, mounted three times
     UiStack page = UiStack.of(
             counter.of(model.apples),            // ids apples.plus-1-action, …
             counter.of(model.pears));            // ids pears.plus-1-action, …
@@ -328,22 +339,24 @@ private final Counter counter = new Counter();   // created with the view, mount
 }
 ```
 
-- **The component is a field of the view**, created with it; one object can
-  be mounted any number of times. **Its model is a part of the page's
-  model**, so the page stays one JSON tree: the parent creates the part, and
-  drops it to remove the component — `of(null)` renders nothing.
+- **The component is created in `render`**, where it is used, and is
+  never a field: its constructor takes collaborators only, and it holds no
+  state of its own. One object can be mounted any number of times. **Its
+  model is a part of the page's model**, so the page stays one JSON tree:
+  the parent creates the part, and drops it to remove the component —
+  `of(null)` renders nothing.
 - **The prefix is the part's path** in the parent's model — field names,
   list indexes, map keys, joined with `.` — found by identity. Where the
-  same object sits at two places, the shorter path wins (the product being
-  edited is `editing`, not a row of the table); two equally short ones are an
-  error. Nested components chain: `editing.address`.
+  same object sits at two places, the shorter path wins (`selected`, not
+  `rows.3`); two equally short ones are an error. Nested components chain:
+  `customer.address`. In a dialog the prefix is the dialog's name instead.
 - **`of("name", part)`** names the mount yourself — segments of letters,
   digits, `-` and `_`, joined with `.`. It is needed where no path can be
   found: a `String`, number, enum or date as the part, an object that is not
   in the model, or the parent's whole model. The error says so.
 
 **Upwards**, a component declares events and fires them from its listeners;
-the parent listens once, in its constructor:
+the parent listens in `render`, next to where it creates the component:
 
 ```java
 final Event<Product> saved = event();
@@ -353,25 +366,77 @@ final Event<Product> cancelled = event();
 ```
 
 ```java
-on(editor.saved, (model, product) -> {
+var editor = new ProductEditor(products);
+on(editor.saved, product -> {
     products.save(product.id() == null ? product.withId(UUID.randomUUID()) : product);
     toast(UiToast.success("Saved."));
-    model.editing = null;
+    closeDialog(editor);
     reload(model);
 });
-on(editor.cancelled, (model, product) -> model.editing = null);
+on(editor.cancelled, product -> closeDialog(editor));
 ```
 
-The parent's listener gets the parent's model — of the mount that fired,
-when the parent is itself a component mounted twice — and the value. What it
-changes shows in the same patch. `fire` works only in a listener of the
-component that declares the event; in `render` or anywhere else it throws.
+The parent's listener gets the value; it sees the parent's model because it
+is a lambda in the parent's `render`, and it runs as the mount that
+registered it — when the parent is itself a component mounted twice, the
+one whose child fired. What it changes shows in the same patch. `fire` works
+only in a listener of the component that declares the event; in `render` or
+anywhere else it throws.
 
-**A component in a dialog** is the usual case:
-`on(dialog("Edit product", editor.of(model.editing))).close(e -> model.editing = null)`.
-The dialog's id is the component's prefix and `-dialog` (`editing-dialog`).
-Each wire, step by step with a running example, is in
+**A component in a dialog** is the usual case: `dialog("Product", editor)`,
+opened with `openDialog(editor, product)`, see [Dialogs](#dialogs). Each wire, step by step with a running example, is in
 [Components: wiring parent and child](./stateful-components.md).
+
+## Dialogs
+
+A dialog is declared in `render` and opened by a listener. `render` says
+which dialogs the page has; a call says which one is open:
+
+| Call | Where | Meaning |
+|---|---|---|
+| `dialog(title, component)` | `render` | Declares a dialog showing a component. Returns the `UiDialog` to place in the tree; shows nothing until opened. |
+| `dialog(name, title, component)` | `render` | The same under a name of your choice — for two dialogs with one title. |
+| `dialog(title, content)` | `render` | A dialog with plain content, a notice or a confirmation. |
+| `openDialog(component, model)` | listener | Opens the component's dialog with `model` as the component's model. |
+| `openDialog(dialog)` | listener | Opens a plain dialog. |
+| `closeDialog(component)` / `closeDialog(dialog)` | listener | Closes it; nothing happens when it is closed already. |
+| `closeDialog()` | listener | Closes the dialog the clicked control sits in — a *Cancel* or *OK* inside it. |
+| `on(dialog(...)).close(h)` | `render` | Runs `h` when the user closes it — ×, backdrop, Escape. |
+
+The products page above is the usual case: `dialog("Product", editor)` in
+`render`, `openDialog(editor, product)` in *New product* and *Edit*,
+`closeDialog(editor)` in the editor's `saved` and `cancelled`. A plain
+dialog needs no component; if its content needs a value, use one:
+
+```java
+UiDialog notice = dialog("Notice", UiStack.of(
+        UiText.of("Prices change on Monday."),
+        on(UiAction.primary("OK")).click(e -> closeDialog())));   // closes the dialog it sits in
+return UiStack.of(
+        UiText.of("Seen " + model.seen + " times"),
+        on(UiAction.secondary("Show notice")).click(e -> openDialog(notice)),
+        on(notice).close(e -> model.seen++));
+```
+
+- **The user closes a dialog by themselves.** The ×, a click on the
+  backdrop and Escape close it with or without a close listener, and with
+  or without JavaScript. The listener runs first, in the same event;
+  `closeDialog(...)` from a listener does not run it.
+- **Render declares, listeners act.** `openDialog` of a dialog the page's
+  last render did not declare fails at once, naming it. A dialog a later
+  render no longer declares is closed. Opening an open dialog shows the new
+  model; closing a closed one changes nothing, and a late × on it answers
+  with an empty patch.
+- **Ids** come from the name, which comes from the title: *Product* is
+  `product-dialog`, the component in it `product.form`, `product.sku`,
+  `product.create-action`. They are the same whether the dialog is open or
+  closed. A dialog declared inside a component gets that component's prefix.
+- **What is stored**: the open dialogs, by name, with the component's model,
+  next to the page's model — `"dialogs":{"product":{"id":null,"sku":"",…}}`;
+  a plain dialog stores `null`. The model is read back as the component's
+  `M`. A reload shows an open dialog again with its model and what was
+  typed into it. On the products page the dialog adds about 40 bytes to the
+  client packet.
 
 ## Forms
 
@@ -625,8 +690,8 @@ share between nodes. Stay on `SERVER` when the model is large, must not be
 seen, must survive a reload, or no-JS browsers matter. The limits:
 
 - **Size.** The packet is capped (`maxClientStateBytes`, 4096 encoded, to fit
-  the 8 KB header limit of Tomcat with room for cookies). A bigger model
-  fails the call with a message naming the view, the size and the remedy:
+  the 8 KB header limit of Tomcat with room for cookies); an open dialog's
+  model counts too. A bigger model fails the call with a message naming the view, the size and the remedy:
   mark the model's fields with loaded data `transient` and fill them in
   [`beforeRender`](#data-the-model-does-not-store), keep fewer rows in it, or
   keep the state on the server. Typical sizes are listed there.
@@ -646,12 +711,12 @@ seen, must survive a reload, or no-JS browsers matter. The limits:
 
 A change made elsewhere reaches the open pages that show it, without a click.
 A `Topic` names the change, declared once and used by both sides: the page
-listens in its constructor, the application announces it.
+listens in `render`, the application announces it.
 
 ```java
 public static final Topic PRODUCTS = Topic.of("products");   // what a change to the products is published as
 
-on(PRODUCTS, this::reload);            // published anywhere; also runs when the page is shown again
+on(PRODUCTS, () -> reload(model));     // published anywhere; also runs when the page is shown again
 
 products.onChange(() -> views.publish(ProductsPage.PRODUCTS));   // any thread; returns at once
 ```
@@ -659,9 +724,9 @@ products.onChange(() -> views.publish(ProductsPage.PRODUCTS));   // any thread; 
 `on(topic, listener)` both subscribes the page and says what to do — the same
 verb as for an [event from a component](#components), but from anywhere. A
 topic name is letters, digits and `_ . : -`, matched exactly; it carries no
-data. A component listens the same way, `on(NOTES, notes -> …)` in its
-constructor, and its listener gets its part of the model; it runs only while
-the component is mounted. The page listens to the topics of itself and of
+data. A component listens the same way, `on(NOTES, () -> …)` in its
+`render`, where its listener sees its part of the model; it runs only while
+the component is mounted, once per mount. The page listens to the topics of itself and of
 the components its last render mounted — a listener with nothing to do in
 some state simply does nothing.
 
@@ -820,19 +885,36 @@ beans, handed in by the factory; its edit dialog is a component,
 own validator:
 
 ```java
-public CustomerPage(CustomerService customers, BeanValidation beanValidation) {
-    this.customers = customers;
-    this.editor = new CustomerEditComponent(beanValidation);
-    on(editor.saved, (model, customer) -> {
+protected UiNode render(Model model) {
+    title("Customers · stateful Spring demo");
+    on(CUSTOMERS, () -> model.customers = customers.findAll());
+
+    var editor = new CustomerEditComponent(beanValidation);
+    on(editor.saved, customer -> {
         customers.save(customer);
         toast(UiToast.success("Customer saved."));
-        model.editing = null;
+        closeDialog(editor);
         model.customers = customers.findAll();
     });
-    on(editor.cancelled, (model, customer) -> model.editing = null);
-    on(CUSTOMERS, model -> model.customers = customers.findAll());
+    on(editor.cancelled, customer -> closeDialog(editor));
+
+    UiTable table = UiTable.of("customers", "Customers")
+            .column(UiColumn.of("name", "Name"))
+            .column(UiColumn.of("email", "Email"))
+            .rowAction(onRow(UiAction.secondary("Edit")).click(e ->
+                    customers.findById(e.rowId()).ifPresent(customer -> openDialog(editor, customer))));
+    model.customers.forEach(customer -> table.row(Map.of(
+            "id", customer.getId(), "name", customer.getName(), "email", customer.getEmail())));
+
+    return UiStack.of(
+            UiText.of("Edit a customer here; another tab on this page follows by push."),
+            table,
+            dialog("Edit customer", editor));
 }
 ```
+
+The constructor only keeps the two beans. The dialog's ids are
+`edit-customer-dialog`, `edit-customer.name`, `edit-customer.save-action`.
 
 ```java
 public CustomerEditComponent(BeanValidation beanValidation) {

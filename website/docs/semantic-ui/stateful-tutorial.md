@@ -114,8 +114,9 @@ no patch.
 
 **What goes into the model.** What the page shows and what the user chose:
 the rows, a filter, the open tab, the page of a table, the object in a form.
-`render` reads the model and nothing else — no repository. Collaborators come
-in through the constructor and are never stored. The model is kept as JSON
+`render` reads the model, not the repository: `initialModel` and the
+listeners load the data. Collaborators come in through the
+constructor and are never stored in the model. The model is kept as JSON
 between two events, so use plain fields of JSON-able types; how big it may
 get depends on where it is kept ([step 8](#8-where-the-state-lives)).
 
@@ -302,64 +303,71 @@ no single field, use `FORM.formError(e, ...)`.
 
 ## 4. A dialog
 
-A dialog is model, too. The model holds the customer in the dialog, and
-`null` means closed:
+The form moves into a dialog. What is typed into it belongs to the page, so
+the model keeps a draft, as in step 3:
 
 ```java
 public static class Model {
     List<Customer> customers;
-    /** The customer in the dialog; {@code null} = closed. */
-    Customer editing;
+    Customer draft = Customer.blank();
 }
 ```
 
-`dialog(title, content)` declares it; it is open while it has content:
+`dialog(title, content)` in `render` declares the dialog and returns it; it
+is placed in the tree like any node and shows nothing yet. A listener opens
+it with `openDialog(...)`:
 
 ```java
 @Override
 protected UiNode render(Model model) {
     UiStack list = UiStack.of("customer-list");
     model.customers.forEach(c -> list.child(UiText.of("customer-" + c.id(), c.name() + " · " + c.email())));
+    UiDialog newCustomer = dialog("New customer", newCustomerForm(model));
     return UiStack.of(
-            on(UiAction.primary("New customer")).click(e -> model.editing = Customer.blank()),
+            on(UiAction.primary("New customer")).click(e -> {
+                model.draft = Customer.blank();
+                openDialog(newCustomer);
+            }),
             list,
-            on(dialog("New customer", model.editing == null ? null : newCustomerForm(model)))
-                    .close(e -> model.editing = null));
+            newCustomer);
 }
 
 private UiForm newCustomerForm(Model model) {
-    return form(FORM, model.editing)
+    return form(FORM, model.draft)
             .action(on(UiAction.primary("Create")).click(e ->
-                    FORM.writeRecordIfValid(e, model.editing).ifPresent(customer -> create(model, customer))))
-            .action(on(UiAction.secondary("Cancel")).click(e -> model.editing = null));
+                    FORM.writeRecordIfValid(e, model.draft).ifPresent(customer -> create(model, customer))))
+            .action(on(UiAction.secondary("Cancel")).click(e -> closeDialog()));
 }
 
 private void create(Model model, Customer customer) {
     customers.save(customer.withId(UUID.randomUUID()));
-    model.editing = null;
+    closeDialog();
     load(model);
     toast(UiToast.success("Customer created."));
 }
 ```
 
-*New customer* puts a blank customer into the model, and the answer adds the
-dialog — with *Standard* already selected, because `Customer.blank()` says
-so. *Cancel* clears the field, and the answer is a `REMOVE` of the dialog;
-what was typed is gone with it. A valid *Create* saves, clears the field and
-reloads the list, and the answer removes the dialog and appends the new
-customer. An invalid one keeps the dialog open, with the messages from
-step 3 in it.
+*New customer* puts a blank draft into the model and opens the dialog —
+with *Standard* already selected, because `Customer.blank()` says so.
+*Cancel* closes it, and the answer is a `REMOVE` of the dialog. A valid
+*Create* saves, closes and reloads the list: the answer appends the new
+customer and removes the dialog. An invalid one keeps the dialog open, with
+the messages from step 3 in it.
 
-The ×, a click on the backdrop and Escape are an event like *Cancel*:
-`on(dialog(...)).close(...)` clears the model, and the answer removes the
-dialog. Without JavaScript the × posts the same event. A dialog declared
-without a close listener cannot be closed by the user alone: the × asks, the
-view renders it again, and it stays — so the screen never disagrees with the
-model. The dialog's id comes from its title, `new-customer-dialog`.
+`closeDialog()` without an argument closes the dialog the clicked control
+sits in, which is what a button inside a dialog needs: the form is built
+before the dialog exists, so it cannot name it. From anywhere else, name
+it: `closeDialog(newCustomer)`. The ×, a click on the backdrop and Escape
+close a dialog by themselves, with or without JavaScript; to hear about it,
+add `on(dialog(...)).close(e -> ...)`.
 
-There is no `dialog.open()` because nothing has to be remembered besides the
-model. A reload of the page shows the dialog again with the same input, and
-another node of a cluster renders the same dialog from the same model.
+Render declares, listeners act: a dialog that `render` did not declare
+cannot be opened (`openDialog` fails at once), and one that a later render
+no longer declares is closed. Whether a dialog is open is stored next to the
+model, so a reload of the page shows it again with what was typed, and
+another node of a cluster renders the same. The dialog's id comes from its
+title, `new-customer-dialog`; the form's ids stay as they were
+(`create-action`, `cancel-action`).
 
 ## 5. Turning the form into a component
 
@@ -399,45 +407,51 @@ public class CustomerEditor extends SuiComponent<Customer> {
 }
 ```
 
-The page keeps the component in a field, listens to its events in its
-constructor, and places it with `of(...)`:
+The page creates the component in `render`, where it is used, listens to
+its events right there, and declares the dialog that shows it:
 
 ```java
-private final CustomerRepository customers;
-private final CustomerEditor editor;
-
-public CustomersPage(CustomerRepository customers) {
-    this.customers = customers;
-    this.editor = new CustomerEditor(customers);
-    on(editor.saved, (model, customer) -> {
-        save(customer.id() == null ? customer.withId(UUID.randomUUID()) : customer);
-        model.editing = null;
-        reload(model);
-    });
-    on(editor.cancelled, (model, customer) -> model.editing = null);
-}
+var editor = new CustomerEditor(customers);
+on(editor.saved, customer -> {
+    save(customer.id() == null ? customer.withId(UUID.randomUUID()) : customer);
+    closeDialog(editor);
+    reload(model);
+});
+on(editor.cancelled, customer -> closeDialog(editor));
 ```
 
 ```java
-on(dialog(model.editing != null && model.editing.id() == null ? "New customer" : "Edit customer",
-        editor.of(model.editing))).close(e -> model.editing = null));
+return UiStack.of(tabs, dialog("Customer", editor));
 ```
 
-- **Down: the model part.** `editor.of(model.editing)` renders the component
-  with the page's `editing` customer. `of(null)` renders nothing, so the
-  dialog is closed while `editing` is `null`. *All fields* in the table
-  (step 6) puts an existing customer there, and the same component edits it.
+and *New customer* opens it with a blank customer:
+
+```java
+.action(on(UiAction.primary("New customer")).click(e -> openDialog(editor, Customer.blank())))
+```
+
+- **Down: the dialog's model.** `openDialog(editor, customer)` opens the
+  dialog with that customer as the component's model. The page's model no
+  longer holds the customer in the dialog: the dialog keeps it itself, next
+  to the page's model, until it is closed. *All fields* in the table
+  (step 6) opens it with an existing customer, and the same component edits
+  it.
 - **Up: events.** `final Event<Customer> saved = event();` declares one;
   `saved.fire(changed)` in a listener of the component calls the page's
-  `on(editor.saved, …)` with the page's model, in the same event. A change
-  the page makes there shows in the same answer.
-- **Ids from the model path.** The component sits at `editing` in the page's
-  model, so its ids get that prefix: the form is `editing.form`, the fields
-  `editing.name`, `editing.email`, …, the buttons `editing.create-action` and
-  `editing.cancel-action`, and the dialog `editing-dialog`. The component's
-  listeners still read the fields by their own names, so
-  `FORM.writeRecordIfValid(e, customer)` works unchanged. Two mounts of one
-  component at two places of the model never clash.
+  `on(editor.saved, …)`, in the same event. The listener is a lambda in
+  `render`, so it sees `model` directly, and a change it makes shows in the
+  same answer.
+- **Ids from the dialog.** The dialog is named after its title, so its id is
+  `customer-dialog` and the component's ids get the prefix `customer`: the
+  form is `customer.form`, the fields `customer.name`, `customer.email`, …,
+  the buttons `customer.create-action` and `customer.cancel-action`. The
+  component's listeners still read the fields by their own names, so
+  `FORM.writeRecordIfValid(e, customer)` works unchanged. Two dialogs with
+  one title need a name each: `dialog("other", "Customer", other)`.
+
+The component is created anew on every render. That costs nothing and is
+the point: it has no state of its own, only collaborators (here the
+repository), and what it shows comes from the model it is given.
 
 [Components: wiring parent and child](./stateful-components.md) explains
 these wires one by one, with nested children, lists of children, and how the
@@ -470,8 +484,6 @@ public static class Model {
     TableState table = new TableState();
     TablePage<Customer> customers;
     long premium;
-    /** The customer in the dialog; {@code null} = closed. */
-    Customer editing;
 }
 ```
 
@@ -499,15 +511,16 @@ private void reload(Model model) {
 ```
 
 In `render`, `table(...)` shows the rows of the model. It takes `reload` for
-its own listeners, and a handler for a row's *Save*:
+its own listeners, and a handler for a row's *Save*. `render` passes the
+editor of step 5 along, so the buttons can open its dialog:
 
 ```java
-private UiNode customerTable(Model model) {
+private UiNode customerTable(Model model, CustomerEditor editor) {
     return table(CUSTOMER_TABLE, model.table, model.customers, () -> reload(model), this::saveRow)
             .title("Customers (" + model.customers.total() + ")")
-            .action(on(UiAction.primary("New customer")).click(e -> model.editing = Customer.blank()))
+            .action(on(UiAction.primary("New customer")).click(e -> openDialog(editor, Customer.blank())))
             .rowAction(onRow(UiAction.secondary("All fields")).click(e ->
-                    model.editing = customers.byId(UUID.fromString(e.rowId())).orElse(null)))
+                    customers.byId(UUID.fromString(e.rowId())).ifPresent(customer -> openDialog(editor, customer))))
             .rowAction(onRow(UiAction.danger("Delete").confirm("Delete this customer?")).click(e -> {
                 customers.delete(UUID.fromString(e.rowId()));
                 toast(UiToast.success("Customer deleted."));
@@ -582,7 +595,7 @@ keep it in the model, record it with a listener on each tab, and render
 
 ```java
 UiSection tabs = UiSection.of("customer-tabs", null).initialSection(model.tab)
-        .section(on(UiSectionEntry.of("tab-list", "Customers", customerTable(model)))
+        .section(on(UiSectionEntry.of("tab-list", "Customers", customerTable(model, editor)))
                 .click(e -> model.tab = "tab-list"))
         .section(on(UiSectionEntry.of("tab-summary", "Summary", summary(model)))
                 .click(e -> model.tab = "tab-summary"));
@@ -627,12 +640,12 @@ names the change, declared once on the page:
 public static final Topic CUSTOMERS = Topic.of("customers");
 ```
 
-The page listens to it in its constructor, next to its component's events —
-the same `on`, for something that comes from elsewhere — and says what to do:
+The page listens to it in `render`, next to its component's events — the
+same `on`, for something that comes from elsewhere — and says what to do:
 since the rows are in the model, load them anew:
 
 ```java
-on(CUSTOMERS, this::reload);
+on(CUSTOMERS, () -> reload(model));
 ```
 
 The application announces changes, here whenever the repository saves or
@@ -674,27 +687,30 @@ return new SuiViewEndpoint(SuiViewSettings.defaults()
 | Push | a patch; typed input survives | the whole page; unsent input is lost |
 | Size | no cap | 4096 bytes encoded, more is an error |
 
-What is kept is the model as JSON, and the input of forms that did not
-reach their object yet. This page's model is a tab name, a `TableState`,
-five customers, two counts and, while the dialog is open, one customer: as
-a client packet, about 700 bytes.
+What is kept is the model as JSON, the input of forms that did not reach
+their object yet, and the open dialogs with their models:
+
+```json
+{"model":{"tab":"tab-list","table":{…},"customers":{…},"premium":3},
+ "dialogs":{"customer":{"id":"3e34…","name":"Ada Lovelace","email":"ada@example.com","tier":"premium","creditLimit":5000}}}
+```
+
+This page's model is a tab name, a `TableState`, five customers and two
+counts: as a client packet, about 700 bytes, and about 750 while the dialog
+shows a customer.
 
 **When the rows get too many for the packet**, the error says what to do:
 *mark the model's fields with loaded data transient and fill them in
 beforeRender, keep fewer rows in it, or keep the state on the server.* A
 `transient` field is not stored; `beforeRender` fills it before every
 render. The listeners then only change the choice, and nothing calls
-`reload` — the topic's listener has nothing left to do:
+`reload` — the topic's listener has nothing left to do, but it is still
+declared, because a page is pushed to only for the topics it listens to:
 
 ```java
 public static class Model {
     TableState table = new TableState();
     transient TablePage<Customer> customers;
-}
-
-public TransientCustomersPage(CustomerRepository customers) {
-    this.customers = customers;
-    on(CustomersPage.CUSTOMERS, model -> { });   // nothing to load: beforeRender reads the rows
 }
 
 @Override
@@ -710,6 +726,7 @@ protected void beforeRender(Model model) {
 
 @Override
 protected UiNode render(Model model) {
+    on(CustomersPage.CUSTOMERS, () -> { });   // pushed to; nothing to load: beforeRender reads the rows
     return table(CUSTOMER_TABLE, model.table, model.customers)
             .title("Customers (" + model.customers.total() + ")");
 }
@@ -922,23 +939,12 @@ public class CustomersPage extends SuiView<CustomersPage.Model> {
         TableState table = new TableState();
         TablePage<Customer> customers;
         long premium;
-        /** The customer in the dialog; {@code null} = closed. */
-        Customer editing;
     }
 
     private final CustomerRepository customers;
-    private final CustomerEditor editor;
 
     public CustomersPage(CustomerRepository customers) {
         this.customers = customers;
-        this.editor = new CustomerEditor(customers);
-        on(editor.saved, (model, customer) -> {
-            save(customer.id() == null ? customer.withId(UUID.randomUUID()) : customer);
-            model.editing = null;
-            reload(model);
-        });
-        on(editor.cancelled, (model, customer) -> model.editing = null);
-        on(CUSTOMERS, this::reload);
     }
 
     @Override
@@ -958,22 +964,28 @@ public class CustomersPage extends SuiView<CustomersPage.Model> {
     @Override
     protected UiNode render(Model model) {
         title("Customers");
+        on(CUSTOMERS, () -> reload(model));
+        var editor = new CustomerEditor(customers);
+        on(editor.saved, customer -> {
+            save(customer.id() == null ? customer.withId(UUID.randomUUID()) : customer);
+            closeDialog(editor);
+            reload(model);
+        });
+        on(editor.cancelled, customer -> closeDialog(editor));
         UiSection tabs = UiSection.of("customer-tabs", null).initialSection(model.tab)
-                .section(on(UiSectionEntry.of("tab-list", "Customers", customerTable(model)))
+                .section(on(UiSectionEntry.of("tab-list", "Customers", customerTable(model, editor)))
                         .click(e -> model.tab = "tab-list"))
                 .section(on(UiSectionEntry.of("tab-summary", "Summary", summary(model)))
                         .click(e -> model.tab = "tab-summary"));
-        return UiStack.of(tabs,
-                on(dialog(model.editing != null && model.editing.id() == null ? "New customer" : "Edit customer",
-                        editor.of(model.editing))).close(e -> model.editing = null));
+        return UiStack.of(tabs, dialog("Customer", editor));
     }
 
-    private UiNode customerTable(Model model) {
+    private UiNode customerTable(Model model, CustomerEditor editor) {
         return table(CUSTOMER_TABLE, model.table, model.customers, () -> reload(model), this::saveRow)
                 .title("Customers (" + model.customers.total() + ")")
-                .action(on(UiAction.primary("New customer")).click(e -> model.editing = Customer.blank()))
+                .action(on(UiAction.primary("New customer")).click(e -> openDialog(editor, Customer.blank())))
                 .rowAction(onRow(UiAction.secondary("All fields")).click(e ->
-                        model.editing = customers.byId(UUID.fromString(e.rowId())).orElse(null)))
+                        customers.byId(UUID.fromString(e.rowId())).ifPresent(customer -> openDialog(editor, customer))))
                 .rowAction(onRow(UiAction.danger("Delete").confirm("Delete this customer?")).click(e -> {
                     customers.delete(UUID.fromString(e.rowId()));
                     toast(UiToast.success("Customer deleted."));
@@ -1128,11 +1140,11 @@ Imports are left out above. Everything comes from `ai.mindconnect.ui.model`,
 - No patch. Each answer is the difference between two renders, computed
   for you.
 - No hidden fields, session attributes or request-parameter parsing.
-  The rows, the sort, the page, the row being edited, the open dialog and
-  the selected tab are all fields of `Model`; input that did not pass its
-  checks yet is kept for you.
-- No ids to keep apart. A component's ids follow its place in the model,
-  and buttons are named by their labels.
+  The rows, the sort, the page, the row being edited and the selected tab
+  are fields of `Model`; the open dialog with its customer, and input that
+  did not pass its checks yet, are kept for you.
+- No ids to keep apart. A dialog's ids follow its title, and buttons are
+  named by their labels.
 - No validation plumbing. The same `FormField`s and rules check the dialog
   and the row, and keep what the user typed.
 - No refresh logic beyond one listener. Another tab's change arrives by

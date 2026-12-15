@@ -35,14 +35,15 @@ the restart.
   query, the rows, the product being edited —; the listeners change it and
   load the rows anew, the framework keeps it between requests as JSON.
 - **Push** — `ProductsPage` declares `PRODUCTS = Topic.of("products")` and
-  listens with `on(PRODUCTS, this::reload)`; the repository's `onChange`
+  listens in its render with `on(PRODUCTS, () -> reload(model))`; the repository's `onChange`
   publishes it on every save and delete. Open the products in two tabs in SPA
   mode, save a product in one, and the other reloads its rows and shows the
   change without a click.
-- **`ProductEditor`** — the form in the edit dialog as a component: a field
-  of the page, mounted with the product being edited
-  (`editor.of(model.editing)`, so its ids are `editing.…`), it fires `saved`
-  and `cancelled`. Its fields, rules and per-field messages come from one
+- **`ProductEditor`** — the form in the edit dialog as a component: created
+  in the page's render, declared as a dialog, `dialog("Product", editor)`,
+  and opened by *New product* and *All fields* with
+  `openDialog(editor, product)` (its ids are `product.…`); it fires `saved`
+  and `cancelled`, which close it. Its fields, rules and per-field messages come from one
   `FormBinding` declared at the top.
 - **`SupplierPage`** (`/supplier`) — two-way binding with a mutable bean:
   the `Supplier` lives in the page's model, its Bean Validation annotations

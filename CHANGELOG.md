@@ -66,11 +66,12 @@ fresh empty one, so nothing has to be moved by hand at release time.
   `SuiViewEndpoint`, mounted on a `UiRouter`, so it runs on Spring and on the
   JDK server; nothing in the wire protocol changed, and it works without
   JavaScript. See `stateful/mc-semantic-ui-stateful/README.md`.
-- **Stateful components.** `SuiComponent<M>` is a field of the page, mounted
-  in `render` with a part of the model, `counter.of(model.apples)`: the
-  part's place in the model is the id prefix every id in its tree gets, so
-  one component object can be mounted many times. It tells its parent
-  through an `Event` (`on(editor.saved, (model, customer) -> …)`). Listeners
+- **Stateful components.** `SuiComponent<M>` is created in the parent's
+  `render` and mounted with a part of the model, `counter.of(model.apples)`:
+  the part's place in the model is the id prefix every id in its tree gets,
+  so one component can be mounted many times. It tells its parent through
+  an `Event`, listened to next to where it is created:
+  `on(editor.saved, customer -> …)`. Listeners
   without an id get one from their label; an id used twice fails the render.
 - **Stateful forms.** `FormBinding` declares a form's fields once — kind,
   label, getter and setter, rules —; `form(FORM, bean)` shows an object of
@@ -104,10 +105,11 @@ fresh empty one, so nothing has to be moved by hand at release time.
   with an id. A dialog that opens takes the focus (its first field, else the
   box; a patch to an open one leaves the focus alone), and Escape closes the
   dialog the focus is in, else the topmost one — an open menu or drawer
-  takes it first. In stateful views `dialog(title, content)` is open while it
-  has content, `on(dialog).close(e -> …)`; a dialog without a close
-  listener cannot be closed by the user alone, so it never disagrees with the
-  view's state (it used to vanish on the client and come back on reload).
+  takes it first. In stateful views `dialog("Edit customer", editor)` in
+  `render` declares a dialog and `openDialog(editor, customer)` /
+  `closeDialog(editor)` in a listener open and close it; the ×, the backdrop
+  and Escape close it on the server too, and which dialogs are open, with
+  their models, is kept next to the page's model — a reload shows them again.
   A double click on the backdrop closes it once and shows nothing more: an
   event for a control the page no longer has changes nothing (it was a 400
   and an error toast).
@@ -130,8 +132,8 @@ fresh empty one, so nothing has to be moved by hand at release time.
   server believing they were empty already); input no handler read is still
   left alone.
 - **Stateful push.** A `Topic` constant names what the application tells
-  open pages: a page or component listens once in its constructor,
-  `on(PRODUCTS, model -> …)`, and `views.publish(PRODUCTS)` from anywhere runs
+  open pages: a page or component listens in its render,
+  `on(PRODUCTS, () -> …)`, and `views.publish(PRODUCTS)` from anywhere runs
   only that topic's listeners on every open page that listens, then sends the
   difference — one SSE stream per page, served to its owner for the topics
   its last render listened to. A page shown again runs its topics' listeners. `PushBus` is the SPI for a cluster;
