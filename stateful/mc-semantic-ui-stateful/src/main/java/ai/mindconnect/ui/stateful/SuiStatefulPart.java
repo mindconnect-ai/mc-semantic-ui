@@ -276,12 +276,14 @@ public abstract class SuiStatefulPart<M> {
     /** Opens the dialog the last render declared for {@code component}, showing {@code model}. */
     protected final <T> void openDialog(SuiComponent<T> component, T model) {
         Objects.requireNonNull(model, "a dialog showing a component is opened with the model it shows");
-        requirePage().dialogs().open(component, model);
+        SuiView<?> page = requirePage();
+        page.forms().dropUnder(page.dialogs().open(component, model));
     }
 
     /** Opens a dialog without a component that the last render declared. */
     protected final void openDialog(UiDialog dialog) {
-        requirePage().dialogs().open(dialog, null);
+        SuiView<?> page = requirePage();
+        page.forms().dropUnder(page.dialogs().open(dialog, null));
     }
 
     /** Closes the dialog showing {@code component}; nothing happens when it is closed already. */

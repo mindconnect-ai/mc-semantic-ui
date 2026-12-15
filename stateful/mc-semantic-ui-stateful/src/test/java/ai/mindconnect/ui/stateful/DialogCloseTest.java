@@ -228,12 +228,18 @@ class DialogCloseTest {
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void openingAnOpenDialogAgainShowsTheNewModel(StateLocation location) {
+    void openingAnOpenDialogAgainShowsTheNewModel_notWhatWasTypedBefore(StateLocation location) {
         var tab = opened(location);
         event(tab, "edit-action", "click");
+        event(tab, "edit-customer.save-action", "click", Map.of("edit-customer.name", ""));
 
-        assertThat(event(tab, "edit-action", "click").toString()).contains("Ada 2");
+        assertThat(event(tab, "edit-action", "click").toString()).contains("Ada 2").contains("validationError=null");
         assertThat(dialogIds(tab)).containsExactly("edit-customer-dialog");
+
+        // Opened again with an equal model: what was typed goes too.
+        event(tab, "edit-other-action", "click");
+        event(tab, "other.save-action", "click", Map.of("other.name", ""));
+        assertThat(event(tab, "edit-other-action", "click").toString()).contains("Bob").contains("validationError=null");
     }
 
     @ParameterizedTest

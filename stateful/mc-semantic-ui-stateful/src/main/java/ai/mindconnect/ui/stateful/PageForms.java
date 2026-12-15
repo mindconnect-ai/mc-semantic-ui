@@ -82,6 +82,11 @@ final class PageForms {
         return pending.get(formId);
     }
 
+    /** Forgets what the forms under {@code prefix} keep — a dialog opened afresh shows its new model. */
+    void dropUnder(String prefix) {
+        pending.keySet().removeIf(formId -> formId.startsWith(prefix + SuiStatefulPart.ID_SEPARATOR));
+    }
+
     void drop(String formId) {
         pending.remove(formId);
     }

@@ -100,8 +100,11 @@ final class PageDialogs {
         return open.containsKey(name);
     }
 
-    void open(Object handle, Object model) {
-        open.put(nameOf(handle), Entry.of(model));
+    /** Opens the dialog {@code handle} names with {@code model}; answers its name. */
+    String open(Object handle, Object model) {
+        String name = nameOf(handle);
+        open.put(name, Entry.of(model));
+        return name;
     }
 
     void close(Object handle) {
