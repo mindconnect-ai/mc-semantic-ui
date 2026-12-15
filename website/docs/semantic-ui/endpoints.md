@@ -824,6 +824,16 @@ What to know:
   those are the application's.
 - **Errors.** An exception that no `onError` maps is handed to Quarkus, which
   answers `500` with its own error page.
+- **A missing `@Unremovable`** shows as a warning at start that names the
+  class, and its routes answer `404`.
+
+`demo/mc-sui-quarkus-demo` is a whole application in three classes: an
+annotated endpoint class, the page, and a `UiAppShell` that renders the page
+on the server and hands it to the SPA bootstrap.
+
+```bash
+mvn -f demo/mc-sui-quarkus-demo/pom.xml quarkus:dev     # http://localhost:9096
+```
 
 ## Streaming
 

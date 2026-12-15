@@ -13,6 +13,8 @@ import jakarta.enterprise.inject.Instance;
 import jakarta.enterprise.inject.spi.CDI;
 import jakarta.inject.Singleton;
 
+import org.jboss.logging.Logger;
+
 import java.util.ServiceLoader;
 
 /**
@@ -35,6 +37,8 @@ import java.util.ServiceLoader;
  */
 @Singleton
 public class UiEndpointRoutes {
+
+    private static final Logger LOG = Logger.getLogger(UiEndpointRoutes.class);
 
     void mount(@Observes Router http, Instance<UiRouter> router, Instance<UiAppShell> shell,
                Instance<UiFilter> filters, Instance<UiEndpoints> endpoints,
@@ -66,6 +70,11 @@ public class UiEndpointRoutes {
      * matches every bean would keep Quarkus from removing any unused bean of the application.
      */
     private static <T> void bind(UiRouter router, UiEndpointBinding<T> binding) {
-        CDI.current().select(binding.type()).forEach(bean -> router.add(binding.endpoints(bean)));
+        var found = CDI.current().select(binding.type());
+        if (found.isUnsatisfied()) {
+            LOG.warnf("No bean of %s, so its routes are not served. Quarkus removes a bean nothing injects:"
+                    + " annotate the class @Unremovable.", binding.type().getName());
+        }
+        found.forEach(bean -> router.add(binding.endpoints(bean)));
     }
 }

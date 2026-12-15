@@ -103,6 +103,7 @@ is a sweet spot, and where it explicitly isn't.
 | `demo/mc-sui-shop-spring-demo`               | End-to-end demo app: Postgres-backed product CRUD                          |
 | `demo/mc-sui-shop-client-demo`        | Backend-free shop: list + detail dialog + upload, driven by client triggers |
 | `demo/mc-sui-file-explorer-demo`      | File explorer over the real filesystem, with drag-and-drop `UiUpload`      |
+| `demo/mc-sui-quarkus-demo`            | The endpoints on Quarkus: a counter, a stream, an upload with options      |
 | `demo/mc-sui-shop-node-demo`               | Pure Node.js / Express demo — product list served as plain JSON, no Java   |
 | `demo/mc-sui-widget-demo`             | Static, backend-free showcase of every widget (plain JS `UiNode` literals) |
 
