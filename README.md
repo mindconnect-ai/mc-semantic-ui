@@ -107,6 +107,7 @@ is a sweet spot, and where it explicitly isn't.
 | `demo/mc-sui-shop-client-demo`        | Backend-free shop: list + detail dialog + upload, driven by client triggers |
 | `demo/mc-sui-file-explorer-demo`      | File explorer over the real filesystem, with drag-and-drop `UiUpload`      |
 | `demo/mc-sui-stateful-demo`           | The product admin as stateful views on the JDK server — no controller per action, SSR and SPA |
+| `demo/mc-sui-stateful-spring-demo`    | Skeleton: stateful views wired under Spring Boot — one configuration class, a table with an edit dialog, push |
 | `demo/mc-sui-shop-node-demo`               | Pure Node.js / Express demo — product list served as plain JSON, no Java   |
 | `demo/mc-sui-widget-demo`             | Static, backend-free showcase of every widget (plain JS `UiNode` literals) |
 

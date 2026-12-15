@@ -148,6 +148,7 @@ fresh empty one, so nothing has to be moved by hand at release time.
   survive a restart. The new module `mc-semantic-ui-stateful-postgres` adds
   `PostgresViewStateStore`: one table over plain JDBC on your `DataSource`,
   shared by every node of a cluster; `createSchema()` creates it.
+- **`mc-sui-stateful-spring-demo`** — stateful views wired under Spring Boot, all in one configuration class.
 - **A table cell can hold a node.** `UiRow.cells` (`row.cell(dataKey, node)`)
   shows a node — a field, buttons — in one cell of one row instead of its
   value, ahead of the column's `cellTemplate`; in the browser, SSR and JavaFX.
