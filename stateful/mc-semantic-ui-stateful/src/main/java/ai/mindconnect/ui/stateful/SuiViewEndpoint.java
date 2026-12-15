@@ -53,10 +53,10 @@ import java.util.function.Supplier;
  * <p>An instance belongs to the signed-in user, or, for a caller nobody signed
  * in, to a random token kept in the {@link ai.mindconnect.ui.endpoint.UiSession}.
  *
- * <p>A page whose render subscribes to topics opens a push stream at
+ * <p>A page that listens to a {@link Topic} opens a push stream at
  * {@code GET <base>/{instance}/push}, served to its owner only and for the
- * topics its render declared only; {@link #publish} tells those pages to fetch
- * themselves again.
+ * topics its last render listened to only; {@link #publish} tells those pages
+ * to run their listeners of the topic.
  */
 public final class SuiViewEndpoint implements UiEndpoints {
 
@@ -107,11 +107,11 @@ public final class SuiViewEndpoint implements UiEndpoints {
     }
 
     /**
-     * Tells every open page whose render subscribed to {@code topic} that what
-     * it shows has changed; each fetches a fresh render. From any thread, in
-     * any part of the application; returns at once.
+     * Tells every open page that listens to {@code topic} that what it shows
+     * has changed: each runs its listeners of the topic and fetches the
+     * difference. From any thread, in any part of the application; returns at once.
      */
-    public void publish(String topic) {
+    public void publish(Topic topic) {
         engine.publish(topic);
     }
 

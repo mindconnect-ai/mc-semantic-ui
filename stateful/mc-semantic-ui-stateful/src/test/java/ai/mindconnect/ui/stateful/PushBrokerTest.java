@@ -17,6 +17,7 @@ import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Function;
 
 import static org.assertj.core.api.Assertions.assertThat;
 
@@ -26,6 +27,8 @@ class PushBrokerTest {
     /** A sink that writes down what it was sent; {@code failing} plays a client that has gone. */
     static final class RecordingSink implements UiEventSink {
         final List<String> events = new CopyOnWriteArrayList<>();
+        /** The topic each trigger named, the last segment of its url. */
+        final List<String> topics = new CopyOnWriteArrayList<>();
         final List<Runnable> whenClosed = new ArrayList<>();
         boolean failing;
         boolean closed;
@@ -36,7 +39,9 @@ class PushBrokerTest {
                 close();
                 return;
             }
-            if (!closed) events.add(event);
+            if (closed) return;
+            events.add(event);
+            if (data instanceof UiTrigger trigger) topics.add(trigger.getUrl().substring(trigger.getUrl().lastIndexOf('/') + 1));
         }
 
         @Override
@@ -87,7 +92,7 @@ class PushBrokerTest {
         }
     }
 
-    private static final UiTrigger REFRESH = UiTrigger.api("POST", "/sui/s/p/sui-page/refresh");
+    private static final Function<String, UiTrigger> TRIGGER = topic -> UiTrigger.api("POST", "/sui/s/p/sui-topic/" + topic);
 
     private final InMemoryPushBus bus = new InMemoryPushBus();
     private final MovableClock clock = new MovableClock();
@@ -95,12 +100,12 @@ class PushBrokerTest {
 
     private RecordingSink connect(String pageId, String... topics) {
         var sink = new RecordingSink();
-        broker.connect(pageId, Set.of(topics), REFRESH, sink);
+        broker.connect(pageId, Set.of(topics), TRIGGER, sink);
         return sink;
     }
 
     @Test
-    void aTopicReachesThePagesSubscribedToItOnly() {
+    void aTopicReachesThePagesListeningToItOnly_andTheTriggerNamesIt() {
         var products = connect("a", "products");
         var orders = connect("b", "orders");
         var both = connect("c", "orders", "products");
@@ -109,7 +114,7 @@ class PushBrokerTest {
 
         assertThat(products.events).containsExactly(UiEventSink.TRIGGER_EVENT, UiEventSink.DONE_EVENT);
         assertThat(orders.events).isEmpty();
-        assertThat(both.triggers()).isEqualTo(1);
+        assertThat(both.topics).containsExactly("products");
     }
 
     @Test
@@ -120,21 +125,36 @@ class PushBrokerTest {
     }
 
     @Test
-    void publishesBeforeThePageRefreshedAreOneSignal_andGoOutOnceItHas() {
+    void publishesBeforeThePageFiredTheTopicAreOneSignal_andGoOutOnceItHas() {
+        var page = connect("a", "products");
+
+        bus.publish("products");
+        bus.publish("products");
+        bus.publish("products");
+        assertThat(page.triggers()).isEqualTo(1);
+
+        broker.refreshed("a", "products");
+        assertThat(page.triggers()).as("what came in meanwhile, as one more signal").isEqualTo(2);
+
+        broker.refreshed("a", "products");
+        assertThat(page.triggers()).as("nothing waited").isEqualTo(2);
+        bus.publish("products");
+        assertThat(page.triggers()).isEqualTo(3);
+    }
+
+    @Test
+    void twoTopicsPublishedTogetherAreTwoSignals_neitherWaitsForTheOther() {
         var page = connect("a", "products", "orders");
 
         bus.publish("products");
+        bus.publish("orders");
         bus.publish("products");
-        bus.publish("orders");
-        assertThat(page.triggers()).isEqualTo(1);
+        assertThat(page.topics).containsExactly("products", "orders");
 
-        broker.refreshed("a");
-        assertThat(page.triggers()).as("what came in meanwhile, as one more signal").isEqualTo(2);
-
-        broker.refreshed("a");
-        assertThat(page.triggers()).as("nothing waited").isEqualTo(2);
-        bus.publish("orders");
-        assertThat(page.triggers()).isEqualTo(3);
+        broker.refreshed("a", "orders");
+        assertThat(page.topics).as("orders had nothing waiting").containsExactly("products", "orders");
+        broker.refreshed("a", "products");
+        assertThat(page.topics).containsExactly("products", "orders", "products");
     }
 
     @Test
@@ -185,7 +205,7 @@ class PushBrokerTest {
         List<RecordingSink> sinks = new ArrayList<>();
         for (int i = 0; i < pages; i++) {
             var sink = new RecordingSink();
-            shared.connect("p" + i, Set.of("products"), REFRESH, sink);
+            shared.connect("p" + i, Set.of("products"), TRIGGER, sink);
             sinks.add(sink);
         }
         var start = new CountDownLatch(1);
@@ -204,7 +224,7 @@ class PushBrokerTest {
         threads.execute(() -> {
             for (int i = 0; i < 100; i++) {
                 var sink = new RecordingSink();
-                shared.connect("short" + i, Set.of("products"), REFRESH, sink);
+                shared.connect("short" + i, Set.of("products"), TRIGGER, sink);
                 sink.close();
             }
         });

@@ -71,7 +71,7 @@ public final class StatefulDemo {
                 .register(CounterPage::new)
                 .register(SupplierPage::new)
                 .register(() -> new ProductsPage(products));
-        products.onChange(() -> views.publish(ProductsPage.TOPIC));
+        products.onChange(() -> views.publish(ProductsPage.PRODUCTS));
         var document = new SuiHtmlDocument(new SuiServerRenderer());
         var router = new UiRouter()
                 .add(views)

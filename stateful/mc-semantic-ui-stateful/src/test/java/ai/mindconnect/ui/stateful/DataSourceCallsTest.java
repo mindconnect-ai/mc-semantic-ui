@@ -27,6 +27,8 @@ import static org.assertj.core.api.Assertions.assertThat;
  */
 class DataSourceCallsTest {
 
+    static final Topic ITEMS = Topic.of("items");
+
     static final TableBinding<Item> TABLE = TableRowEditViewTest.ITEM_TABLE;
 
     /** A data source that counts its calls. */
@@ -58,6 +60,7 @@ class DataSourceCallsTest {
 
         StoredRowsView(CountingSource source) {
             this.source = source;
+            on(ITEMS, this::load);
         }
 
         @Override
@@ -67,18 +70,12 @@ class DataSourceCallsTest {
             return model;
         }
 
-        @Override
-        protected void refresh(Model model) {
-            load(model);
-        }
-
         private void load(Model model) {
             model.rows = TABLE.load(model.table, source);
         }
 
         @Override
         protected UiNode render(Model model) {
-            subscribe("items");
             return UiStack.of(
                     UiText.of("clicks", "Clicks " + model.clicks),
                     on(UiAction.secondary("+1")).click(e -> model.clicks++),
@@ -99,6 +96,8 @@ class DataSourceCallsTest {
 
         TransientRowsView(CountingSource source) {
             this.source = source;
+            // Nothing to load here: beforeRender reads the rows for every render.
+            on(ITEMS, model -> { });
         }
 
         @Override
@@ -113,7 +112,6 @@ class DataSourceCallsTest {
 
         @Override
         protected UiNode render(Model model) {
-            subscribe("items");
             return UiStack.of(
                     UiText.of("clicks", "Clicks " + model.clicks),
                     on(UiAction.secondary("+1")).click(e -> model.clicks++),
@@ -128,7 +126,7 @@ class DataSourceCallsTest {
     void storedRowsAreLoadedOnlyByWhatChangesThem(StateLocation location) {
         Map<String, Integer> calls = measure(Style.STORED, location);
         assertThat(calls).containsExactly(
-                Map.entry("open", 1), Map.entry("click +1", 0), Map.entry("sort", 1), Map.entry("push refresh", 1));
+                Map.entry("open", 1), Map.entry("click +1", 0), Map.entry("sort", 1), Map.entry("push", 1));
     }
 
     @ParameterizedTest
@@ -138,7 +136,7 @@ class DataSourceCallsTest {
         // An event renders twice: once to find its listener (and, for the client, the page it shows),
         // once to answer. Each render reads the rows.
         assertThat(calls).containsExactly(
-                Map.entry("open", 1), Map.entry("click +1", 2), Map.entry("sort", 2), Map.entry("push refresh", 2));
+                Map.entry("open", 1), Map.entry("click +1", 2), Map.entry("sort", 2), Map.entry("push", 2));
     }
 
     private Map<String, Integer> measure(Style style, StateLocation location) {
@@ -154,7 +152,7 @@ class DataSourceCallsTest {
         calls.put("click +1", count(source, () -> tab.click("plus-1-action")));
         calls.put("sort", count(source, () -> tab.event("table", "sort", null,
                 Map.of("sortColumn", "price", "sortDirection", "asc"), SuiViewEngine.ToastDelivery.INLINE)));
-        calls.put("push refresh", count(source, () -> tab.event(SuiViewEngine.PAGE_NODE, SuiViewEngine.REFRESH_EVENT, null,
+        calls.put("push", count(source, () -> tab.event(SuiViewEngine.TOPIC_NODE, ITEMS.name(), null,
                 Map.of(), SuiViewEngine.ToastDelivery.INLINE)));
 
         String stored = location == StateLocation.SERVER ? store.load(tab.reference).orElseThrow().getStateJson() : null;

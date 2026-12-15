@@ -34,6 +34,7 @@ import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.concurrent.locks.ReentrantLock;
+import java.util.function.Function;
 import java.util.function.Supplier;
 
 /**
@@ -59,12 +60,12 @@ import java.util.function.Supplier;
  * <p>Idle instances are swept on the next call after every
  * {@link SuiViewSettings#reapInterval()}; the engine owns no thread for that.
  *
- * <p><b>Push.</b> A page whose render {@code subscribe}s to topics names a
- * push stream in its {@code activeStreams}. A topic {@link #publish}ed on the
- * {@link PushBus} reaches the streams of the pages that declared it as a
- * trigger event; the page fires its {@value #REFRESH_EVENT} event, which runs
- * like any other with nothing to do between the two renders, and answers
- * with the patch. The open streams of this node and their heartbeats are kept
+ * <p><b>Push.</b> A page whose render mounted listeners of a {@link Topic}
+ * names a push stream in its {@code activeStreams}. A topic {@link #publish}ed
+ * on the {@link PushBus} reaches the streams of the pages that listen to it as
+ * a trigger event naming the topic, {@code <instance>/}{@value #TOPIC_NODE}{@code /<topic>};
+ * the page fires it, the topic's listeners run like any other listener, and
+ * the answer is the patch. The open streams of this node and their heartbeats are kept
  * by a {@link PushBroker}, which has threads of its own.
  */
 public final class SuiViewEngine {
@@ -96,10 +97,8 @@ public final class SuiViewEngine {
         DEFERRED
     }
 
-    /** The node id of events about the page as a whole; no node of a view should use it. */
-    public static final String PAGE_NODE = "sui-page";
-    /** The event a page fires when it is told that something it shows has changed. */
-    public static final String REFRESH_EVENT = "refresh";
+    /** The node id of the event a page fires when a topic it listens to was published; the event is the topic. */
+    public static final String TOPIC_NODE = "sui-topic";
     /** The client's name for a page's push stream is this and the page id. */
     public static final String PUSH_CHANNEL_PREFIX = "sui-push-";
 
@@ -254,9 +253,20 @@ public final class SuiViewEngine {
         try {
             ViewInstance instance = holder.load(reference, owner);
             Loaded loaded = instantiate(instance, request);
-            // Shown again: the data behind the model may have moved on.
-            loaded.view.doRefresh(loaded.model);
             SuiView.Rendered rendered = loaded.view.doRender(loaded.model);
+            // Shown again: what the page listens to may have been published meanwhile.
+            if (!rendered.topics().isEmpty()) {
+                var shown = new UiEvent(TOPIC_NODE, "shown", null, Map.of(), List.of(), loaded.ctx.principal())
+                        .withForms(loaded.view.forms());
+                for (String topic : rendered.topics()) {
+                    try {
+                        rendered.topicHandler(topic).handle(shown);
+                    } catch (Exception e) {
+                        throw new StatefulException.HandlerFailed(TOPIC_NODE, topic, e);
+                    }
+                }
+                rendered = loaded.view.doRender(loaded.model);
+            }
             JsonNode pageJson = pageJson(rendered, loaded.ctx);
 
             List<UiToast> pending = readToasts(instance.getPendingToastsJson());
@@ -325,9 +335,8 @@ public final class SuiViewEngine {
         SuiView.Rendered before = view.doRender(loaded.model);
         JsonNode oldPage = holder.pageShown(instance, () -> pageJson(before, loaded.ctx));
         UiEventHandler handler = before.handler(nodeId, event);
-        boolean refresh = PAGE_NODE.equals(nodeId) && REFRESH_EVENT.equals(event);
-        // A refresh brings the model up to date with the data behind it.
-        if (handler == null && refresh) handler = e -> view.doRefresh(loaded.model);
+        boolean topic = TOPIC_NODE.equals(nodeId);
+        if (topic) handler = before.topicHandler(event);
         // The control is gone — an event queued behind the one that removed it, a
         // second click on a dialog's backdrop or on Save: nothing to do, and the
         // answer is the (usually empty) difference, never an error.
@@ -358,14 +367,14 @@ public final class SuiViewEngine {
         holder.keep(instance, expected);
         String pageId = holder.pageId(instance);
         broker.update(pageId, after.topics());
-        if (refresh) broker.refreshed(pageId);
+        if (topic) broker.refreshed(pageId, event);
 
         if (intents.navigateTo() != null) {
             return navigation(intents.navigateTo(), owner, intents.toasts(), toastDelivery, request);
         }
 
         TreeDiff.Result result = diff.diff(oldPage, newPage);
-        // A page that subscribes for the first time needs its push stream, and
+        // A page that listens to a topic for the first time needs its push stream, and
         // only a page answer opens one: a patch cannot name a stream.
         boolean opensStream = before.topics().isEmpty() && !after.topics().isEmpty();
         if (result.fullPage() || opensStream) {
@@ -401,16 +410,16 @@ public final class SuiViewEngine {
     // ── push ───────────────────────────────────────────────────────────────
 
     /**
-     * Tells every open page whose render subscribed to {@code topic} to fetch
-     * itself again. From any thread; returns at once.
+     * Tells every open page that listens to {@code topic} to run its
+     * listeners and fetch the difference. From any thread; returns at once.
      */
-    public void publish(String topic) {
+    public void publish(Topic topic) {
         Objects.requireNonNull(topic, "topic");
-        bus.publish(topic);
+        bus.publish(topic.name());
     }
 
-    /** The page a push stream request is for, and what it is subscribed to. */
-    public record PushPage(String pageId, String channelId, Set<String> topics, UiTrigger refresh) {
+    /** The page a push stream request is for, what it listens to, and the trigger it fires per topic. */
+    public record PushPage(String pageId, String channelId, Set<String> topics, Function<String, UiTrigger> triggerOf) {
     }
 
     /**
@@ -425,9 +434,9 @@ public final class SuiViewEngine {
             Loaded loaded = instantiate(instance, request);
             return loaded.view.doRender(loaded.model).topics();
         });
-        String refreshUrl = settings.eventRoute().url(page.instanceId(), PAGE_NODE, REFRESH_EVENT);
+        String instanceId = page.instanceId();
         return new PushPage(page.pageId(), PUSH_CHANNEL_PREFIX + page.pageId(), page.topics(),
-                UiTrigger.api("POST", refreshUrl));
+                topic -> UiTrigger.api("POST", settings.eventRoute().url(instanceId, TOPIC_NODE, topic)));
     }
 
     /** How many push streams are open on this node. */
@@ -437,7 +446,7 @@ public final class SuiViewEngine {
 
         /** Keeps {@code sink} as the open push stream of {@code page} until it closes. */
     public void connect(PushPage page, UiEventSink sink) {
-        broker.connect(page.pageId(), page.topics(), page.refresh(), sink);
+        broker.connect(page.pageId(), page.topics(), page.triggerOf(), sink);
     }
 
     // ── housekeeping ───────────────────────────────────────────────────────
@@ -506,7 +515,7 @@ public final class SuiViewEngine {
      * A page answer: the client is told to fire its triggers one after the
      * other — every patch is computed against the page the previous answer
      * left, so it must be applied after it —, what to send back and, when the
-     * page subscribes to anything, where its push stream is; the answer
+     * page listens to a topic, where its push stream is; the answer
      * carries the holder's headers.
      */
     private PageResponse pageResponse(UiPage page, ViewInstance instance, Set<String> topics) {

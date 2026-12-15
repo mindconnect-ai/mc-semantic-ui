@@ -141,8 +141,9 @@ class PushWebTest {
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void aPublishReachesTheSubscribedPage_whoseRefreshAnswersWithTheChange(StateLocation location) throws Exception {
+    void aPublishReachesTheListeningPages_whoseTopicEventAnswersWithTheChange(StateLocation location) throws Exception {
         start(location);
+        views.publish(PushViewTest.ITEMS);   // before any page is open: nobody to tell
         var alice = new Browser();
         Events stream = alice.listen(resumeUrl(alice.open("/stock")));
         assertThat(stream.status()).isEqualTo(200);
@@ -152,45 +153,66 @@ class PushWebTest {
 
         // Somebody changes the data — another session, a job — and says so.
         items.put("i03", new Item("i03", "Renamed", 97, true));
-        views.publish("items");
+        views.publish(PushViewTest.ITEMS);
 
-        // Both pages keep their rows in the model: refresh loads them again, and the old page can
+        // Both pages keep their rows in the model: the listener loads them again, and the old page can
         // still be rendered from the stored model, so in both locations only the changed row travels.
         for (var browser : List.of(alice, bob)) {
-            String refresh = (browser == alice ? stream : bobsStream).nextTrigger(mapper);
-            assertThat(refresh).endsWith("/sui-page/refresh");
-            JsonNode answer = browser.post(refresh);
+            String trigger = (browser == alice ? stream : bobsStream).nextTrigger(mapper);
+            assertThat(trigger).endsWith("/sui-topic/items");
+            JsonNode answer = browser.post(trigger);
             assertThat(answer.get("patches")).hasSize(1);
             assertThat(answer.get("patches").get(0).get("targetId").asText()).isEqualTo("i03");
             assertThat(answer.toString()).contains("Renamed");
         }
 
-        // Nothing changed since: the next refresh is an empty patch.
-        views.publish("items");
+        // Nothing changed since: the next one is an empty patch.
+        views.publish(PushViewTest.ITEMS);
         assertThat(alice.post(stream.nextTrigger(mapper)).get("patches")).isEmpty();
         if (location == StateLocation.CLIENT) assertThat(store.size()).isZero();
     }
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void aPageHearsTheTopicsItsLatestRenderDeclares(StateLocation location) throws Exception {
+    void twoTopicsPublishedTogetherAreTwoTriggers_eachRunsOnlyItsOwnListeners(StateLocation location) throws Exception {
         start(location);
         var alice = new Browser();
-        Events stocks = alice.listen(resumeUrl(alice.open("/stock")));
+        Events stream = alice.listen(resumeUrl(alice.open("/stock")));
+        awaitConnections(1);
+
+        items.put("i03", new Item("i03", "Renamed", 97, true));
+        views.publish(PushViewTest.ITEMS);
+        views.publish(PushViewTest.PRICES);
+
+        Map<String, JsonNode> answers = new java.util.HashMap<>();
+        for (int i = 0; i < 2; i++) {
+            String trigger = stream.nextTrigger(mapper);
+            answers.put(trigger.substring(trigger.lastIndexOf('/') + 1), alice.post(trigger));
+        }
+        assertThat(answers.keySet()).containsExactlyInAnyOrder("items", "prices");
+        assertThat(answers.get("items").toString()).contains("Renamed").doesNotContain("Prices heard");
+        assertThat(answers.get("prices").toString()).contains("Prices heard 1").doesNotContain("Renamed");
+        if (location == StateLocation.CLIENT) assertThat(store.size()).isZero();
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void aComponentsTopicReachesThePagesThatMountIt(StateLocation location) throws Exception {
+        start(location);
+        var alice = new Browser();
+        Events alicesStream = alice.listen(resumeUrl(alice.open("/stock")));
         var bob = new Browser();
         JsonNode bobsPage = bob.open("/stock");
-        Events others = bob.listen(resumeUrl(bobsPage));
+        Events bobsStream = bob.listen(resumeUrl(bobsPage));
         awaitConnections(2);
 
-        // Bob's page now renders "other" instead of "items": its open stream follows.
-        bob.post(eventUrl(bobsPage, "other-action"));
-        views.publish("items");
-        assertThat(stocks.nextTrigger(mapper)).endsWith("/sui-page/refresh");
-        assertThat(others.quietFor(300)).isTrue();
-
-        views.publish("other");
-        assertThat(others.nextTrigger(mapper)).endsWith("/sui-page/refresh");
-        assertThat(stocks.quietFor(300)).isTrue();
+        // Bob's page mounts the notes component: its open stream now hears "notes" too.
+        bob.post(eventUrl(bobsPage, "notes-action"));
+        views.publish(PushViewTest.NOTES);
+        String trigger = bobsStream.nextTrigger(mapper);
+        assertThat(trigger).endsWith("/sui-topic/notes");
+        assertThat(bob.post(trigger).toString()).contains("Notes heard 1");
+        assertThat(alicesStream.quietFor(300)).isTrue();
         if (location == StateLocation.CLIENT) assertThat(store.size()).isZero();
     }
 

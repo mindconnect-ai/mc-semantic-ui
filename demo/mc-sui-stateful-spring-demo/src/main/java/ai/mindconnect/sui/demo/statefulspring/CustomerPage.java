@@ -10,6 +10,7 @@ import ai.mindconnect.ui.model.UiToast;
 import ai.mindconnect.ui.stateful.RouteParams;
 import ai.mindconnect.ui.stateful.SuiRoute;
 import ai.mindconnect.ui.stateful.SuiView;
+import ai.mindconnect.ui.stateful.Topic;
 import ai.mindconnect.ui.stateful.validation.BeanValidation;
 
 import java.util.List;
@@ -17,14 +18,14 @@ import java.util.Map;
 
 /**
  * The customer list with an edit dialog. Its collaborators are Spring beans
- * handed in by the factory the configuration registers; it subscribes to
- * {@link #TOPIC}, so a save in another tab shows here without a click.
+ * handed in by the factory the configuration registers; it listens to
+ * {@link #CUSTOMERS}, so a save in another tab shows here without a click.
  */
 @SuiRoute("/customers")
 public class CustomerPage extends SuiView<CustomerPage.Model> {
 
     /** What a change to the customers is published as. */
-    static final String TOPIC = "customers";
+    public static final Topic CUSTOMERS = Topic.of("customers");
 
     public static class Model {
         List<Customer> customers;
@@ -45,6 +46,7 @@ public class CustomerPage extends SuiView<CustomerPage.Model> {
             model.customers = customers.findAll();
         });
         on(editor.cancelled, (model, customer) -> model.editing = null);
+        on(CUSTOMERS, model -> model.customers = customers.findAll());
     }
 
     @Override
@@ -55,14 +57,8 @@ public class CustomerPage extends SuiView<CustomerPage.Model> {
     }
 
     @Override
-    protected void refresh(Model model) {
-        model.customers = customers.findAll();
-    }
-
-    @Override
     protected UiNode render(Model model) {
         title("Customers · stateful Spring demo");
-        subscribe(TOPIC);
         UiTable table = UiTable.of("customers", "Customers")
                 .column(UiColumn.of("name", "Name"))
                 .column(UiColumn.of("email", "Email"))

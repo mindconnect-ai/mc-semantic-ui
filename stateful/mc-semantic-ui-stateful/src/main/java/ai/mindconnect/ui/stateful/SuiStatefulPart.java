@@ -10,7 +10,10 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Objects;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.function.BiConsumer;
+import java.util.function.Consumer;
 
 /**
  * What a {@link SuiView} and a {@link SuiComponent} have in common: a
@@ -42,6 +45,7 @@ public abstract class SuiStatefulPart<M> {
 
     /** The page this part renders into; a view is its own. */
     private SuiView<?> page;
+    private final List<TopicListener<M>> topicListeners = new ArrayList<>();
 
     SuiStatefulPart() {
     }
@@ -100,6 +104,20 @@ public abstract class SuiStatefulPart<M> {
      */
     protected final <T> void on(Event<T> event, BiConsumer<M, T> listener) {
         event.listen(this, listener);
+    }
+
+    /**
+     * Listens to {@code topic} — once, typically in the constructor:
+     * {@code on(CUSTOMERS, model -> model.customers = customers.findAll())}.
+     * While the page is open, a {@code views.publish(CUSTOMERS)} anywhere runs
+     * {@code listener} with this part's model, then the page shows the
+     * difference; the page is subscribed to the topics of itself and of the
+     * components its last render mounted. Needs the browser client.
+     */
+    protected final void on(Topic topic, Consumer<M> listener) {
+        Objects.requireNonNull(topic, "topic");
+        Objects.requireNonNull(listener, "listener");
+        topicListeners.add(new TopicListener<>(topic.name(), listener));
     }
 
     // ── forms ──────────────────────────────────────────────────────────────
@@ -222,20 +240,6 @@ public abstract class SuiStatefulPart<M> {
         return dialog;
     }
 
-    /**
-     * Declares that this render shows what {@code topic} names: while the
-     * page is open in the browser, a {@code publish(topic)} anywhere in the
-     * application makes it fetch itself again — {@link SuiView#refresh} runs,
-     * then a render. Every render says again what it is interested in.
-     * A topic is a plain string — {@code "products"}, {@code "order-" + id} —
-     * matched exactly. Needs the browser client.
-     */
-    protected final void subscribe(String topic) {
-        currentMount();
-        if (topic == null || topic.isBlank()) throw new IllegalArgumentException("a topic needs a name");
-        page.declareTopic(topic);
-    }
-
     // ── intents, from handlers ─────────────────────────────────────────────
 
     /** Shows a toast with this response. */
@@ -301,6 +305,9 @@ public abstract class SuiStatefulPart<M> {
             beforeRender(model);
             UiNode root = render(model);
             mount.namespaceTree(root);
+            for (TopicListener<M> topicListener : topicListeners) {
+                page.addTopicHandler(topicListener.topic(), e -> runAs(mount, () -> topicListener.listener().accept(model)));
+            }
             return root;
         } finally {
             page.leave(mount);
@@ -312,15 +319,24 @@ public abstract class SuiStatefulPart<M> {
         Mount mount = currentMount();
         Objects.requireNonNull(handler, "handler");
         mount.ensureId(node);
-        page.addHandler(node.getId(), event, e -> {
-            Mount before = HANDLING.get();
-            HANDLING.set(mount);
-            try {
-                handler.handle(e.within(mount.prefix));
-            } finally {
-                HANDLING.set(before);
-            }
-        });
+        page.addHandler(node.getId(), event, e -> runAs(mount, () -> handler.handle(e.within(mount.prefix))));
+    }
+
+    private interface Body {
+        void run() throws Exception;
+    }
+
+    private static void runAs(Mount mount, Body body) throws Exception {
+        Mount before = HANDLING.get();
+        HANDLING.set(mount);
+        try {
+            body.run();
+        } finally {
+            HANDLING.set(before);
+        }
+    }
+
+    private record TopicListener<M>(String topic, Consumer<M> listener) {
     }
 
     /** The page-wide id of a node this part names by its local id — a payload node, say. */

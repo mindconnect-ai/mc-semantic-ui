@@ -71,10 +71,10 @@ public class StatefulViewConfiguration {
                 .register(() -> new CustomerPage(customers, beanValidation));
     }
 
-    /** Push: a saved customer, announced as a Spring event, tells every open customer page to refresh. */
+    /** Push: a saved customer, announced as a Spring event, tells every open customer page. */
     @Bean
     ApplicationListener<PayloadApplicationEvent<CustomerChangedEvent>> pushCustomerChanges(SuiViewEndpoint views) {
-        return ApplicationListener.forPayload(changed -> views.publish(CustomerPage.TOPIC));
+        return ApplicationListener.forPayload(changed -> views.publish(CustomerPage.CUSTOMERS));
     }
 
     /** A browser loading a page gets it server-rendered plus the SPA, which push and the client state need. */

@@ -16,6 +16,7 @@ import ai.mindconnect.ui.stateful.TableBinding;
 import ai.mindconnect.ui.stateful.TableColumn;
 import ai.mindconnect.ui.stateful.TablePage;
 import ai.mindconnect.ui.stateful.TableState;
+import ai.mindconnect.ui.stateful.Topic;
 
 import java.math.BigDecimal;
 import java.util.UUID;
@@ -31,7 +32,7 @@ import java.util.UUID;
 public class ProductsPage extends SuiView<ProductsPage.Model> {
 
     /** What a change to the products is published as. */
-    static final String TOPIC = "products";
+    public static final Topic PRODUCTS = Topic.of("products");
 
     /** Editing in a row needs the SPA: a row's cells cannot be one form without JavaScript. */
     static final TableBinding<Product> EDITABLE_TABLE = productTable(true);
@@ -67,6 +68,7 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
             reload(model);
         });
         on(editor.cancelled, (model, product) -> model.editing = null);
+        on(PRODUCTS, this::reload);
     }
 
     @Override
@@ -77,11 +79,6 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
         return model;
     }
 
-    @Override
-    protected void refresh(Model model) {
-        reload(model);
-    }
-
     private void reload(Model model) {
         model.products = EDITABLE_TABLE.load(model.table, (offset, limit, sort) ->
                 new TablePage<>(products.find(model.query, sort, offset, limit), products.count(model.query)));
@@ -90,7 +87,6 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
     @Override
     protected UiNode render(Model model) {
         title("Products · stateful demo");
-        subscribe(TOPIC);
         boolean spa = StatefulDemo.isSpa(context().request());
         UiForm search = UiForm.of("search", null)
                 .field(UiField.text("q", "Search", model.query).asEditable().placeholder("name, sku or category"))

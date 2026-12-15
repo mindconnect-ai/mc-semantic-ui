@@ -14,7 +14,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.TreeSet;
+import java.util.TreeMap;
 
 /**
  * A page with a model: a plain object that holds everything the page shows
@@ -53,6 +53,13 @@ import java.util.TreeSet;
  * {@code render} with a part of the model, {@code counter.of(model.apples)}.
  * What they tell the view arrives through {@link #on(Event, java.util.function.BiConsumer)}.
  *
+ * <p><b>Topics</b> are what the rest of the application tells open pages:
+ * {@code on(CUSTOMERS, model -> model.customers = customers.findAll())} in
+ * the constructor, {@code views.publish(CUSTOMERS)} anywhere. The listeners of
+ * a page's topics also run when the page is shown again (a reload, the back
+ * button), since it may have missed a publish; data no topic covers is as old
+ * as the last listener that loaded it.
+ *
  * <p><b>Ids</b> are made for listeners that have none; a node the diff
  * should match across renders without a listener needs no id either —
  * the framework names it after its place. Ids must be unique on a page.
@@ -65,7 +72,7 @@ public abstract class SuiView<M> extends SuiStatefulPart<M> {
     // ── per render ─────────────────────────────────────────────────────────
     private Map<String, UiEventHandler> handlers;
     private List<UiDialog> dialogs;
-    private Set<String> topics;
+    private Map<String, List<UiEventHandler>> topicHandlers;
     private String title;
     private Deque<Mount> mounts;
     private Set<String> mountPrefixes;
@@ -86,15 +93,6 @@ public abstract class SuiView<M> extends SuiStatefulPart<M> {
      * the view.
      */
     protected abstract M initialModel(RouteParams params);
-
-    /**
-     * Brings the model up to date with the data behind it — runs when the
-     * page is shown again (a reload, the back button) and when a topic it
-     * subscribes to is published. Empty by default: a model that only holds
-     * its own input has nothing to refresh.
-     */
-    protected void refresh(M model) {
-    }
 
     /** The browser title for this render; {@code null} keeps the default. */
     protected final void title(String title) {
@@ -125,11 +123,6 @@ public abstract class SuiView<M> extends SuiStatefulPart<M> {
         return initialModel(params);
     }
 
-    /** Runs {@link #refresh} as a listener of the page would run. */
-    public final void doRefresh(M model) {
-        refresh(model);
-    }
-
     /** The forms' kept input, as loaded with the model and stored with it. */
     final PageForms forms() {
         return forms;
@@ -144,7 +137,7 @@ public abstract class SuiView<M> extends SuiStatefulPart<M> {
         if (RENDERING.get() != null) throw new IllegalStateException("a view renders while another one does");
         handlers = new LinkedHashMap<>();
         dialogs = new ArrayList<>();
-        topics = new TreeSet<>();
+        topicHandlers = new TreeMap<>();
         title = null;
         mounts = new ArrayDeque<>();
         mountPrefixes = new HashSet<>();
@@ -157,12 +150,12 @@ public abstract class SuiView<M> extends SuiStatefulPart<M> {
             node = settle(node);
             forms.endRender();
             return new Rendered(node, List.copyOf(dialogs), Map.copyOf(handlers), title,
-                    Collections.unmodifiableSet(topics));
+                    Collections.unmodifiableMap(topicHandlers));
         } finally {
             RENDERING.remove();
             handlers = null;
             dialogs = null;
-            topics = null;
+            topicHandlers = null;
             mounts = null;
             mountPrefixes = null;
             replacements = null;
@@ -208,11 +201,24 @@ public abstract class SuiView<M> extends SuiStatefulPart<M> {
         return out;
     }
 
-    /** What one render produced; {@code topics} in their natural order. */
-    public record Rendered(UiNode node, List<UiDialog> dialogs,
-                           Map<String, UiEventHandler> handlers, String title, Set<String> topics) {
+    /** What one render produced; the topics listened to in their natural order. */
+    public record Rendered(UiNode node, List<UiDialog> dialogs, Map<String, UiEventHandler> handlers,
+                           String title, Map<String, List<UiEventHandler>> topicHandlers) {
         public UiEventHandler handler(String nodeId, String event) {
             return handlers.get(key(nodeId, event));
+        }
+
+        public Set<String> topics() {
+            return topicHandlers.keySet();
+        }
+
+        /** Every listener of {@code topic} this render mounted, in mount order; {@code null} when none. */
+        public UiEventHandler topicHandler(String topic) {
+            List<UiEventHandler> listeners = topicHandlers.get(topic);
+            if (listeners == null) return null;
+            return e -> {
+                for (UiEventHandler listener : listeners) listener.handle(e);
+            };
         }
     }
 
@@ -266,8 +272,8 @@ public abstract class SuiView<M> extends SuiStatefulPart<M> {
         if (open) dialogs.add(dialog);
     }
 
-    void declareTopic(String topic) {
-        topics.add(topic);
+    void addTopicHandler(String topic, UiEventHandler handler) {
+        topicHandlers.computeIfAbsent(topic, t -> new ArrayList<>()).add(handler);
     }
 
     void addToast(UiToast toast) {

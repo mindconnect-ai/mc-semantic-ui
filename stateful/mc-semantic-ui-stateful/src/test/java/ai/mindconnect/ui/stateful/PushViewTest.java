@@ -8,6 +8,7 @@ import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiPage;
 import ai.mindconnect.ui.model.UiPatch;
 import ai.mindconnect.ui.model.UiStack;
+import ai.mindconnect.ui.model.UiText;
 import ai.mindconnect.ui.stateful.SuiViewEngineTest.Tab;
 import ai.mindconnect.ui.stateful.SuiViewSettings.StateLocation;
 import ai.mindconnect.ui.stateful.TableRowEditViewTest.Item;
@@ -22,13 +23,33 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Subscriptions and the refresh event, through the engine in both state locations. */
+/** Topics: who listens, what runs when one is published, and the push stream, through the engine in both state locations. */
 class PushViewTest {
 
+    static final Topic ITEMS = Topic.of("items");
+    static final Topic PRICES = Topic.of("prices");
+    static final Topic NOTES = Topic.of("notes");
+
+    /** A part of the model with a component that listens to {@link #NOTES} while it is mounted. */
+    public static class Notes {
+        int heard;
+    }
+
+    public static class NotesComponent extends SuiComponent<Notes> {
+        NotesComponent() {
+            on(NOTES, notes -> notes.heard++);
+        }
+
+        @Override
+        protected UiNode render(Notes notes) {
+            return UiText.of("Notes heard " + notes.heard);
+        }
+    }
+
     /**
-     * A table of shared items that refreshes on "items", with a dialog and a
-     * row to edit. The model keeps the loaded page; {@link #refresh} loads it
-     * again when the topic is published.
+     * A table of shared items that loads them again on {@link #ITEMS}, counts
+     * {@link #PRICES}, has a dialog and a row to edit, and mounts the notes
+     * component on demand.
      */
     @SuiRoute("/stock")
     public static class StockView extends SuiView<StockView.Model> {
@@ -36,26 +57,24 @@ class PushViewTest {
             TableState items = new TableState();
             TablePage<Item> rows;
             boolean dialogOpen;
-            String topic = "items";
+            int pricesHeard;
+            Notes notes;
         }
 
         private final Map<String, Item> items;
+        private final NotesComponent notes = new NotesComponent();
 
         StockView(Map<String, Item> items) {
             this.items = items;
+            on(ITEMS, this::load);
+            on(PRICES, model -> model.pricesHeard++);
         }
 
         @Override
         protected Model initialModel(RouteParams params) {
             Model model = new Model();
-            if (params.query("quiet", null) != null) model.topic = null;
             load(model);
             return model;
-        }
-
-        @Override
-        protected void refresh(Model model) {
-            load(model);
         }
 
         private void load(Model model) {
@@ -64,14 +83,37 @@ class PushViewTest {
 
         @Override
         protected UiNode render(Model model) {
-            if (model.topic != null) subscribe(model.topic);
             dialog("Note", model.dialogOpen
                     ? UiForm.of("note-form", null).field(UiField.text("note", "Note", "").asEditable()) : null);
             return UiStack.of(
                     table(TableRowEditViewTest.ITEM_TABLE, model.items, model.rows, () -> load(model), (row, v) -> { }),
+                    UiText.of("prices", "Prices heard " + model.pricesHeard),
                     on(UiAction.secondary("Note")).click(e -> model.dialogOpen = true),
-                    on(UiAction.secondary("Other")).click(e -> model.topic = "other"),
-                    on(UiAction.secondary("Items")).click(e -> model.topic = "items"));
+                    on(UiAction.secondary("Notes")).click(e -> model.notes = model.notes == null ? new Notes() : null),
+                    notes.of(model.notes));
+        }
+    }
+
+    /** A page that listens to nothing itself; only the notes component, once mounted, does. */
+    @SuiRoute("/quiet")
+    public static class QuietView extends SuiView<QuietView.Model> {
+        public static class Model {
+            Notes notes;
+        }
+
+        private final NotesComponent notes = new NotesComponent();
+
+        @Override
+        protected Model initialModel(RouteParams params) {
+            return new Model();
+        }
+
+        @Override
+        protected UiNode render(Model model) {
+            return UiStack.of(
+                    UiText.of("Quiet"),
+                    on(UiAction.secondary("Notes")).click(e -> model.notes = model.notes == null ? new Notes() : null),
+                    notes.of(model.notes));
         }
     }
 
@@ -82,18 +124,18 @@ class PushViewTest {
         engine = new SuiViewEngine(new ObjectMapper().findAndRegisterModules(), new InMemoryViewStateStore(),
                 SuiViewEngineTest.settings(location));
         engine.register(() -> new StockView(items));
+        engine.register(QuietView::new);
         return new Tab(engine, "alice");
     }
 
-    private Tab opened(StateLocation location, String query) {
+    private Tab opened(StateLocation location, String route) {
         var tab = tab(location);
-        tab.open("/stock", QueryStrings.parse(query));
+        tab.open(route);
         return tab;
     }
 
-    private static SuiViewEngine.Response refresh(Tab tab) {
-        return tab.event(SuiViewEngine.PAGE_NODE, SuiViewEngine.REFRESH_EVENT, null, Map.of(),
-                SuiViewEngine.ToastDelivery.INLINE);
+    private static SuiViewEngine.Response fire(Tab tab, Topic topic) {
+        return tab.event(SuiViewEngine.TOPIC_NODE, topic.name(), null, Map.of(), SuiViewEngine.ToastDelivery.INLINE);
     }
 
     private static List<String> targets(SuiViewEngine.Response response) {
@@ -101,9 +143,13 @@ class PushViewTest {
                 .map(UiPatch.Operation::getTargetId).toList();
     }
 
+    private static String text(SuiViewEngine.Response response) {
+        return ((SuiViewEngine.PatchResponse) response).patch().getPatches().toString();
+    }
+
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void aPageThatSubscribesNamesItsPushStream(StateLocation location) {
+    void aPageThatListensToATopicNamesItsPushStream(StateLocation location) {
         UiPage page = tab(location).open("/stock").page();
 
         assertThat(page.getActiveStreams()).singleElement().satisfies(stream -> {
@@ -116,66 +162,97 @@ class PushViewTest {
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void aPageThatSubscribesToNothingNamesNoStream(StateLocation location) {
-        assertThat(tab(location).open("/stock", QueryStrings.parse("quiet=1")).page().getActiveStreams()).isNull();
+    void aTopicWithNothingChangedIsAnEmptyPatch(StateLocation location) {
+        var tab = opened(location, "/stock");
+
+        assertThat(targets(fire(tab, ITEMS))).isEmpty();
     }
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void aRefreshWithNothingChangedIsAnEmptyPatch(StateLocation location) {
-        var tab = opened(location, null);
-
-        assertThat(targets(refresh(tab))).isEmpty();
-    }
-
-    @ParameterizedTest
-    @EnumSource(StateLocation.class)
-    void aRefreshAfterTheDataChangedShowsIt(StateLocation location) {
-        var tab = opened(location, null);
+    void aTopicAfterTheDataChangedShowsIt(StateLocation location) {
+        var tab = opened(location, "/stock");
         items.put("i03", new Item("i03", "Renamed", 97, true));
 
         // The rows the page showed are in the model, so the old page can be rendered again in both
-        // locations: refresh loads the new rows, and only the changed one travels.
-        var response = refresh(tab);
+        // locations: the listener loads the new rows, and only the changed one travels.
+        var response = fire(tab, ITEMS);
         assertThat(targets(response)).containsExactly("i03");
-        assertThat(((SuiViewEngine.PatchResponse) response).patch().getPatches().get(0).getAttributes().toString())
-                .contains("Renamed");
+        assertThat(text(response)).contains("Renamed");
     }
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void aRefreshLeavesAnOpenDialogAndARowInEditAlone(StateLocation location) {
-        var tab = opened(location, null);
+    void onlyTheListenersOfTheTopicThatFiredRun(StateLocation location) {
+        var tab = opened(location, "/stock");
+        items.put("i03", new Item("i03", "Renamed", 97, true));
+
+        var prices = fire(tab, PRICES);
+        assertThat(targets(prices)).containsExactly("prices");
+        assertThat(text(prices)).contains("Prices heard 1").doesNotContain("Renamed");
+
+        assertThat(targets(fire(tab, ITEMS))).containsExactly("i03");
+        assertThat(targets(fire(tab, ITEMS))).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void aTopicLeavesAnOpenDialogAndARowInEditAlone(StateLocation location) {
+        var tab = opened(location, "/stock");
         tab.click("note-action");
         tab.event("items-edit", "click", "i02", Map.of(), SuiViewEngine.ToastDelivery.INLINE);
         items.put("i04", new Item("i04", "Changed elsewhere", 96, true));
 
         // Only the row that changed: nothing about the dialog, the row in edit or its fields.
-        assertThat(targets(refresh(tab))).containsExactly("i04");
+        assertThat(targets(fire(tab, ITEMS))).containsExactly("i04");
     }
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void subscribingForTheFirstTimeAnswersWithThePage_soTheClientOpensTheStream(StateLocation location) {
-        var tab = opened(location, "quiet=1");
+    void aComponentListensWithItsPartOfTheModel_whileItIsMounted(StateLocation location) {
+        var tab = opened(location, "/stock");
+        assertThat(targets(fire(tab, NOTES))).as("not mounted: nobody listens").isEmpty();
 
-        var response = tab.click("items-action");
+        tab.click("notes-action");
+        assertThat(text(fire(tab, NOTES))).contains("Notes heard 1");
+        assertThat(text(fire(tab, NOTES))).contains("Notes heard 2");
+
+        tab.click("notes-action");
+        assertThat(targets(fire(tab, NOTES))).as("unmounted again").isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void aPageListensToTheTopicsOfTheComponentsItsRenderMounted(StateLocation location) {
+        var tab = tab(location);
+        assertThat(tab.open("/quiet").page().getActiveStreams()).as("nothing listens yet").isNull();
+
+        // The first listener answers with the page, so the client opens the stream.
+        var response = tab.click("notes-action");
         assertThat(response).isInstanceOf(SuiViewEngine.PageResponse.class);
-        assertThat(((SuiViewEngine.PageResponse) response).page().getActiveStreams()).hasSize(1);
-
-        // Changing to another topic needs no new stream: the open one follows.
-        assertThat(tab.click("other-action")).isInstanceOf(SuiViewEngine.PatchResponse.class);
+        String resumeUrl = ((SuiViewEngine.PageResponse) response).page().getActiveStreams().get(0).getResumeUrl();
+        assertThat(engine.pushPage(pushRequest(resumeUrl, location), "alice").topics()).containsExactly("notes");
     }
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void aPushStreamServesTheTopicsTheRenderDeclaresToTheOwnerOnly(StateLocation location) {
+    void aPageShownAgainRunsTheListenersOfItsTopics_itMayHaveMissedAPublish(StateLocation location) {
+        var tab = opened(location, "/stock");
+        items.put("i03", new Item("i03", "Renamed", 97, true));
+
+        String page = new ObjectMapper().valueToTree(tab.reload().page()).toString();
+        assertThat(page).contains("Renamed").contains("Prices heard 1");
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void aPushStreamServesTheTopicsTheRenderListensTo_toTheOwnerOnly(StateLocation location) {
         String resumeUrl = tab(location).open("/stock").page().getActiveStreams().get(0).getResumeUrl();
 
         var page = engine.pushPage(pushRequest(resumeUrl, location), "alice");
-        assertThat(page.topics()).containsExactly("items");
+        assertThat(page.topics()).containsExactly("items", "prices");
         assertThat(page.channelId()).startsWith(SuiViewEngine.PUSH_CHANNEL_PREFIX);
-        assertThat(page.refresh().getUrl()).endsWith("/sui-page/refresh");
+        assertThat(page.triggerOf().apply("prices").getUrl()).endsWith("/sui-topic/prices");
 
         String url = resumeUrl;
         assertThatThrownBy(() -> engine.pushPage(pushRequest(url, location), "mallory"))
@@ -185,6 +262,21 @@ class PushViewTest {
             assertThatThrownBy(() -> engine.pushPage(pushRequest(tampered, location), "alice"))
                     .isInstanceOf(StatefulException.UnknownInstance.class);
         }
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void publishingBeforeAnyPageIsOpenDoesNothing(StateLocation location) {
+        tab(location);
+        engine.publish(ITEMS);
+        assertThat(engine.pushConnections()).isZero();
+    }
+
+    @org.junit.jupiter.api.Test
+    void aTopicNameIsWhatAnAddressCarries() {
+        assertThat(Topic.of("order:42").name()).isEqualTo("order:42");
+        assertThatThrownBy(() -> Topic.of("two words")).isInstanceOf(IllegalArgumentException.class);
+        assertThatThrownBy(() -> Topic.of("a/b")).isInstanceOf(IllegalArgumentException.class);
     }
 
     /** The GET the client sends to a resume URL, as the router hands it over. */
