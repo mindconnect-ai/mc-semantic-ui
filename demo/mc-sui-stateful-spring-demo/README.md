@@ -17,6 +17,20 @@ Open `/customers` in two tabs, edit a customer in one: the other follows by
 push. Leave the email empty or misspell it and *Save* shows the annotation's
 message under the field.
 
+### Starting it from the IDE
+
+The stylesheet and the client script (`/sui/sui.css`, `/sui/eventbus.js`) are
+built by Maven into `core/mc-semantic-ui-core/target/classes`. When the IDE
+rebuilds that module itself, they are gone: the page then shows without any
+styling and nothing answers a click without a reload. Build them again with
+
+```bash
+mvn -pl core/mc-semantic-ui-core process-classes
+```
+
+or let the IDE build through Maven (IntelliJ: *Settings → Build Tools → Maven →
+Runner → Delegate IDE build/run actions to Maven*).
+
 ## What is wired where
 
 | Bean | Class | Why |
