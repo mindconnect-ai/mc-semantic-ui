@@ -53,22 +53,12 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
         String query = "";
         TableState table = new TableState();
         TablePage<Product> products;
-        /** The product in the dialog; {@code null} = closed. */
-        Product editing;
     }
 
     private final ProductRepository products;
-    private final ProductEditor editor = new ProductEditor();
 
     public ProductsPage(ProductRepository products) {
         this.products = products;
-        on(editor.saved, (model, product) -> {
-            save(product.id() == null ? product.withId(UUID.randomUUID()) : product, product.id() == null);
-            model.editing = null;
-            reload(model);
-        });
-        on(editor.cancelled, (model, product) -> model.editing = null);
-        on(PRODUCTS, this::reload);
     }
 
     @Override
@@ -87,6 +77,14 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
     @Override
     protected UiNode render(Model model) {
         title("Products · stateful demo");
+        on(PRODUCTS, () -> reload(model));
+        var editor = new ProductEditor();
+        on(editor.saved, product -> {
+            save(product.id() == null ? product.withId(UUID.randomUUID()) : product, product.id() == null);
+            closeDialog(editor);
+            reload(model);
+        });
+        on(editor.cancelled, product -> closeDialog(editor));
         boolean spa = StatefulDemo.isSpa(context().request());
         UiForm search = UiForm.of("search", null)
                 .field(UiField.text("q", "Search", model.query).asEditable().placeholder("name, sku or category"))
@@ -102,17 +100,16 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
                         (row, values) -> products.byId(UUID.fromString(row.id())).ifPresent(product ->
                                 save(ProductEditor.PRODUCT_FORM.writeRecord(values, product), false)))
                         .title("Products (" + model.products.total() + ")")
-                        .action(on(UiAction.primary("New product")).click(e -> model.editing =
-                                new Product(null, "", "", ProductRepository.CATEGORIES.get(0), BigDecimal.ZERO, true)))
+                        .action(on(UiAction.primary("New product")).click(e -> openDialog(editor,
+                                new Product(null, "", "", ProductRepository.CATEGORIES.get(0), BigDecimal.ZERO, true))))
                         .rowAction(onRow(UiAction.secondary("All fields")).click(e ->
-                                model.editing = products.byId(UUID.fromString(e.rowId())).orElse(null)))
+                                products.byId(UUID.fromString(e.rowId())).ifPresent(product -> openDialog(editor, product))))
                         .rowAction(onRow(UiAction.danger("Delete").confirm("Delete this product?")).click(e -> {
                             boolean gone = products.delete(UUID.fromString(e.rowId()));
                             toast(gone ? UiToast.success("Product deleted.") : UiToast.warn("Already gone."));
                             reload(model);
                         })),
-                on(dialog(model.editing != null && model.editing.id() == null ? "New product" : "Edit product",
-                        editor.of(model.editing))).close(e -> model.editing = null));
+                dialog("Product", editor));
     }
 
     private void search(Model model, String query) {

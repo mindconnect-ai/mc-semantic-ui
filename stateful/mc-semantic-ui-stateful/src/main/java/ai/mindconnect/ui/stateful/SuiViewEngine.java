@@ -105,6 +105,7 @@ public final class SuiViewEngine {
     private static final int LOCKS = 64;
     private static final String MODEL = "model";
     private static final String FORMS = "forms";
+    private static final String DIALOGS = "dialogs";
 
     private final ObjectMapper pageMapper;
     private final ObjectMapper stateMapper;
@@ -502,6 +503,7 @@ public final class SuiViewEngine {
         view.attach(ctx);
         JsonNode stored = readTree(instance.getStateJson());
         view.useForms(new PageForms(readForms(stored.get(FORMS))));
+        view.useDialogs(new PageDialogs(readDialogs(stored.get(DIALOGS)), this::readDialogModel));
         return new Loaded(view, readModel(stored.get(MODEL), registered.type()), ctx);
     }
 
@@ -553,8 +555,9 @@ public final class SuiViewEngine {
 
     /**
      * The view state as stored: the model — {@code transient} fields left
-     * out — and, when a form keeps input, the forms' part next to it:
-     * {@code {"model":{…},"forms":{"editing.form":{"input":{…},"errors":{…}}}}}.
+     * out — and, next to it, what the framework keeps: the input forms keep,
+     * and the open dialogs with the model each was opened with:
+     * {@code {"model":{…},"forms":{"edit-customer.form":{"input":{…}}},"dialogs":{"edit-customer":{…}}}}.
      */
     private String writeState(Object model, SuiView<?> view) {
         try {
@@ -562,6 +565,10 @@ public final class SuiViewEngine {
             state.set(MODEL, stateMapper.valueToTree(model));
             Map<String, FormState> forms = view.forms().pending();
             if (!forms.isEmpty()) state.set(FORMS, stateMapper.valueToTree(forms));
+            if (!view.dialogs().isEmpty()) {
+                var dialogs = state.putObject(DIALOGS);
+                view.dialogs().stored(stateMapper::valueToTree).forEach(dialogs::set);
+            }
             return stateMapper.writeValueAsString(state);
         } catch (JsonProcessingException | IllegalArgumentException e) {
             throw new IllegalStateException("the model is not JSON-serialisable: " + model.getClass().getName()
@@ -583,6 +590,21 @@ public final class SuiViewEngine {
             return stateMapper.treeToValue(json, type);
         } catch (JsonProcessingException | IllegalArgumentException e) {
             throw new IllegalStateException("stored model does not load as " + type, e);
+        }
+    }
+
+    private Map<String, JsonNode> readDialogs(JsonNode json) {
+        Map<String, JsonNode> dialogs = new LinkedHashMap<>();
+        if (json != null && json.isObject()) json.fields().forEachRemaining(e -> dialogs.put(e.getKey(), e.getValue()));
+        return dialogs;
+    }
+
+    private Object readDialogModel(JsonNode json, java.lang.reflect.Type type) {
+        JavaType javaType = stateMapper.constructType(type);
+        try {
+            return stateMapper.treeToValue(json, javaType);
+        } catch (JsonProcessingException | IllegalArgumentException e) {
+            throw new IllegalStateException("a stored dialog's model does not load as " + javaType, e);
         }
     }
 

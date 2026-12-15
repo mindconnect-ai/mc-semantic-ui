@@ -3,6 +3,7 @@ package ai.mindconnect.ui.stateful;
 import ai.mindconnect.ui.endpoint.UiRouter;
 import ai.mindconnect.ui.endpoint.jdk.UiHttpServer;
 import ai.mindconnect.ui.model.UiAction;
+import ai.mindconnect.ui.model.UiForm;
 import ai.mindconnect.ui.model.UiDialog;
 import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiPage;
@@ -27,16 +28,49 @@ import java.util.List;
 import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Closing a dialog is an event: the view hears it and the state stays what the screen shows. */
+/**
+ * Dialogs: declared in render, opened and closed by listeners, kept open with
+ * their model by the framework — through the engine in both state locations
+ * and without JavaScript.
+ */
 class DialogCloseTest {
+
+    public static class Customer {
+        public String name = "";
+
+        public Customer() {
+        }
+
+        Customer(String name) {
+            this.name = name;
+        }
+    }
+
+    static final FormField<Customer, String> NAME = FormField.text("name", "Name", (Customer c) -> c.name,
+            (c, v) -> c.name = v).required();
+    static final FormBinding<Customer> FORM = FormBinding.of(NAME);
+
+    public static class Editor extends SuiComponent<Customer> {
+        final Event<Customer> saved = event();
+
+        @Override
+        protected UiNode render(Customer customer) {
+            return form(FORM, customer)
+                    .action(on(UiAction.primary("Save")).click(e -> {
+                        if (FORM.writeBeanIfValid(e, customer)) saved.fire(customer);
+                    }))
+                    .action(on(UiAction.secondary("Cancel")).click(e -> closeDialog()));
+        }
+    }
 
     @SuiRoute("/dialogs")
     public static class DialogsView extends SuiView<DialogsView.Model> {
         public static class Model {
-            public boolean editing = true;
-            public boolean notice = true;
             public int closes;
+            public int opens;
+            public String saved = "-";
         }
 
         @Override
@@ -46,74 +80,191 @@ class DialogCloseTest {
 
         @Override
         protected UiNode render(Model model) {
-            on(dialog("Edit", model.editing ? UiText.of("editing") : null)).close(e -> {
-                model.editing = false;
-                model.closes++;
+            var editor = new Editor();
+            var other = new Editor();
+            on(editor.saved, customer -> {
+                model.saved = customer.name;
+                closeDialog(editor);
             });
-            // No close listener: the user cannot close this one on their own.
-            dialog("Notice", model.notice ? UiText.of("read me") : null);
+            UiDialog notice = dialog("Notice", UiText.of("read me"));
             return UiStack.of(
-                    UiText.of("closes", "closed " + model.closes),
-                    on(UiAction.secondary("Edit")).click(e -> model.editing = true),
-                    on(UiAction.secondary("Dismiss")).click(e -> model.notice = false));
+                    UiText.of("status", "closed " + model.closes + ", saved " + model.saved),
+                    on(UiAction.primary("Edit")).click(e -> openDialog(editor, new Customer("Ada " + ++model.opens))),
+                    on(UiAction.secondary("Edit other")).click(e -> openDialog(other, new Customer("Bob"))),
+                    on(UiAction.secondary("Notice")).click(e -> openDialog(notice)),
+                    on(UiAction.secondary("Stray")).click(e -> openDialog(new Editor(), new Customer())),
+                    on(dialog("Edit customer", editor)).close(e -> model.closes++),
+                    dialog("other", "Edit customer", other),
+                    notice);
         }
     }
 
-    private static Tab opened(StateLocation location) {
-        var engine = new SuiViewEngine(new ObjectMapper().findAndRegisterModules(), new InMemoryViewStateStore(),
-                SuiViewEngineTest.settings(location));
+    private InMemoryViewStateStore store;
+
+    private Tab opened(StateLocation location) {
+        store = new InMemoryViewStateStore();
+        var engine = new SuiViewEngine(new ObjectMapper().findAndRegisterModules(), store, SuiViewEngineTest.settings(location));
         engine.register(DialogsView::new);
         var tab = new Tab(engine, "alice");
         tab.open("/dialogs");
         return tab;
     }
 
-    private static List<UiPatch.Operation> event(Tab tab, String node, String event) {
-        var r = tab.event(node, event, null, Map.of(), SuiViewEngine.ToastDelivery.INLINE);
+    private static List<UiPatch.Operation> event(Tab tab, String node, String event, Map<String, Object> payload) {
+        var r = tab.event(node, event, null, payload, SuiViewEngine.ToastDelivery.INLINE);
         return ((SuiViewEngine.PatchResponse) r).patch().getPatches();
     }
 
-    @ParameterizedTest
-    @EnumSource(StateLocation.class)
-    void everyDeclaredDialogCarriesACloseTrigger(StateLocation location) {
-        UiPage page = opened(location).open("/dialogs").page();
-        assertThat(page.getDialogs()).extracting(UiDialog::getId).containsExactly("edit-dialog", "notice-dialog");
-        assertThat(page.getDialogs()).allSatisfy(d -> {
-            assertThat(d.getOnClose().getUrl()).endsWith("/" + d.getId() + "/close");
-            assertThat(d.getCloseHref()).isNull();
-        });
+    private static List<UiPatch.Operation> event(Tab tab, String node, String event) {
+        return event(tab, node, event, Map.of());
+    }
+
+    private static List<String> dialogIds(Tab tab) {
+        List<UiDialog> dialogs = tab.reload().page().getDialogs();
+        return dialogs == null ? List.of() : dialogs.stream().map(UiDialog::getId).toList();
     }
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void closingADialogReachesTheView_itCanBeOpenedAgain(StateLocation location) {
+    void aDeclaredDialogShowsNothingUntilAListenerOpensIt(StateLocation location) {
         var tab = opened(location);
+        assertThat(tab.reload().page().getDialogs()).isNullOrEmpty();
 
-        var closed = event(tab, "edit-dialog", "close");
+        assertThat(event(tab, "edit-action", "click")).anySatisfy(op -> {
+            assertThat(op.getOp()).isEqualTo(UiPatch.Op.APPEND);
+            assertThat(op.getNode().getId()).isEqualTo("edit-customer-dialog");
+            assertThat(op.getNode().toString()).contains("Ada 1").contains("edit-customer.save-action");
+        });
+        assertThat(((UiDialog) tab.reload().page().getDialogs().get(0)).getOnClose().getUrl())
+                .endsWith("/edit-customer-dialog/close");
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void theXClosesItByItself_aCloseListenerHearsIt(StateLocation location) {
+        var tab = opened(location);
+        event(tab, "edit-action", "click");
+
+        var closed = event(tab, "edit-customer-dialog", "close");
         assertThat(closed).anySatisfy(op -> {
             assertThat(op.getOp()).isEqualTo(UiPatch.Op.REMOVE);
-            assertThat(op.getTargetId()).isEqualTo("edit-dialog");
+            assertThat(op.getTargetId()).isEqualTo("edit-customer-dialog");
         });
-        assertThat(closed).anySatisfy(op -> assertThat(op.getAttributes()).containsEntry("text", "closed 1"));
-
-        var reopened = event(tab, "edit-action", "click");
-        assertThat(reopened).anySatisfy(op -> {
-            assertThat(op.getOp()).isEqualTo(UiPatch.Op.APPEND);
-            assertThat(op.getNode().getId()).isEqualTo("edit-dialog");
-        });
+        assertThat(closed).anySatisfy(op -> assertThat(op.getAttributes()).containsEntry("text", "closed 1, saved -"));
+        assertThat(dialogIds(tab)).isEmpty();
     }
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void aDialogWithoutCloseListenerStaysOpenWhenTheUserClosesIt(StateLocation location) {
+    void aDialogWithoutAComponentOpensAndClosesTheSameWay(StateLocation location) {
+        var tab = opened(location);
+        assertThat(event(tab, "notice-action", "click")).singleElement()
+                .satisfies(op -> assertThat(op.getNode().getId()).isEqualTo("notice-dialog"));
+        assertThat(event(tab, "notice-dialog", "close")).singleElement()
+                .satisfies(op -> assertThat(op.getOp()).isEqualTo(UiPatch.Op.REMOVE));
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void closingTwice_orClosingADialogThatIsNotOpen_changesNothing(StateLocation location) {
+        var tab = opened(location);
+        event(tab, "edit-action", "click");
+        event(tab, "edit-customer-dialog", "close");
+
+        assertThat(event(tab, "edit-customer-dialog", "close")).isEmpty();
+        assertThat(event(tab, "notice-dialog", "close")).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void aValidSaveReachesThePage_whichClosesTheDialog(StateLocation location) {
+        var tab = opened(location);
+        event(tab, "edit-action", "click");
+
+        var saved = event(tab, "edit-customer.save-action", "click", Map.of("edit-customer.name", "Grace"));
+        assertThat(saved).anySatisfy(op -> assertThat(op.getTargetId()).isEqualTo("edit-customer-dialog"));
+        assertThat(saved).anySatisfy(op -> assertThat(op.getAttributes()).containsEntry("text", "closed 0, saved Grace"));
+        assertThat(dialogIds(tab)).isEmpty();
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void cancelClosesTheDialogItSitsIn(StateLocation location) {
+        var tab = opened(location);
+        event(tab, "edit-action", "click");
+        event(tab, "edit-other-action", "click");
+
+        assertThat(event(tab, "edit-customer.cancel-action", "click")).singleElement().satisfies(op -> {
+            assertThat(op.getOp()).isEqualTo(UiPatch.Op.REMOVE);
+            assertThat(op.getTargetId()).isEqualTo("edit-customer-dialog");
+        });
+        assertThat(dialogIds(tab)).containsExactly("other-dialog");
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void aReloadKeepsAnOpenDialog_withItsModelAndWhatWasTyped(StateLocation location) {
+        var tab = opened(location);
+        event(tab, "edit-action", "click");
+        var invalid = event(tab, "edit-customer.save-action", "click", Map.of("edit-customer.name", ""));
+        assertThat(invalid.toString()).contains("validationError");
+
+        String page = new ObjectMapper().valueToTree(tab.reload().page()).toString();
+        assertThat(page).contains("edit-customer-dialog").contains("\"validationError\"").contains("\"value\":\"\"");
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void twoDialogsShowingOneComponentClass_areTwoByName(StateLocation location) {
+        var tab = opened(location);
+        event(tab, "edit-action", "click");
+        event(tab, "edit-other-action", "click");
+
+        assertThat(dialogIds(tab)).containsExactly("edit-customer-dialog", "other-dialog");
+        assertThat(event(tab, "other-dialog", "close")).singleElement()
+                .satisfies(op -> assertThat(op.getTargetId()).isEqualTo("other-dialog"));
+        assertThat(dialogIds(tab)).containsExactly("edit-customer-dialog");
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void openingAnOpenDialogAgainShowsTheNewModel(StateLocation location) {
+        var tab = opened(location);
+        event(tab, "edit-action", "click");
+
+        assertThat(event(tab, "edit-action", "click").toString()).contains("Ada 2");
+        assertThat(dialogIds(tab)).containsExactly("edit-customer-dialog");
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void openingADialogTheRenderDidNotDeclareFailsAtOnce(StateLocation location) {
         var tab = opened(location);
 
-        assertThat(event(tab, "notice-dialog", "close")).isEmpty();
-        assertThat(tab.reload().page().getDialogs()).extracting(UiDialog::getId).contains("notice-dialog");
-        assertThat(event(tab, "dismiss-action", "click")).singleElement().satisfies(op -> {
-            assertThat(op.getOp()).isEqualTo(UiPatch.Op.REMOVE);
-            assertThat(op.getTargetId()).isEqualTo("notice-dialog");
-        });
+        assertThatThrownBy(() -> tab.click("stray-action"))
+                .isInstanceOf(StatefulException.HandlerFailed.class)
+                .cause().hasMessageContaining("not declared");
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void theOpenDialogAndItsModelAreStoredNextToTheModel(StateLocation location) {
+        var tab = opened(location);
+        int closed = stored(tab, location).length();
+        event(tab, "edit-action", "click");
+        String open = stored(tab, location);
+
+        System.out.printf("state on the %s: %d with no dialog open, %d with the edit dialog open%n",
+                location.name().toLowerCase(), closed, open.length());
+        assertThat(open.length()).isGreaterThan(closed);
+        if (location == StateLocation.SERVER) {
+            assertThat(open).contains("\"dialogs\":{\"edit-customer\":{\"name\":\"Ada 1\"}}");
+            assertThat(open).doesNotContain("\"model\":{\"closes\":0,\"opens\":1,\"saved\":\"-\",");
+        }
+    }
+
+    private String stored(Tab tab, StateLocation location) {
+        return location == StateLocation.SERVER ? store.load(tab.reference).orElseThrow().getStateJson() : tab.reference;
     }
 
     @Test
@@ -125,19 +276,31 @@ class DialogCloseTest {
             String base = "http://127.0.0.1:" + server.port();
             JsonNode page = mapper.readTree(http.send(HttpRequest.newBuilder(URI.create(base + "/dialogs"))
                     .header("Accept", "application/json").build(), HttpResponse.BodyHandlers.ofString()).body());
-            String close = page.at("/dialogs/0/onClose/url").asText();
+            String open = page.findValues("onClick").stream().map(t -> t.get("url").asText())
+                    .filter(u -> u.endsWith("/edit-action/click")).findFirst().orElseThrow();
 
-            HttpResponse<String> posted = http.send(HttpRequest.newBuilder(URI.create(base + close))
-                    .header("Content-Type", "application/x-www-form-urlencoded").header("Accept", "text/html")
-                    .POST(HttpRequest.BodyPublishers.ofString("")).build(), HttpResponse.BodyHandlers.ofString());
-            assertThat(posted.statusCode()).isEqualTo(303);
+            HttpResponse<String> opened = formPost(http, base + open);
+            assertThat(opened.statusCode()).isEqualTo(303);
+            JsonNode shown = get(http, mapper, base + opened.headers().firstValue("Location").orElseThrow());
+            assertThat(shown.at("/dialogs/0/id").asText()).isEqualTo("edit-customer-dialog");
+            assertThat(shown.get("dialogs")).hasSize(1);
 
-            JsonNode reloaded = mapper.readTree(http.send(HttpRequest.newBuilder(URI.create(base
-                            + posted.headers().firstValue("Location").orElseThrow())).header("Accept", "application/json").build(),
-                    HttpResponse.BodyHandlers.ofString()).body());
-            // A closed dialog leaves no trace in the tree either.
-            assertThat(reloaded.at("/node").findValuesAsText("id")).doesNotContain("edit-dialog", "notice-dialog");
-            assertThat(reloaded.get("dialogs").findValuesAsText("id")).doesNotContain("edit-dialog").contains("notice-dialog");
+            HttpResponse<String> closed = formPost(http, base + shown.at("/dialogs/0/onClose/url").asText());
+            assertThat(closed.statusCode()).isEqualTo(303);
+            JsonNode reloaded = get(http, mapper, base + closed.headers().firstValue("Location").orElseThrow());
+            assertThat(reloaded.path("dialogs").findValuesAsText("id")).isEmpty();
+            assertThat(reloaded.at("/node").findValuesAsText("id")).doesNotContain("edit-customer-dialog", "notice-dialog");
         }
+    }
+
+    private static HttpResponse<String> formPost(HttpClient http, String url) throws Exception {
+        return http.send(HttpRequest.newBuilder(URI.create(url))
+                .header("Content-Type", "application/x-www-form-urlencoded").header("Accept", "text/html")
+                .POST(HttpRequest.BodyPublishers.ofString("")).build(), HttpResponse.BodyHandlers.ofString());
+    }
+
+    private static JsonNode get(HttpClient http, ObjectMapper mapper, String url) throws Exception {
+        return mapper.readTree(http.send(HttpRequest.newBuilder(URI.create(url)).header("Accept", "application/json").build(),
+                HttpResponse.BodyHandlers.ofString()).body());
     }
 }

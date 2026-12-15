@@ -29,24 +29,14 @@ public class CustomerPage extends SuiView<CustomerPage.Model> {
 
     public static class Model {
         List<Customer> customers;
-        /** The customer in the dialog; {@code null} while it is closed. */
-        Customer editing;
     }
 
     private final CustomerService customers;
-    private final CustomerEditComponent editor;
+    private final BeanValidation beanValidation;
 
     public CustomerPage(CustomerService customers, BeanValidation beanValidation) {
         this.customers = customers;
-        this.editor = new CustomerEditComponent(beanValidation);
-        on(editor.saved, (model, customer) -> {
-            customers.save(customer);
-            toast(UiToast.success("Customer saved."));
-            model.editing = null;
-            model.customers = customers.findAll();
-        });
-        on(editor.cancelled, (model, customer) -> model.editing = null);
-        on(CUSTOMERS, model -> model.customers = customers.findAll());
+        this.beanValidation = beanValidation;
     }
 
     @Override
@@ -59,16 +49,28 @@ public class CustomerPage extends SuiView<CustomerPage.Model> {
     @Override
     protected UiNode render(Model model) {
         title("Customers · stateful Spring demo");
+        on(CUSTOMERS, () -> model.customers = customers.findAll());
+
+        var editor = new CustomerEditComponent(beanValidation);
+        on(editor.saved, customer -> {
+            customers.save(customer);
+            toast(UiToast.success("Customer saved."));
+            closeDialog(editor);
+            model.customers = customers.findAll();
+        });
+        on(editor.cancelled, customer -> closeDialog(editor));
+
         UiTable table = UiTable.of("customers", "Customers")
                 .column(UiColumn.of("name", "Name"))
                 .column(UiColumn.of("email", "Email"))
                 .rowAction(onRow(UiAction.secondary("Edit")).click(e ->
-                        model.editing = customers.findById(e.rowId()).orElse(null)));
+                        customers.findById(e.rowId()).ifPresent(customer -> openDialog(editor, customer))));
         model.customers.forEach(customer -> table.row(Map.of(
                 "id", customer.getId(), "name", customer.getName(), "email", customer.getEmail())));
+
         return UiStack.of(
                 UiText.of("Edit a customer here; another tab on this page follows by push."),
                 table,
-                on(dialog("Edit customer", editor.of(model.editing))).close(e -> model.editing = null));
+                dialog("Edit customer", editor));
     }
 }

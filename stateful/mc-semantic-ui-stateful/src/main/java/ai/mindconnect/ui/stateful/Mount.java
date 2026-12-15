@@ -80,11 +80,6 @@ final class Mount {
         if (root != null) childRoots.put(root, childPrefix);
     }
 
-    /** The prefix of the component whose tree {@code node} is the root of; {@code null} for any other node. */
-    String childPrefixOf(UiNode node) {
-        return childRoots.get(node);
-    }
-
     void dialog(UiDialog dialog) {
         dialogs.add(dialog);
     }

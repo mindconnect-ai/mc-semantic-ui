@@ -10,9 +10,7 @@ import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.Objects;
-import java.util.ArrayList;
-import java.util.List;
-import java.util.function.BiConsumer;
+import java.lang.reflect.Type;
 import java.util.function.Consumer;
 
 /**
@@ -42,10 +40,11 @@ public abstract class SuiStatefulPart<M> {
     static final ThreadLocal<SuiView<?>> RENDERING = new ThreadLocal<>();
     /** The mount whose listener runs on this thread. */
     static final ThreadLocal<Mount> HANDLING = new ThreadLocal<>();
+    /** The page-wide id of the control whose listener runs. */
+    static final ThreadLocal<String> HANDLED_NODE = new ThreadLocal<>();
 
     /** The page this part renders into; a view is its own. */
     private SuiView<?> page;
-    private final List<TopicListener<M>> topicListeners = new ArrayList<>();
 
     SuiStatefulPart() {
     }
@@ -96,28 +95,27 @@ public abstract class SuiStatefulPart<M> {
     }
 
     /**
-     * Listens to what a component this part mounts tells it — once, where the
-     * component is created, typically the constructor:
-     * {@code on(editor.saved, (model, customer) -> model.editing = null)}.
-     * {@code listener} gets this part's model of the mount the event came
-     * from, and the value fired.
+     * Listens to what a component this part creates tells it — in render,
+     * next to where the component is created:
+     * {@code on(editor.saved, customer -> closeDialog(editor))}.
      */
-    protected final <T> void on(Event<T> event, BiConsumer<M, T> listener) {
-        event.listen(this, listener);
+    protected final <T> void on(Event<T> event, Consumer<T> listener) {
+        event.listen(currentMount(), listener);
     }
 
     /**
-     * Listens to {@code topic} — once, typically in the constructor:
-     * {@code on(CUSTOMERS, model -> model.customers = customers.findAll())}.
+     * Listens to {@code topic}, in render:
+     * {@code on(CUSTOMERS, () -> model.customers = customers.findAll())}.
      * While the page is open, a {@code views.publish(CUSTOMERS)} anywhere runs
-     * {@code listener} with this part's model, then the page shows the
-     * difference; the page is subscribed to the topics of itself and of the
-     * components its last render mounted. Needs the browser client.
+     * {@code listener}, then the page shows the difference. The page listens
+     * to the topics its last render listened to — its own and those of the
+     * components it mounted. Needs the browser client.
      */
-    protected final void on(Topic topic, Consumer<M> listener) {
+    protected final void on(Topic topic, Runnable listener) {
         Objects.requireNonNull(topic, "topic");
         Objects.requireNonNull(listener, "listener");
-        topicListeners.add(new TopicListener<>(topic.name(), listener));
+        Mount mount = currentMount();
+        page.addTopicHandler(topic.name(), e -> runAs(mount, listener));
     }
 
     // ── forms ──────────────────────────────────────────────────────────────
@@ -217,27 +215,92 @@ public abstract class SuiStatefulPart<M> {
     // ── render-time declarations ───────────────────────────────────────────
 
     /**
-     * A dialog showing {@code content} — open while there is content: a
-     * component mounted with {@code null} ({@code editor.of(model.editing)})
-     * renders nothing, and so the dialog is closed. Place it anywhere in the
-     * tree, or leave it out of the tree; it opens over the page either way.
-     *
-     * <p>The user closing it — its ×, the backdrop, Escape — is an event:
-     * {@code on(dialog(...)).close(e -> model.editing = null)}. Without a
-     * close listener the user cannot close it alone: the next render still has
-     * it. Its id is the mounted component's prefix and {@code -dialog}
-     * ({@code "editing-dialog"}), or made from the title.
+     * Declares a dialog showing {@code component}; it shows nothing until a
+     * listener opens it, {@code openDialog(component, model)}, with the model
+     * the component works on. The framework keeps whether it is open and that
+     * model; the ×, the backdrop and Escape close it, and so does
+     * {@code closeDialog(component)}. Place it anywhere in the tree. Its name
+     * is made from the title ({@code "Edit customer"} → ids
+     * {@code edit-customer-dialog}, {@code edit-customer.save-action});
+     * {@link #dialog(String, String, SuiComponent)} names it.
+     */
+    protected final <T> UiDialog dialog(String title, SuiComponent<T> component) {
+        return dialog(Mount.slug(title), title, component);
+    }
+
+    /** {@link #dialog(String, SuiComponent)} under a name of the caller's choosing — for two dialogs with one title. */
+    protected final <T> UiDialog dialog(String name, String title, SuiComponent<T> component) {
+        Mount mount = currentMount();
+        String pageWide = mount.id(requireName(name));
+        Type modelType = StateTypes.resolve(component.getClass(), SuiComponent.class);
+        Object model = page.dialogs().declare(pageWide, modelType, component);
+        UiNode content = model == null ? null : component.mountInDialog(mount, pageWide, model);
+        UiDialog dialog = UiDialog.withId(pageWide + "-dialog", title, content);
+        page.dialogs().alias(dialog, pageWide);
+        declare(mount, dialog, pageWide, model != null);
+        return dialog;
+    }
+
+    /**
+     * Declares a dialog showing {@code content} — a confirmation, say; it
+     * shows nothing until a listener opens it, {@code openDialog(dialog)}.
+     * A value the content needs comes from a component: then use
+     * {@link #dialog(String, SuiComponent)}.
      */
     protected final UiDialog dialog(String title, UiNode content) {
         Mount mount = currentMount();
-        String childPrefix = content == null ? null : mount.childPrefixOf(content);
-        String slug = Mount.slug(title);
-        UiDialog dialog = UiDialog.withId(childPrefix != null ? childPrefix + "-dialog"
-                : mount.id(mount.generatedId((slug.isEmpty() ? "" : slug + "-") + "dialog")), title, content);
-        mount.namespaced(dialog);
-        page.declareDialog(dialog, content != null);
-        if (content != null) mount.dialog(dialog);
+        String pageWide = mount.id(requireName(Mount.slug(title)));
+        UiDialog dialog = UiDialog.withId(pageWide + "-dialog", title, content);
+        boolean open = page.dialogs().declare(pageWide, null, dialog) != null;
+        page.dialogs().alias(dialog, pageWide);
+        declare(mount, dialog, pageWide, open);
         return dialog;
+    }
+
+    private void declare(Mount mount, UiDialog dialog, String name, boolean open) {
+        mount.namespaced(dialog);
+        page.declareDialog(dialog, name, open);
+        if (open) mount.dialog(dialog);
+    }
+
+    private static String requireName(String name) {
+        if (name == null || !ModelPaths.SEGMENT.matcher(name).matches()) {
+            throw new IllegalArgumentException("a dialog needs a name of letters, digits, '-' and '_' — give one: "
+                    + "dialog(\"name\", title, ...), got \"" + name + "\"");
+        }
+        return name;
+    }
+
+    // ── dialogs, from listeners ────────────────────────────────────────────
+
+    /** Opens the dialog the last render declared for {@code component}, showing {@code model}. */
+    protected final <T> void openDialog(SuiComponent<T> component, T model) {
+        Objects.requireNonNull(model, "a dialog showing a component is opened with the model it shows");
+        requirePage().dialogs().open(component, model);
+    }
+
+    /** Opens a dialog without a component that the last render declared. */
+    protected final void openDialog(UiDialog dialog) {
+        requirePage().dialogs().open(dialog, null);
+    }
+
+    /** Closes the dialog showing {@code component}; nothing happens when it is closed already. */
+    protected final void closeDialog(SuiComponent<?> component) {
+        requirePage().dialogs().close(component);
+    }
+
+    /** Closes {@code dialog}; nothing happens when it is closed already. */
+    protected final void closeDialog(UiDialog dialog) {
+        requirePage().dialogs().close(dialog);
+    }
+
+    /** Closes the dialog the control whose listener runs sits in — a Cancel button in it, say. */
+    protected final void closeDialog() {
+        String nodeId = HANDLED_NODE.get();
+        String name = nodeId == null ? null : requirePage().dialogs().nameContaining(nodeId);
+        if (name == null) throw new IllegalStateException("closeDialog() closes the dialog the clicked control sits in — "
+                + "this one is in none; name the dialog: closeDialog(component) or closeDialog(dialog)");
+        requirePage().dialogs().closeByName(name);
     }
 
     // ── intents, from handlers ─────────────────────────────────────────────
@@ -305,9 +368,6 @@ public abstract class SuiStatefulPart<M> {
             beforeRender(model);
             UiNode root = render(model);
             mount.namespaceTree(root);
-            for (TopicListener<M> topicListener : topicListeners) {
-                page.addTopicHandler(topicListener.topic(), e -> runAs(mount, () -> topicListener.listener().accept(model)));
-            }
             return root;
         } finally {
             page.leave(mount);
@@ -319,14 +379,23 @@ public abstract class SuiStatefulPart<M> {
         Mount mount = currentMount();
         Objects.requireNonNull(handler, "handler");
         mount.ensureId(node);
-        page.addHandler(node.getId(), event, e -> runAs(mount, () -> handler.handle(e.within(mount.prefix))));
+        String nodeId = node.getId();
+        page.addHandler(nodeId, event, e -> {
+            Mount before = HANDLING.get();
+            String nodeBefore = HANDLED_NODE.get();
+            HANDLING.set(mount);
+            HANDLED_NODE.set(nodeId);
+            try {
+                handler.handle(e.within(mount.prefix));
+            } finally {
+                HANDLING.set(before);
+                HANDLED_NODE.set(nodeBefore);
+            }
+        });
     }
 
-    private interface Body {
-        void run() throws Exception;
-    }
-
-    private static void runAs(Mount mount, Body body) throws Exception {
+    /** Runs {@code body} as {@code mount}: what it opens, toasts or fires is this mount's doing. */
+    static void runAs(Mount mount, Runnable body) {
         Mount before = HANDLING.get();
         HANDLING.set(mount);
         try {
@@ -334,9 +403,6 @@ public abstract class SuiStatefulPart<M> {
         } finally {
             HANDLING.set(before);
         }
-    }
-
-    private record TopicListener<M>(String topic, Consumer<M> listener) {
     }
 
     /** The page-wide id of a node this part names by its local id — a payload node, say. */

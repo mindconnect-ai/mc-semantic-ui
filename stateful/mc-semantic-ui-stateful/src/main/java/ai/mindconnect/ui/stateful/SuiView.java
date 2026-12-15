@@ -48,14 +48,18 @@ import java.util.TreeMap;
  * the constructor: the factory the view is registered with makes one per
  * call.
  *
- * <p><b>Components</b> are fields of the view, created with it:
- * {@code private final Counter counter = new Counter();}, mounted in
- * {@code render} with a part of the model, {@code counter.of(model.apples)}.
- * What they tell the view arrives through {@link #on(Event, java.util.function.BiConsumer)}.
+ * <p><b>Render declares everything that reacts; listeners change the model.</b>
+ * Components are created in {@code render} where they are used,
+ * {@code var counter = new Counter();}, mounted with a part of the model,
+ * {@code counter.of(model.apples)}, and listened to next to it,
+ * {@code on(counter.reachedTen, count -> …)}. Dialogs are declared there,
+ * {@code dialog("Edit customer", editor)}, and opened by a listener,
+ * {@code openDialog(editor, customer)}; the framework keeps which are open and
+ * their models next to the model.
  *
  * <p><b>Topics</b> are what the rest of the application tells open pages:
- * {@code on(CUSTOMERS, model -> model.customers = customers.findAll())} in
- * the constructor, {@code views.publish(CUSTOMERS)} anywhere. The listeners of
+ * {@code on(CUSTOMERS, () -> model.customers = customers.findAll())} in
+ * render, {@code views.publish(CUSTOMERS)} anywhere. The listeners of
  * a page's topics also run when the page is shown again (a reload, the back
  * button), since it may have missed a publish; data no topic covers is as old
  * as the last listener that loaded it.
@@ -69,6 +73,7 @@ public abstract class SuiView<M> extends SuiStatefulPart<M> {
     // ── set by the engine ──────────────────────────────────────────────────
     private ViewContext context;
     private PageForms forms = new PageForms();
+    private PageDialogs pageDialogs = new PageDialogs();
     // ── per render ─────────────────────────────────────────────────────────
     private Map<String, UiEventHandler> handlers;
     private List<UiDialog> dialogs;
@@ -79,6 +84,8 @@ public abstract class SuiView<M> extends SuiStatefulPart<M> {
     private Map<UiNode, UiNode> replacements;
     /** Every dialog made in this render, open or not: none stays in the tree. */
     private Set<UiNode> madeDialogs;
+    /** The name of every open dialog of this render. */
+    private Map<UiDialog, String> dialogNames;
     // ── per event ──────────────────────────────────────────────────────────
     private final List<UiToast> toasts = new ArrayList<>();
     private String navigateTo;
@@ -132,6 +139,15 @@ public abstract class SuiView<M> extends SuiStatefulPart<M> {
         this.forms = forms;
     }
 
+    /** The open dialogs and their models, as loaded with the model and stored with it. */
+    final PageDialogs dialogs() {
+        return pageDialogs;
+    }
+
+    final void useDialogs(PageDialogs dialogs) {
+        this.pageDialogs = dialogs;
+    }
+
     /** Runs {@link #render} and collects what it, and every component in it, bound and declared. */
     public final Rendered doRender(M model) {
         if (RENDERING.get() != null) throw new IllegalStateException("a view renders while another one does");
@@ -143,12 +159,15 @@ public abstract class SuiView<M> extends SuiStatefulPart<M> {
         mountPrefixes = new HashSet<>();
         replacements = new IdentityHashMap<>();
         madeDialogs = Collections.newSetFromMap(new IdentityHashMap<>());
+        dialogNames = new IdentityHashMap<>();
         RENDERING.set(this);
         forms.startRender();
+        pageDialogs.startRender();
         try {
             UiNode node = renderAt(new Mount(this, model, "", null));
             node = settle(node);
             forms.endRender();
+            pageDialogs.endRender();
             return new Rendered(node, List.copyOf(dialogs), Map.copyOf(handlers), title,
                     Collections.unmodifiableMap(topicHandlers));
         } finally {
@@ -160,6 +179,7 @@ public abstract class SuiView<M> extends SuiStatefulPart<M> {
             mountPrefixes = null;
             replacements = null;
             madeDialogs = null;
+            dialogNames = null;
         }
     }
 
@@ -174,12 +194,20 @@ public abstract class SuiView<M> extends SuiStatefulPart<M> {
         if (replaced != null) root = replaced;
         if (root != null && declared.contains(root)) root = null;
         if (root != null) settleChildren(root, declared);
+        // A closed dialog cannot be closed: its close listener is not bound, and a late close changes nothing.
+        for (UiNode made : declared) {
+            if (!dialogNames.containsKey(made)) removeHandler(made.getId(), "close");
+        }
         for (UiDialog dialog : dialogs) {
             settleChildren(dialog, declared);
-            if (dialog.getOnClose() == null) {
-                addHandler(dialog.getId(), "close", e -> { });
-                dialog.setOnClose(context.eventTrigger(dialog.getId(), "close", false, null));
-            }
+            // The ×, the backdrop and Escape close it; a close listener of the page's runs first.
+            String name = dialogNames.get(dialog);
+            UiEventHandler listener = removeHandler(dialog.getId(), "close");
+            addHandler(dialog.getId(), "close", e -> {
+                if (listener != null) listener.handle(e);
+                pageDialogs.closeByName(name);
+            });
+            if (dialog.getOnClose() == null) dialog.setOnClose(context.eventTrigger(dialog.getId(), "close", false, null));
         }
         return root;
     }
@@ -267,9 +295,16 @@ public abstract class SuiView<M> extends SuiStatefulPart<M> {
         handlers.put(key, handler);
     }
 
-    void declareDialog(UiDialog dialog, boolean open) {
+    void declareDialog(UiDialog dialog, String name, boolean open) {
         madeDialogs.add(dialog);
-        if (open) dialogs.add(dialog);
+        if (open) {
+            dialogs.add(dialog);
+            dialogNames.put(dialog, name);
+        }
+    }
+
+    private UiEventHandler removeHandler(String nodeId, String event) {
+        return handlers.remove(key(nodeId, event));
     }
 
     void addTopicHandler(String topic, UiEventHandler handler) {

@@ -22,10 +22,10 @@ import java.util.Objects;
  *     }
  * }
  *
- * // in the page: a field, mounted twice, listened to once
- * private final Counter counter = new Counter();
- * CounterPage() { on(counter.reachedTen, (model, count) -> model.message = "Ten!"); }
- * ... render: UiStack.of(counter.of(model.apples), counter.of(model.pears))
+ * // in the page's render: created where it is used, mounted twice, listened to next to it
+ * var counter = new Counter();
+ * on(counter.reachedTen, count -> model.message = "Ten!");
+ * return UiStack.of(counter.of(model.apples), counter.of(model.pears));
  * }</pre>
  *
  * <p><b>Ids</b>: the mount's place in the parent's model is the component's id
@@ -92,14 +92,27 @@ public abstract class SuiComponent<M> extends SuiStatefulPart<M> {
         return parent;
     }
 
-    private UiNode mount(Mount parent, String path, M part) {
+    /** Mounts this component as the content of dialog {@code name}, with the model it was opened with. */
+    final UiNode mountInDialog(Mount parent, String name, Object model) {
+        adopt();
+        Mount mount = new Mount(this, model, name, parent);
+        UiNode root = renderAt(mount);
+        parent.childMounted(root, mount.prefix);
+        return root;
+    }
+
+    private void adopt() {
         SuiView<?> page = RENDERING.get();
         if (page() == null) {
             becomePage(page);
         } else if (page() != page) {
             throw new IllegalStateException(getClass().getSimpleName() + " belongs to another page — "
-                    + "make components fields of the view that mounts them");
+                    + "create components in the render that mounts them");
         }
+    }
+
+    private UiNode mount(Mount parent, String path, M part) {
+        adopt();
         Mount mount = new Mount(this, part, parent.id(path), parent);
         UiNode root = renderAt(mount);
         parent.childMounted(root, mount.prefix);

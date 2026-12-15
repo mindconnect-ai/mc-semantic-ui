@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 /**
  * Something in the application that pages show and others change — declared
  * once as a constant, {@code static final Topic CUSTOMERS = Topic.of("customers")},
- * listened to by a page or component with {@code on(CUSTOMERS, model -> …)} and
+ * listened to by a page or component with {@code on(CUSTOMERS, () -> …)} in its render and
  * announced from anywhere with {@code views.publish(CUSTOMERS)}. It carries no
  * data: whoever listens loads what it shows anew. Its name is matched exactly
  * and travels in the push trigger's address, so it is letters, digits and

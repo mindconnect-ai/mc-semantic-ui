@@ -4,6 +4,7 @@ import ai.mindconnect.ui.endpoint.UiRequest;
 import ai.mindconnect.ui.model.UiAction;
 import ai.mindconnect.ui.model.UiField;
 import ai.mindconnect.ui.model.UiForm;
+import ai.mindconnect.ui.model.UiDialog;
 import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiPage;
 import ai.mindconnect.ui.model.UiPatch;
@@ -36,12 +37,9 @@ class PushViewTest {
     }
 
     public static class NotesComponent extends SuiComponent<Notes> {
-        NotesComponent() {
-            on(NOTES, notes -> notes.heard++);
-        }
-
         @Override
         protected UiNode render(Notes notes) {
+            on(NOTES, () -> notes.heard++);
             return UiText.of("Notes heard " + notes.heard);
         }
     }
@@ -56,18 +54,14 @@ class PushViewTest {
         public static class Model {
             TableState items = new TableState();
             TablePage<Item> rows;
-            boolean dialogOpen;
             int pricesHeard;
             Notes notes;
         }
 
         private final Map<String, Item> items;
-        private final NotesComponent notes = new NotesComponent();
 
         StockView(Map<String, Item> items) {
             this.items = items;
-            on(ITEMS, this::load);
-            on(PRICES, model -> model.pricesHeard++);
         }
 
         @Override
@@ -83,12 +77,14 @@ class PushViewTest {
 
         @Override
         protected UiNode render(Model model) {
-            dialog("Note", model.dialogOpen
-                    ? UiForm.of("note-form", null).field(UiField.text("note", "Note", "").asEditable()) : null);
+            on(ITEMS, () -> load(model));
+            on(PRICES, () -> model.pricesHeard++);
+            var notes = new NotesComponent();
+            UiDialog note = dialog("Note", UiForm.of("note-form", null).field(UiField.text("note", "Note", "").asEditable()));
             return UiStack.of(
                     table(TableRowEditViewTest.ITEM_TABLE, model.items, model.rows, () -> load(model), (row, v) -> { }),
                     UiText.of("prices", "Prices heard " + model.pricesHeard),
-                    on(UiAction.secondary("Note")).click(e -> model.dialogOpen = true),
+                    on(UiAction.secondary("Note")).click(e -> openDialog(note)),
                     on(UiAction.secondary("Notes")).click(e -> model.notes = model.notes == null ? new Notes() : null),
                     notes.of(model.notes));
         }
@@ -101,8 +97,6 @@ class PushViewTest {
             Notes notes;
         }
 
-        private final NotesComponent notes = new NotesComponent();
-
         @Override
         protected Model initialModel(RouteParams params) {
             return new Model();
@@ -110,6 +104,7 @@ class PushViewTest {
 
         @Override
         protected UiNode render(Model model) {
+            var notes = new NotesComponent();
             return UiStack.of(
                     UiText.of("Quiet"),
                     on(UiAction.secondary("Notes")).click(e -> model.notes = model.notes == null ? new Notes() : null),

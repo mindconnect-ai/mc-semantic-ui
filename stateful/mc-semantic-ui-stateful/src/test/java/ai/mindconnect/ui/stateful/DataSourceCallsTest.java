@@ -1,6 +1,7 @@
 package ai.mindconnect.ui.stateful;
 
 import ai.mindconnect.ui.model.UiAction;
+import ai.mindconnect.ui.model.UiDialog;
 import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiStack;
 import ai.mindconnect.ui.model.UiText;
@@ -60,7 +61,6 @@ class DataSourceCallsTest {
 
         StoredRowsView(CountingSource source) {
             this.source = source;
-            on(ITEMS, this::load);
         }
 
         @Override
@@ -76,6 +76,7 @@ class DataSourceCallsTest {
 
         @Override
         protected UiNode render(Model model) {
+            on(ITEMS, () -> load(model));
             return UiStack.of(
                     UiText.of("clicks", "Clicks " + model.clicks),
                     on(UiAction.secondary("+1")).click(e -> model.clicks++),
@@ -96,8 +97,6 @@ class DataSourceCallsTest {
 
         TransientRowsView(CountingSource source) {
             this.source = source;
-            // Nothing to load here: beforeRender reads the rows for every render.
-            on(ITEMS, model -> { });
         }
 
         @Override
@@ -112,6 +111,8 @@ class DataSourceCallsTest {
 
         @Override
         protected UiNode render(Model model) {
+            // Nothing to load here: beforeRender reads the rows for every render.
+            on(ITEMS, () -> { });
             return UiStack.of(
                     UiText.of("clicks", "Clicks " + model.clicks),
                     on(UiAction.secondary("+1")).click(e -> model.clicks++),

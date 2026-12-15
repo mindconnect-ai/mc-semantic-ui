@@ -3,6 +3,7 @@ package ai.mindconnect.ui.stateful;
 import ai.mindconnect.ui.endpoint.UiRouter;
 import ai.mindconnect.ui.endpoint.jdk.UiHttpServer;
 import ai.mindconnect.ui.model.UiAction;
+import ai.mindconnect.ui.model.UiDialog;
 import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiStack;
 import ai.mindconnect.ui.model.UiText;
@@ -47,7 +48,6 @@ class SuiViewWebTest {
     @SuiRoute("/edit")
     public static class EditView extends SuiView<EditView.Model> {
         public static class Model {
-            Draft editing;
             int saves;
         }
 
@@ -64,15 +64,6 @@ class SuiViewWebTest {
             }
         }
 
-        private final Editor editor = new Editor();
-
-        public EditView() {
-            on(editor.saved, (model, draft) -> {
-                model.saves++;
-                model.editing = null;
-            });
-        }
-
         @Override
         protected Model initialModel(RouteParams params) {
             return new Model();
@@ -80,10 +71,15 @@ class SuiViewWebTest {
 
         @Override
         protected UiNode render(Model model) {
+            var editor = new Editor();
+            on(editor.saved, draft -> {
+                model.saves++;
+                closeDialog(editor);
+            });
             return UiStack.of(
                     UiText.of("Saved " + model.saves + " times"),
-                    on(UiAction.secondary("Edit")).click(e -> model.editing = new Draft()),
-                    on(dialog("Edit", editor.of(model.editing))).close(e -> model.editing = null));
+                    on(UiAction.secondary("Edit")).click(e -> openDialog(editor, new Draft())),
+                    dialog("Edit", editor));
         }
     }
 
@@ -340,10 +336,10 @@ class SuiViewWebTest {
         var tab = new Tab(location);
         tab.open("/edit");
         tab.click("edit-action");
-        HttpResponse<String> first = tab.send(json(tab.event("editing-dialog", "close")));
+        HttpResponse<String> first = tab.send(json(tab.event("edit-dialog", "close")));
         assertThat(json(first).at("/patches/0/op").asText()).isEqualTo("REMOVE");
         for (int i = 0; i < 2; i++) {
-            HttpResponse<String> again = tab.send(json(tab.event("editing-dialog", "close")));
+            HttpResponse<String> again = tab.send(json(tab.event("edit-dialog", "close")));
             assertThat(again.statusCode()).isEqualTo(200);
             assertThat(json(again).get("patches")).isEmpty();
             assertThat(json(again).path("toasts")).isEmpty();
@@ -356,8 +352,8 @@ class SuiViewWebTest {
         var tab = new Tab(location);
         tab.open("/edit");
         tab.click("edit-action");
-        assertThat(tab.click("editing.save-action").body()).contains("Saved 1 times");
-        HttpResponse<String> again = tab.click("editing.save-action");
+        assertThat(tab.click("edit.save-action").body()).contains("Saved 1 times");
+        HttpResponse<String> again = tab.click("edit.save-action");
         assertThat(again.statusCode()).isEqualTo(200);
         assertThat(json(again).get("patches")).isEmpty();
         assertThat(json(again).path("toasts")).isEmpty();

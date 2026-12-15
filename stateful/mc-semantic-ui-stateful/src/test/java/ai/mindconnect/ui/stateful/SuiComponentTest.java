@@ -3,6 +3,7 @@ package ai.mindconnect.ui.stateful;
 import ai.mindconnect.ui.model.UiAction;
 import ai.mindconnect.ui.model.UiField;
 import ai.mindconnect.ui.model.UiForm;
+import ai.mindconnect.ui.model.UiDialog;
 import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiPatch;
 import ai.mindconnect.ui.model.UiStack;
@@ -83,14 +84,10 @@ class SuiComponentTest {
             int total;
         }
 
-        private final Tally tally = new Tally();
-
-        Pair() {
-            on(tally.changed, (model, count) -> model.total++);
-        }
-
         @Override
         protected UiNode render(Model model) {
+            var tally = new Tally();
+            on(tally.changed, count -> model.total++);
             return UiStack.of(UiText.of("total", "Total " + model.total), tally.of(model.left), tally.of(model.right));
         }
     }
@@ -98,15 +95,17 @@ class SuiComponentTest {
     /** A button and the dialog it opens. */
     public static class Details extends SuiComponent<Details.Model> {
         public static class Model {
-            boolean open;
+            int opened;
         }
 
         @Override
         protected UiNode render(Model model) {
-            dialog("Details", model.open
-                    ? UiStack.of(UiText.of("More."), on(UiAction.secondary("Close")).click(e -> model.open = false))
-                    : null);
-            return on(UiAction.secondary("Details")).click(e -> model.open = true);
+            UiDialog details = dialog("Details",
+                    UiStack.of(UiText.of("More."), on(UiAction.secondary("Close")).click(e -> closeDialog())));
+            return on(UiAction.secondary("Details")).click(e -> {
+                model.opened++;
+                openDialog(details);
+            });
         }
     }
 
@@ -121,17 +120,6 @@ class SuiComponentTest {
             Details.Model details = new Details.Model();
             Map<String, Tally.Model> lines = new LinkedHashMap<>();
             int nextLine = 1;
-            Tally.Model editing;
-        }
-
-        private final Tally tally = new Tally();
-        private final Tally line = new Tally(true);
-        private final Pair pair = new Pair();
-        private final Details details = new Details();
-
-        ComponentsView() {
-            on(tally.changed, (model, count) -> model.changes++);
-            on(line.removed, (model, removed) -> model.lines.values().remove(removed));
         }
 
         @Override
@@ -145,9 +133,17 @@ class SuiComponentTest {
 
         @Override
         protected UiNode render(Model model) {
+            var tally = new Tally();
+            var line = new Tally(true);
+            var pair = new Pair();
+            var details = new Details();
+            var editor = new Tally();
+            on(tally.changed, count -> model.changes++);
+            on(editor.changed, count -> model.changes++);
+            on(line.removed, removed -> model.lines.values().remove(removed));
             UiStack lines = UiStack.of("lines");
             model.lines.values().forEach(l -> lines.child(line.of(l)));
-            on(dialog("Edit", tally.of(model.editing))).close(e -> model.editing = null);
+            UiDialog edit = dialog("Edit", editor);
             return UiStack.of(
                     UiText.of("changes", "Changes " + model.changes),
                     tally.of(model.a),
@@ -155,7 +151,8 @@ class SuiComponentTest {
                     pair.of(model.pair),
                     pair.of(model.pair2),
                     details.of(model.details),
-                    on(UiAction.secondary("Edit")).click(e -> model.editing = new Tally.Model("E")),
+                    on(UiAction.secondary("Edit")).click(e -> openDialog(editor, new Tally.Model("E"))),
+                    edit,
                     on(UiAction.secondary("Add line")).click(e -> {
                         String key = String.valueOf(model.nextLine++);
                         model.lines.put(key, new Tally.Model("Line " + key));
@@ -352,7 +349,7 @@ class SuiComponentTest {
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void aDialogOfAMountedComponentIsNamedAfterTheMount_withoutContentThereIsNone(StateLocation location) {
+    void aDialogShowingAComponentIsNamedAfterItsTitle_andShowsNothingUntilOpened(StateLocation location) {
         var tab = new Tab(engine(location), "alice");
         var page = tab.open("/components").page();
         assertThat(page.getDialogs()).isNullOrEmpty();
@@ -360,16 +357,17 @@ class SuiComponentTest {
 
         assertThat(ops(tab.click("edit-action"))).singleElement().satisfies(op -> {
             assertThat(op.getOp()).isEqualTo(UiPatch.Op.APPEND);
-            assertThat(op.getNode().getId()).isEqualTo("editing-dialog");
-            assertThat(idsOf(op.getNode())).contains("editing", "editing.count", "editing.plus-1-action");
+            assertThat(op.getNode().getId()).isEqualTo("edit-dialog");
+            assertThat(idsOf(op.getNode())).contains("edit", "edit.count", "edit.plus-1-action");
         });
-        // The dialog's tally is the view's tally: its event reaches the view.
-        assertThat(ops(tab.click("editing.plus-1-action"))).extracting(UiPatch.Operation::getTargetId)
-                .containsExactlyInAnyOrder("editing.count", "changes");
-        assertThat(ops(tab.event("editing-dialog", "close", null, Map.of(), SuiViewEngine.ToastDelivery.INLINE)))
+        // The dialog's tally tells the view, which listens where it created it.
+        assertThat(ops(tab.click("edit.plus-1-action"))).extracting(UiPatch.Operation::getTargetId)
+                .containsExactlyInAnyOrder("edit.count", "changes");
+        // The × closes it by itself.
+        assertThat(ops(tab.event("edit-dialog", "close", null, Map.of(), SuiViewEngine.ToastDelivery.INLINE)))
                 .singleElement().satisfies(op -> {
                     assertThat(op.getOp()).isEqualTo(UiPatch.Op.REMOVE);
-                    assertThat(op.getTargetId()).isEqualTo("editing-dialog");
+                    assertThat(op.getTargetId()).isEqualTo("edit-dialog");
                 });
     }
 

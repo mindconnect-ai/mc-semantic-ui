@@ -47,7 +47,6 @@ class SuiViewEngineTest {
         public static class Model {
             int count;          // package-private on purpose: the natural way to write a model class
             String note = "";
-            boolean dialogOpen;
         }
 
         @Override
@@ -60,7 +59,7 @@ class SuiViewEngineTest {
         @Override
         protected UiNode render(Model model) {
             title("Counter " + model.count);
-            dialog("Dialog", model.dialogOpen ? UiText.of("dlg-body", "count is " + model.count) : null);
+            UiDialog dialog = dialog("Dialog", UiText.of("dlg-body", "count is " + model.count));
             UiForm form = UiForm.of("note-form", null)
                     .field(UiField.text("note", "Note", model.note).asEditable())
                     .action(on(UiAction.primary("Save")).click(e -> {
@@ -70,7 +69,7 @@ class SuiViewEngineTest {
             return UiStack.of(
                     UiText.of("count", "Clicked " + model.count + " times"),
                     on(UiAction.primary("+1")).click(e -> model.count++),
-                    on(UiAction.secondary("Dialog")).click(e -> model.dialogOpen = !model.dialogOpen),
+                    on(UiAction.secondary("Dialog")).click(e -> openDialog(dialog)),
                     on(UiAction.secondary("Fail")).click(e -> { model.count = 999; throw new IllegalStateException("kaboom"); }),
                     on(UiAction.link("away", "Other")).click(e -> navigate(OtherView.class, Map.of("who", "bob"))),
                     on(UiAction.link("ext", "Docs")).click(e -> navigate("https://example.org/docs")),
@@ -314,7 +313,7 @@ class SuiViewEngineTest {
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void dialogsOpenAndCloseFromState(StateLocation location) {
+    void aDialogOpensFromAListener_andClosesWhenTheUserClosesIt(StateLocation location) {
         var tab = new Tab(engine(location), "alice");
         tab.open("/counter");
         List<UiPatch.Operation> open = ops(tab.click("dialog-action"));
@@ -324,7 +323,7 @@ class SuiViewEngineTest {
             assertThat(op.getNode()).isInstanceOf(UiDialog.class);
             assertThat(op.getNode().getId()).isEqualTo("dialog-dialog");
         });
-        List<UiPatch.Operation> close = ops(tab.click("dialog-action"));
+        List<UiPatch.Operation> close = ops(tab.event("dialog-dialog", "close", null, Map.of(), SuiViewEngine.ToastDelivery.INLINE));
         assertThat(close).singleElement().satisfies(op -> {
             assertThat(op.getOp()).isEqualTo(UiPatch.Op.REMOVE);
             assertThat(op.getTargetId()).isEqualTo("dialog-dialog");

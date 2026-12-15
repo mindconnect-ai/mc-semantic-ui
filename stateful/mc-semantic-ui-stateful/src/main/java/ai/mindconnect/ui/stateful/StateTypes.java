@@ -16,10 +16,16 @@ final class StateTypes {
 
     /** The resolved state type, or a helpful exception when it cannot be resolved. */
     static Type resolve(Class<?> viewClass) {
-        Class<?> c = viewClass;
+        return resolve(viewClass, SuiView.class);
+    }
+
+    /** The resolved {@code M} of {@code partClass extends base<M>}. */
+    static Type resolve(Class<?> partClass, Class<?> base) {
+        Class<?> viewClass = partClass;
+        Class<?> c = partClass;
         while (c != null && c != Object.class) {
             Type generic = c.getGenericSuperclass();
-            if (generic instanceof ParameterizedType p && p.getRawType() == SuiView.class) {
+            if (generic instanceof ParameterizedType p && p.getRawType() == base) {
                 Type arg = p.getActualTypeArguments()[0];
                 if (arg instanceof TypeVariable<?>) {
                     break;
@@ -29,6 +35,6 @@ final class StateTypes {
             c = c.getSuperclass();
         }
         throw new IllegalArgumentException(viewClass.getName()
-                + " must extend SuiView<S> with a concrete S so its state can be (de)serialised");
+                + " must extend " + base.getSimpleName() + "<M> with a concrete M so its model can be (de)serialised");
     }
 }

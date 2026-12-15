@@ -22,8 +22,6 @@ public class CounterPage extends SuiView<CounterPage.Model> {
         Counter.Model pears = new Counter.Model("Pears");
     }
 
-    private final Counter counter = new Counter();
-
     @Override
     protected Model initialModel(RouteParams params) {
         Model model = new Model();
@@ -34,6 +32,7 @@ public class CounterPage extends SuiView<CounterPage.Model> {
     @Override
     protected UiNode render(Model model) {
         title("Counter · stateful demo");
+        var counter = new Counter();
         return UiStack.of(
                 UiText.of("Clicked " + model.count + " time" + (model.count == 1 ? "" : "s")),
                 UiStack.of(
