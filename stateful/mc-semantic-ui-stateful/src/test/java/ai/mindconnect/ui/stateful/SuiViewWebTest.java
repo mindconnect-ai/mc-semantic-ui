@@ -2,6 +2,7 @@ package ai.mindconnect.ui.stateful;
 
 import ai.mindconnect.ui.endpoint.UiRouter;
 import ai.mindconnect.ui.endpoint.jdk.UiHttpServer;
+import ai.mindconnect.ui.model.UiAction;
 import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiStack;
 import ai.mindconnect.ui.model.UiText;
@@ -42,6 +43,50 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 class SuiViewWebTest {
 
     /** Collects what an upload brought: field, file name and content of each file. */
+    /** A page whose dialog holds a component, as the Spring demo's edit dialog does. */
+    @SuiRoute("/edit")
+    public static class EditView extends SuiView<EditView.Model> {
+        public static class Model {
+            Draft editing;
+            int saves;
+        }
+
+        public static class Draft {
+            String name = "draft";
+        }
+
+        public static class Editor extends SuiComponent<Draft> {
+            final Event<Draft> saved = event();
+
+            @Override
+            protected UiNode render(Draft draft) {
+                return UiStack.of(UiText.of(draft.name), on(UiAction.primary("Save")).click(e -> saved.fire(draft)));
+            }
+        }
+
+        private final Editor editor = new Editor();
+
+        public EditView() {
+            on(editor.saved, (model, draft) -> {
+                model.saves++;
+                model.editing = null;
+            });
+        }
+
+        @Override
+        protected Model initialModel(RouteParams params) {
+            return new Model();
+        }
+
+        @Override
+        protected UiNode render(Model model) {
+            return UiStack.of(
+                    UiText.of("Saved " + model.saves + " times"),
+                    on(UiAction.secondary("Edit")).click(e -> model.editing = new Draft()),
+                    on(dialog("Edit", editor.of(model.editing))).close(e -> model.editing = null));
+        }
+    }
+
     @SuiRoute("/upload")
     public static class UploadView extends SuiView<UploadView.Model> {
         public static class Model {
@@ -86,7 +131,8 @@ class SuiViewWebTest {
             var views = new SuiViewEndpoint(settings(location), store, new ObjectMapper().findAndRegisterModules())
                     .register(SuiViewEngineTest.CounterView::new)
                     .register(SuiViewEngineTest.OtherView::new)
-                    .register(UploadView::new);
+                    .register(UploadView::new)
+                    .register(EditView::new);
             servers.put(location, UiHttpServer.on(new UiRouter().add(views)).start());
         }
         server = servers.get(StateLocation.SERVER);
@@ -290,10 +336,42 @@ class SuiViewWebTest {
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void anUnboundEventIsABadRequest(StateLocation location) throws Exception {
+    void aDoubleClickOnTheBackdropClosesTheDialogOnce_theSecondCloseChangesNothing(StateLocation location) throws Exception {
+        var tab = new Tab(location);
+        tab.open("/edit");
+        tab.click("edit-action");
+        HttpResponse<String> first = tab.send(json(tab.event("editing-dialog", "close")));
+        assertThat(json(first).at("/patches/0/op").asText()).isEqualTo("REMOVE");
+        for (int i = 0; i < 2; i++) {
+            HttpResponse<String> again = tab.send(json(tab.event("editing-dialog", "close")));
+            assertThat(again.statusCode()).isEqualTo(200);
+            assertThat(json(again).get("patches")).isEmpty();
+            assertThat(json(again).path("toasts")).isEmpty();
+        }
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void aDoubleClickOnSaveSavesOnce_theButtonIsGoneForTheSecond(StateLocation location) throws Exception {
+        var tab = new Tab(location);
+        tab.open("/edit");
+        tab.click("edit-action");
+        assertThat(tab.click("editing.save-action").body()).contains("Saved 1 times");
+        HttpResponse<String> again = tab.click("editing.save-action");
+        assertThat(again.statusCode()).isEqualTo(200);
+        assertThat(json(again).get("patches")).isEmpty();
+        assertThat(json(again).path("toasts")).isEmpty();
+        assertThat(json(tab.click("edit-action")).toString()).contains("Saved 1 times");
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void anEventForAControlThePageNoLongerHasChangesNothing(StateLocation location) throws Exception {
         var tab = new Tab(location);
         tab.open("/counter");
-        assertThat(tab.click("nothing").statusCode()).isEqualTo(400);
+        HttpResponse<String> r = tab.click("nothing");
+        assertThat(r.statusCode()).isEqualTo(200);
+        assertThat(json(r).get("patches")).isEmpty();
     }
 
     @ParameterizedTest

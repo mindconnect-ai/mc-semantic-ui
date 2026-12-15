@@ -33,13 +33,6 @@ public class StatefulException extends RuntimeException {
         }
     }
 
-    /** The event names a node/event that the last render did not bind. Web: 400. */
-    public static class UnboundEvent extends StatefulException {
-        public UnboundEvent(String nodeId, String event) {
-            super("no handler bound for " + nodeId + "/" + event);
-        }
-    }
-
     /** No view answers to this route. Web: 404. */
     public static class UnknownRoute extends StatefulException {
         public UnknownRoute(String route) {

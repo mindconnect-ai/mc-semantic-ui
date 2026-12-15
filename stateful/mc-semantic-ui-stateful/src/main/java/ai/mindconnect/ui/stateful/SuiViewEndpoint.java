@@ -178,10 +178,6 @@ public final class SuiViewEndpoint implements UiEndpoints {
             // The state is intact, so this is said in a toast the client shows, not an error it does not read.
             return html ? UiResponse.navigate(backTo(request, reference))
                     : toast(UiToast.warn("Somebody else changed this page at the same time — please reload."));
-        } catch (StatefulException.UnboundEvent unbound) {
-            LOG.log(System.Logger.Level.WARNING, "{0}: {1}", instance, unbound.getMessage());
-            return html ? UiResponse.navigate(backTo(request, reference))
-                    : UiResponse.invalid("That control is no longer on the page.");
         } catch (StatefulException.HandlerFailed failed) {
             LOG.log(System.Logger.Level.ERROR, "view handler failed on " + instance, failed.getCause());
             if (html) return UiResponse.navigate(backTo(request, reference));

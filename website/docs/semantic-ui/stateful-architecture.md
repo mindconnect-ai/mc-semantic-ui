@@ -128,8 +128,9 @@ where the old page for the comparison comes from.
    input, runs `beforeRender` and renders. This is how the listener table for
    the click is rebuilt: handlers are never stored, so the only way to find
    the one for `editing.save-action/click` is to render the page the client
-   was looking at. No handler under that key means the control is gone, and
-   the answer says so.
+   was looking at. No handler under that key means the control is gone — a
+   second click on a dialog's backdrop or on a Save that closed it — and the
+   event changes nothing: the answer is the (empty) difference, not an error.
 4. **The old page.** The diff needs the page the client has. On the server
    it is the page JSON stored with the instance. In the client, render #1
    *is* that page, as long as the data did not change: its hash is compared

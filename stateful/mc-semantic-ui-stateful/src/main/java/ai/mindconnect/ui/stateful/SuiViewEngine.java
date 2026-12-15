@@ -328,9 +328,10 @@ public final class SuiViewEngine {
         boolean refresh = PAGE_NODE.equals(nodeId) && REFRESH_EVENT.equals(event);
         // A refresh brings the model up to date with the data behind it.
         if (handler == null && refresh) handler = e -> view.doRefresh(loaded.model);
-        if (handler == null) {
-            throw new StatefulException.UnboundEvent(nodeId, event);
-        }
+        // The control is gone — an event queued behind the one that removed it, a
+        // second click on a dialog's backdrop or on Save: nothing to do, and the
+        // answer is the (usually empty) difference, never an error.
+        if (handler == null) handler = e -> { };
         var uiEvent = new UiEvent(nodeId, event, rowId, payload, attachments, loaded.ctx.principal())
                 .withForms(view.forms());
         try {

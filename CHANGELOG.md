@@ -108,6 +108,9 @@ fresh empty one, so nothing has to be moved by hand at release time.
   has content, `on(dialog).close(e -> …)`; a dialog without a close
   listener cannot be closed by the user alone, so it never disagrees with the
   view's state (it used to vanish on the client and come back on reload).
+  A double click on the backdrop closes it once and shows nothing more: an
+  event for a control the page no longer has changes nothing (it was a 400
+  and an error toast).
 - **Stateful forms: rules apply to an edited row.**
   `TableBinding.editWith(form)` edits rows with a form's cross-field rules and
   validator (Bean Validation included); a rule reading a field that is not an

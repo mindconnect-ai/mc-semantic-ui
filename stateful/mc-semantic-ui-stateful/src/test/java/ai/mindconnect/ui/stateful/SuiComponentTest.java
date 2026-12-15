@@ -391,8 +391,8 @@ class SuiComponentTest {
             assertThat(op.getTargetId()).isEqualTo("lines.3.count");
             assertThat(op.getAttributes()).containsEntry("text", "Line 3 1");
         });
-        // The removed line left no listener behind.
-        assertThatThrownBy(() -> tab.click("lines.2.plus-1-action")).isInstanceOf(StatefulException.UnboundEvent.class);
+        // The removed line left no listener behind: a click on it changes nothing.
+        assertThat(ops(tab.click("lines.2.plus-1-action"))).isEmpty();
     }
 
     // ── where a part is found ──────────────────────────────────────────────

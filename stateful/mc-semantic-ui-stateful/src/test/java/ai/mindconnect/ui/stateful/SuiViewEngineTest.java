@@ -333,12 +333,13 @@ class SuiViewEngineTest {
 
     @ParameterizedTest
     @EnumSource(StateLocation.class)
-    void unboundEventsAreRefused(StateLocation location) {
+    void anEventForAControlThatIsGoneChangesNothing(StateLocation location) {
         var tab = new Tab(engine(location), "alice");
         tab.open("/counter");
-        assertThatThrownBy(() -> tab.click("nope")).isInstanceOf(StatefulException.UnboundEvent.class);
-        assertThatThrownBy(() -> tab.event("plus-1-action", "change", null, Map.of(), SuiViewEngine.ToastDelivery.INLINE))
-                .isInstanceOf(StatefulException.UnboundEvent.class);
+        assertThat(ops(tab.click("nope"))).isEmpty();
+        assertThat(ops(tab.event("plus-1-action", "change", null, Map.of(), SuiViewEngine.ToastDelivery.INLINE))).isEmpty();
+        assertThat(ops(tab.click("plus-1-action"))).singleElement()
+                .satisfies(op -> assertThat(op.getAttributes()).containsEntry("text", "Clicked 1 times"));
     }
 
     @ParameterizedTest
