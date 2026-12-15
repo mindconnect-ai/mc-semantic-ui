@@ -9,7 +9,6 @@ import ai.mindconnect.ui.model.UiStack;
 import ai.mindconnect.ui.model.UiText;
 import ai.mindconnect.ui.model.UiToast;
 import ai.mindconnect.ui.model.UiTrigger;
-import ai.mindconnect.ui.stateful.FormValues;
 import ai.mindconnect.ui.stateful.RouteParams;
 import ai.mindconnect.ui.stateful.SuiRoute;
 import ai.mindconnect.ui.stateful.SuiView;
@@ -24,11 +23,9 @@ import java.util.UUID;
 /**
  * Product admin: search, a sortable table that loads more rows on demand,
  * name, price and active edited in the row, a dialog for a new product or all
- * fields, delete with confirm. The model holds what the page shows — the
- * query, the rows, the product being edited —; the listeners change it and
- * load what it shows next. Compare with the shop demo's
- * {@code ProductController} + four page classes doing the same with one
- * endpoint per action.
+ * fields, delete with confirm. The model holds what the page shows; the
+ * listeners change it and load what it shows next. Compare with the shop
+ * demo's {@code ProductController} + four page classes.
  */
 @SuiRoute("/products")
 public class ProductsPage extends SuiView<ProductsPage.Model> {
@@ -41,7 +38,7 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
     static final TableBinding<Product> READ_ONLY_TABLE = productTable(false);
 
     private static TableBinding<Product> productTable(boolean editable) {
-        return TableBinding.of(p -> p.id().toString(),
+        return TableBinding.of(product -> product.id().toString(),
                 TableColumn.of("sku", "SKU", Product::sku).sortable(),
                 (editable ? TableColumn.editable(ProductEditor.NAME) : TableColumn.of("name", "Name", Product::name)).sortable(),
                 TableColumn.of("category", "Category", Product::category).sortable(),
@@ -65,12 +62,7 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
     public ProductsPage(ProductRepository products) {
         this.products = products;
         on(editor.saved, (model, product) -> {
-            if (product.id() != null && products.byId(product.id()).isEmpty()) {
-                toast(UiToast.warn("This product was deleted meanwhile."));
-            } else {
-                products.save(product.id() == null ? product.withId(UUID.randomUUID()) : product);
-                toast(UiToast.success(product.id() == null ? "Product created." : "Product saved."));
-            }
+            save(product.id() == null ? product.withId(UUID.randomUUID()) : product, product.id() == null);
             model.editing = null;
             reload(model);
         });
@@ -85,7 +77,6 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
         return model;
     }
 
-    /** Another tab saved a product, or the page is shown again. */
     @Override
     protected void refresh(Model model) {
         reload(model);
@@ -101,8 +92,6 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
         title("Products · stateful demo");
         subscribe(TOPIC);
         boolean spa = StatefulDemo.isSpa(context().request());
-        Product editing = model.editing;
-
         UiForm search = UiForm.of("search", null)
                 .field(UiField.text("q", "Search", model.query).asEditable().placeholder("name, sku or category"))
                 .action(on(UiAction.primary("Search")).click(e -> search(model, e.value("q", ""))))
@@ -114,7 +103,8 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
                         + "the server keeps the model and sends only what changed."),
                 search,
                 table(spa ? EDITABLE_TABLE : READ_ONLY_TABLE, model.table, model.products, () -> reload(model),
-                        (row, values) -> saveRow(row.id(), values))
+                        (row, values) -> products.byId(UUID.fromString(row.id())).ifPresent(product ->
+                                save(ProductEditor.PRODUCT_FORM.writeRecord(values, product), false)))
                         .title("Products (" + model.products.total() + ")")
                         .action(on(UiAction.primary("New product")).click(e -> model.editing =
                                 new Product(null, "", "", ProductRepository.CATEGORIES.get(0), BigDecimal.ZERO, true)))
@@ -125,8 +115,8 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
                             toast(gone ? UiToast.success("Product deleted.") : UiToast.warn("Already gone."));
                             reload(model);
                         })),
-                on(dialog(editing == null || editing.id() != null ? "Edit product" : "New product", editor.of(editing)))
-                        .close(e -> model.editing = null));
+                on(dialog(model.editing != null && model.editing.id() == null ? "New product" : "Edit product",
+                        editor.of(model.editing))).close(e -> model.editing = null));
     }
 
     private void search(Model model, String query) {
@@ -135,20 +125,16 @@ public class ProductsPage extends SuiView<ProductsPage.Model> {
         reload(model);
     }
 
-    private void saveRow(String rowId, FormValues values) {
-        products.byId(UUID.fromString(rowId)).ifPresentOrElse(
-                product -> {
-                    products.save(ProductEditor.PRODUCT_FORM.writeRecord(values, product));
-                    toast(UiToast.success("Product saved."));
-                },
-                () -> toast(UiToast.warn("This product was deleted meanwhile.")));
+    private void save(Product product, boolean isNew) {
+        if (!isNew && products.byId(product.id()).isEmpty()) {
+            toast(UiToast.warn("This product was deleted meanwhile."));
+            return;
+        }
+        products.save(product);
+        toast(UiToast.success(isNew ? "Product created." : "Product saved."));
     }
 
-    /**
-     * The demo runs SSR-first; a cookie switches it to the SPA. Switching to
-     * SSR needs a real reload, which only the SPA can do — so that link is an
-     * {@code INVOKE} of a client handler the bootstrap script registers.
-     */
+    /** SSR-first; a cookie switches to the SPA, and only the SPA can reload itself back to SSR. */
     private static UiNode modeBar(boolean spa) {
         return UiStack.of(
                 UiText.of("Mode: " + (spa ? "SPA (patches over fetch)" : "SSR (no JavaScript)")),
