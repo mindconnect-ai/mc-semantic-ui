@@ -57,10 +57,19 @@ class PushWebTest {
         if (server != null) server.close();
     }
 
-    /** One browser: its cookie jar and, in client mode, the packet the last answer left. */
+    /** One browser tab: the browser's cookie jar and, in client mode, the packet the last answer left. */
     private final class Browser {
-        final HttpClient http = HttpClient.newBuilder().cookieHandler(new CookieManager()).build();
+        final HttpClient http;
         String packet;
+
+        Browser() {
+            this(HttpClient.newBuilder().cookieHandler(new CookieManager()).build());
+        }
+
+        /** Another tab of the browser that holds {@code http}'s cookies. */
+        Browser(HttpClient http) {
+            this.http = http;
+        }
 
         JsonNode open(String route) throws Exception {
             var response = http.send(request(route).header("Accept", "application/json").build(),
@@ -85,7 +94,7 @@ class PushWebTest {
         Events listen(String url) throws Exception {
             var response = http.send(request(url).header("Accept", "text/event-stream").build(),
                     HttpResponse.BodyHandlers.ofInputStream());
-            var events = new Events(response.statusCode());
+            var events = new Events(response.statusCode(), new LinkedBlockingQueue<>(), response.body());
             if (response.statusCode() != 200) return events;
             streams.add(response.body());
             Thread.ofVirtual().start(() -> {
@@ -108,9 +117,11 @@ class PushWebTest {
         }
     }
 
-    record Events(int status, BlockingQueue<String> queue) {
-        Events(int status) {
-            this(status, new LinkedBlockingQueue<>());
+    record Events(int status, BlockingQueue<String> queue, InputStream body) {
+
+        /** Closes the stream, as a browser does when it leaves the page. */
+        void close() throws Exception {
+            body.close();
         }
 
         /** The next trigger's URL, skipping the "done" after it. */
@@ -170,6 +181,34 @@ class PushWebTest {
         views.publish(PushViewTest.ITEMS);
         assertThat(alice.post(stream.nextTrigger(mapper)).get("patches")).isEmpty();
         if (location == StateLocation.CLIENT) assertThat(store.size()).isZero();
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void onePersonsTwoTabs_oneLeavesForANewPage_bothPagesStillOpenAreSignalledEveryTime(StateLocation location) throws Exception {
+        start(location);
+        // One browser, one session: tab B and tab A share the cookie jar, each holds its own page.
+        var tabB = new Browser();
+        var tabA = new Browser(tabB.http);
+        Events streamB = tabB.listen(resumeUrl(tabB.open("/stock")));
+        Events streamA1 = tabA.listen(resumeUrl(tabA.open("/stock")));
+        awaitConnections(2);
+
+        views.publish(PushViewTest.ITEMS);
+        tabB.post(streamB.nextTrigger(mapper));
+        tabA.post(streamA1.nextTrigger(mapper));
+
+        // Tab A goes to the page again: a new instance with its own stream, and the old page's stream closes
+        // (the server notices at its next write to it).
+        Events streamA2 = tabA.listen(resumeUrl(tabA.open("/stock")));
+        awaitConnections(3);
+        streamA1.close();
+
+        for (int round = 0; round < 2; round++) {
+            views.publish(PushViewTest.ITEMS);
+            assertThat(tabB.post(streamB.nextTrigger(mapper)).has("patches")).as("B, round " + round).isTrue();
+            assertThat(tabA.post(streamA2.nextTrigger(mapper)).has("patches")).as("A2, round " + round).isTrue();
+        }
     }
 
     @ParameterizedTest

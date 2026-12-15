@@ -1010,8 +1010,9 @@ export class SuiEventBus {
      * target is on screen.
      */
     private canReceive(handle: StreamHandle, eventName: string): boolean {
-        // A trigger lands in no element: firing it is the bus's own business.
-        if (eventName === TRIGGER_EVENT) return true;
+        // A trigger and the done after it land in no element: they are the bus's own business.
+        // Kept waiting for a target a push channel never has, a done would hold up every event after it.
+        if (eventName === TRIGGER_EVENT || eventName === "done") return true;
         return this.findStreamTarget(handle.channelId) != null;
     }
 

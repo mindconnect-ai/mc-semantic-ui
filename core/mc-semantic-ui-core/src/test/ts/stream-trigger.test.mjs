@@ -2,7 +2,7 @@
  * A "trigger" stream event: the server tells the page to fire a trigger, and
  * the bus fires it through dispatch — so it goes out with the page's request
  * headers, waits its turn in the trigger queue, and its answer is applied like
- * a click's. No target element is needed for it. And a server-rendered page
+ * a click's. No target element is needed for it, nor for the done after it. And a server-rendered page
  * opens the streams it names in #sui-active-streams.
  *
  * The real SuiEventBus over the stub DOM (support/mini-dom.mjs), a fetcher
@@ -100,6 +100,25 @@ describe("trigger stream event", () => {
         await settle();
         assert.equal(applied.length, 1);
         assert.equal(applied[0].patches[0].targetId, "t");
+    });
+
+    test("a second trigger after the stream's done is fired too: done needs no target element either", async () => {
+        const { bus, streams, posts } = screen();
+        bus.applyPage({
+            type: "page", node: { type: "text", id: "t" },
+            activeStreams: [{ channelId: "sui-push-abc", resumeUrl: "/sui/s/abc/push" }],
+        });
+        await settle();
+        // What the server's push broker writes per signal: the trigger, then done.
+        streams[0].write(frame(refresh) + "event: done\ndata: \n\n");
+        await settle();
+        assert.equal(posts.length, 1);
+        posts[0].answer({ patches: [] });
+        await settle();
+
+        streams[0].write(frame(refresh) + "event: done\ndata: \n\n");
+        await settle();
+        assert.equal(posts.length, 2, "the second signal is fired, not queued behind the first done");
     });
 
     test("waits behind a trigger the user fired, when the page carries request headers", async () => {

@@ -222,6 +222,13 @@ fresh empty one, so nothing has to be moved by hand at release time.
 
 ### Fixed
 
+- **A push stream hears every signal, not only the first.** The `done` sent
+  after each trigger waited for a target element a push channel never has,
+  and every later trigger queued behind it: a page got one push and then no
+  more.
+- **Opening a stateful page runs its topic listeners no more.** Without script
+  the redirect to `?_v=…` counted as the page shown again; only a real reload
+  runs them now.
 - **A patch to a table row redraws that row only.** It used to redraw the
   whole table, which reset what the user had typed into a row being edited
   (bar the focused field) whenever another row changed or rows were loaded.
