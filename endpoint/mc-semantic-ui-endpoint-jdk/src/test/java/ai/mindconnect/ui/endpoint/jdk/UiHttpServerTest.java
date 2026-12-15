@@ -35,11 +35,15 @@ class UiHttpServerTest {
     static final UiRoute DELETE = UiRoute.delete("/agents/{name}");
     static final UiRoute EXPORT = UiRoute.get("/export").download();
     static final UiRoute IMPORT = UiRoute.post("/import").upload();
+    static final UiRoute ATTACH = UiRoute.post("/attach").upload();
     static final UiRoute WATCH = UiRoute.post("/watch").streaming();
     static final UiRoute COUNT = UiRoute.post("/count");
     static final UiRoute BROKEN = UiRoute.get("/broken");
 
     record AgentForm(String name, int retries) {
+    }
+
+    record AttachOptions(boolean index, boolean silent, String note, String folder) {
     }
 
     private UiHttpServer server;
@@ -66,6 +70,12 @@ class UiHttpServerTest {
                         return UiResponse.patch(UiPatch.of().toast(UiToast.success(file.field() + "/" + file.name() + "="
                                 + new String(in.readAllBytes(), StandardCharsets.UTF_8) + " note=" + r.form().get("note"))));
                     }
+                })
+                .handle(ATTACH, r -> {
+                    var options = r.body(AttachOptions.class);
+                    return UiResponse.patch(UiPatch.of().toast(UiToast.success(r.uploads().get(0).name()
+                            + " index=" + options.index() + " silent=" + options.silent()
+                            + " note=" + options.note() + " folder=" + options.folder())));
                 })
                 .handle(UiRoute.get("/answer/{kind}"), r -> switch (r.path("kind")) {
                     case "text" -> UiResponse.text("# Hällo", "text/markdown");
@@ -208,6 +218,19 @@ class UiHttpServerTest {
         var response = send(to("/import").header("Content-Type", "multipart/form-data; boundary=XX")
                 .POST(HttpRequest.BodyPublishers.ofString(body)));
         assertTrue(response.body().contains("files/a.csv=x,y\\r\\nz note=hellö"), response.body());
+    }
+
+    /** What the UPLOAD behaviour sends for a trigger with a payload: the files, then the node's values as text. */
+    @Test
+    void readsTheValuesSentBesideAFileIntoTheBody() throws Exception {
+        String body = "--XX\r\nContent-Disposition: form-data; name=\"files\"; filename=\"a.csv\"\r\n"
+                + "Content-Type: text/csv\r\n\r\nx,y\r\n"
+                + "--XX\r\nContent-Disposition: form-data; name=\"index\"\r\n\r\ntrue\r\n"
+                + "--XX\r\nContent-Disposition: form-data; name=\"silent\"\r\n\r\nfalse\r\n"
+                + "--XX\r\nContent-Disposition: form-data; name=\"note\"\r\n\r\nQ3 report\r\n--XX--\r\n";
+        var response = send(to("/attach").header("Content-Type", "multipart/form-data; boundary=XX")
+                .POST(HttpRequest.BodyPublishers.ofString(body)));
+        assertTrue(response.body().contains("a.csv index=true silent=false note=Q3 report folder=null"), response.body());
     }
 
     @Test

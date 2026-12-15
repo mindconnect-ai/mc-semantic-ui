@@ -45,12 +45,16 @@ class UiEndpointRouterFunctionTest {
     static final UiRoute DELETE = UiRoute.delete("/agents/{name}");
     static final UiRoute EXPORT = UiRoute.get("/agents/export").download();
     static final UiRoute IMPORT = UiRoute.post("/agents/import").upload();
+    static final UiRoute ATTACH = UiRoute.post("/agents/attach").upload();
     static final UiRoute WATCH = UiRoute.post("/agents/watch").streaming();
     static final UiRoute COUNT = UiRoute.post("/count");
     static final UiRoute SECRET = UiRoute.get("/secret");
     static final UiRoute ANSWER = UiRoute.get("/answer/{kind}");
 
     record AgentForm(String name, int retries) {
+    }
+
+    record AttachOptions(boolean index, boolean silent, String note, String folder) {
     }
 
     private MockMvc mvc;
@@ -76,6 +80,12 @@ class UiEndpointRouterFunctionTest {
                                 file.name() + "=" + new String(in.readAllBytes(), StandardCharsets.UTF_8)
                                         + " note=" + r.form().get("note"))));
                     }
+                })
+                .handle(ATTACH, r -> {
+                    var options = r.body(AttachOptions.class);
+                    return UiResponse.patch(UiPatch.of().toast(UiToast.success(r.uploads().get(0).name()
+                            + " index=" + options.index() + " silent=" + options.silent()
+                            + " note=" + options.note() + " folder=" + options.folder())));
                 })
                 .handle(ANSWER, r -> switch (r.path("kind")) {
                     case "text" -> UiResponse.text("# Hällo", "text/markdown");
@@ -220,6 +230,16 @@ class UiEndpointRouterFunctionTest {
                         .file(new MockMultipartFile("files", "agents.csv", "text/csv", "x,y".getBytes()))
                         .param("note", "hello"))
                 .andExpect(jsonPath("$.toasts[0].message").value("agents.csv=x,y note=hello"));
+    }
+
+    /** What the UPLOAD behaviour sends for a trigger with a payload: the files, then the node's values as text. */
+    @Test
+    void readsTheValuesSentBesideAFileIntoTheBody() throws Exception {
+        mvc.perform(multipart("/agents/attach")
+                        .file(new MockMultipartFile("files", "agents.csv", "text/csv", "x,y".getBytes()))
+                        .param("index", "true").param("silent", "false").param("note", "Q3 report"))
+                .andExpect(jsonPath("$.toasts[0].message")
+                        .value("agents.csv index=true silent=false note=Q3 report folder=null"));
     }
 
     @Test

@@ -102,6 +102,14 @@ fresh empty one, so nothing has to be moved by hand at release time.
   answer too (`Cache-Control: public, …`); `cacheFor` stays private.
 - **Endpoints: `UiRequest.prefersHtml()`** says whether the caller would rather
   have a page as HTML than as JSON, by the weights of `Accept`.
+- **An upload sends form values along with the files.** An `UPLOAD` trigger
+  that names a payload node — `UiTrigger.upload(method, url, payloadNodeId)`,
+  or `route.triggerFrom(nodeId)` on an upload route — sends that node's values
+  as form fields beside the files: a checkbox as `true`/`false`, a list as one
+  field per entry, nothing for an empty field. Until now the payload of an
+  upload trigger was collected and dropped. An endpoint reads them with
+  `form()` or `body(type)`; an upload without a payload sends what it always
+  sent. The JavaFX client does the same for a trigger that names its payload.
 
 ### Fixed
 

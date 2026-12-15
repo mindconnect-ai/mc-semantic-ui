@@ -2241,6 +2241,12 @@ export class SuiEventBus {
      * source element's {@code data-sui-upload-name} (or its {@code name}),
      * falling back to {@code "files"}. Fired by a {@code UiUpload} drop zone
      * or a {@code FILE} field's change.
+     *
+     * <p>A trigger that names a {@code payload} node sends that node's values
+     * along as form fields beside the files, written the way a GET writes
+     * them into the query string ({@link flatPairs}): a checkbox is
+     * {@code true}/{@code false}, a list one field per entry, an empty value
+     * no field at all. Without a payload the request is the files alone.
      */
     private async uploadBehavior(ctx: BehaviorContext): Promise<void> {
         const files = ctx.files ?? [];
@@ -2251,6 +2257,11 @@ export class SuiEventBus {
             || "files";
         const form = new FormData();
         for (const file of files) form.append(name, file, file.name);
+        // The file input may sit inside the payload node: its own value is a
+        // fake path, and the name belongs to the files.
+        for (const [key, value] of flatPairs(ctx.payload ?? {})) {
+            if (key !== name) form.append(key, value);
+        }
         // Don't set Content-Type — the browser adds the multipart boundary.
         const method = ctx.method === "GET" ? "POST" : ctx.method;
         const res = await this.safeFetch(ctx.url, { method, body: form }, ctx);
@@ -2678,6 +2689,29 @@ function cssEscape(value: string): string {
 }
 
 /**
+ * A payload as name/text pairs — how it travels where there is no JSON: in a
+ * query string ({@link appendQuery}) and beside the files of an upload.
+ * {@code null}/{@code undefined} values are dropped, an array is one pair per
+ * entry, an object is JSON-stringified.
+ */
+function flatPairs(payload: Record<string, unknown>): [string, string][] {
+    const pairs: [string, string][] = [];
+    for (const [k, v] of Object.entries(payload)) {
+        if (v == null) continue;
+        if (Array.isArray(v)) {
+            for (const item of v) {
+                if (item != null) pairs.push([k, String(item)]);
+            }
+        } else if (typeof v === "object") {
+            pairs.push([k, JSON.stringify(v)]);
+        } else {
+            pairs.push([k, String(v)]);
+        }
+    }
+    return pairs;
+}
+
+/**
  * Folds a flat key/value payload into the given URL's query string. Used by
  * GET-bound actions (search forms, paging links) so the resolved URL is the
  * one the user sees in the address bar — reload-safe and bookmarkable.
@@ -2692,18 +2726,7 @@ function cssEscape(value: string): string {
  */
 function appendQuery(url: string, payload: Record<string, unknown>): string {
     const params = new URLSearchParams();
-    for (const [k, v] of Object.entries(payload)) {
-        if (v == null) continue;
-        if (Array.isArray(v)) {
-            for (const item of v) {
-                if (item != null) params.append(k, String(item));
-            }
-        } else if (typeof v === "object") {
-            params.append(k, JSON.stringify(v));
-        } else {
-            params.append(k, String(v));
-        }
-    }
+    for (const [k, v] of flatPairs(payload)) params.append(k, v);
     const qs = params.toString();
     if (!qs) return url;
     const sep = url.includes("?") ? "&" : "?";
