@@ -4,8 +4,6 @@ import ai.mindconnect.ui.model.UiField;
 import ai.mindconnect.ui.stateful.FormBinding;
 import ai.mindconnect.ui.stateful.FormBindingAccess;
 import ai.mindconnect.ui.stateful.FormField;
-import ai.mindconnect.ui.stateful.FormState;
-import ai.mindconnect.ui.stateful.UiEvent;
 import jakarta.validation.Constraint;
 import jakarta.validation.ConstraintValidator;
 import jakarta.validation.ConstraintValidatorContext;
@@ -123,18 +121,18 @@ class BeanValidationTest {
         return BeanValidation.of(VALIDATOR).bind(Offer.class, FormBinding.of(TITLE, CONTACT, QUANTITY, PRICE, DISCOUNT));
     }
 
-    private static UiEvent submitted(Object... nameValue) {
+    private static Map<String, Object> sent(Object... nameValue) {
         Map<String, Object> payload = new LinkedHashMap<>();
         for (int i = 0; i < nameValue.length; i += 2) payload.put((String) nameValue[i], nameValue[i + 1]);
-        return new UiEvent("save", "click", null, payload, List.of(), null);
+        return payload;
     }
 
     @Test
     void propertyConstraintsBecomeFieldMessages_onTheOneWaySubmitToo() {
         var form = offerForm();
-        var state = new FormState();
+        var state = FormBindingAccess.shown(form);
 
-        assertThat(form.submit(submitted("title", "", "contact", "not-an-address", "quantity", "120", "price", "", "discount", ""), state))
+        assertThat(form.submit(state.event(sent("title", "", "contact", "not-an-address", "quantity", "120", "price", "", "discount", ""))))
                 .isEmpty();
         assertThat(state.fieldError("title")).isEqualTo("must not be blank");
         assertThat(state.fieldError("contact")).isEqualTo("must be a well-formed email address");
@@ -144,8 +142,9 @@ class BeanValidationTest {
 
     @Test
     void anEmptyOptionalFieldPassesSizeAndEmail_butNotNotNull() {
-        var state = new FormState();
-        assertThat(offerForm().submit(submitted("title", "Ok", "contact", "", "quantity", "", "price", "", "discount", ""), state))
+        var form = offerForm();
+        var state = FormBindingAccess.shown(form);
+        assertThat(form.submit(state.event(sent("title", "Ok", "contact", "", "quantity", "", "price", "", "discount", ""))))
                 .isEmpty();
         assertThat(state.fieldError("contact")).isNull();
         assertThat(state.fieldError("quantity")).isEqualTo("must not be null");
@@ -156,9 +155,9 @@ class BeanValidationTest {
         record Code(@Size(min = 3) @jakarta.validation.constraints.Pattern(regexp = "[a-z]*") String code) { }
         var form = BeanValidation.of(VALIDATOR).bind(Code.class,
                 FormBinding.ofRecord(Code.class, FormField.text("code", "Code", Code::code)));
-        var state = new FormState();
+        var state = FormBindingAccess.shown(form);
 
-        assertThat(form.submit(submitted("code", "A"), state)).isEmpty();
+        assertThat(form.submit(state.event(sent("code", "A")))).isEmpty();
         assertThat(state.fieldError("code")).isEqualTo("must match \"[a-z]*\", size must be between 3 and 2147483647");
     }
 
@@ -166,9 +165,9 @@ class BeanValidationTest {
     void theFieldsOwnRuleSpeaksFirst_noSecondMessageForRequired() {
         var title = FormField.text("title", "Title", Offer::getTitle, Offer::setTitle).required("Give it a title.");
         var form = BeanValidation.of(VALIDATOR).bind(Offer.class, FormBinding.of(title));
-        var state = new FormState();
+        var state = FormBindingAccess.shown(form);
 
-        form.submit(submitted("title", ""), state);
+        form.submit(state.event(sent("title", "")));
         assertThat(state.fieldError("title")).isEqualTo("Give it a title.");
     }
 
@@ -177,22 +176,22 @@ class BeanValidationTest {
         var form = offerForm();
         var offer = new Offer();
         offer.setTitle("Old");
-        var state = form.stateOf(offer);
+        var state = FormBindingAccess.shown(form);
 
-        assertThat(form.writeBeanIfValid(submitted("title", "Chair", "contact", "", "quantity", "2", "price", "10", "discount", "12"),
-                state, offer)).isFalse();
+        assertThat(form.writeBeanIfValid(state.event(sent("title", "Chair", "contact", "", "quantity", "2", "price", "10", "discount", "12")),
+                offer)).isFalse();
         assertThat(state.fieldError("discount")).isEqualTo("Discount exceeds the price.");
         assertThat(offer.getTitle()).isEqualTo("Old");
         assertThat(offer.getPrice()).isNull();
 
-        assertThat(form.writeBeanIfValid(submitted("title", "Chair", "contact", "", "quantity", "2", "price", "0", "discount", "0"),
-                state, offer)).isFalse();
+        assertThat(form.writeBeanIfValid(state.event(sent("title", "Chair", "contact", "", "quantity", "2", "price", "0", "discount", "0")),
+                offer)).isFalse();
         assertThat(state.formError()).isEqualTo("An offer is not free.");
 
-        assertThat(form.writeBeanIfValid(submitted("title", "Chair", "contact", "", "quantity", "2", "price", "10", "discount", "2"),
-                state, offer)).isTrue();
+        assertThat(form.writeBeanIfValid(state.event(sent("title", "Chair", "contact", "", "quantity", "2", "price", "10", "discount", "2")),
+                offer)).isTrue();
         assertThat(offer.getTitle()).isEqualTo("Chair");
-        assertThat(state.hasErrors()).isFalse();
+        assertThat(state.keepsInput()).isFalse();
     }
 
     @Test
@@ -200,9 +199,9 @@ class BeanValidationTest {
         // Only the title is in the form; the bean's quantity is null and violates @NotNull: that one is reported, above the form.
         var form = BeanValidation.of(VALIDATOR).bind(Offer.class, FormBinding.of(TITLE));
         var offer = new Offer();
-        var state = new FormState();
+        var state = FormBindingAccess.shown(form);
 
-        assertThat(form.writeBeanIfValid(submitted("title", "Chair"), state, offer)).isFalse();
+        assertThat(form.writeBeanIfValid(state.event(sent("title", "Chair")), offer)).isFalse();
         assertThat(state.fieldError("title")).isNull();
         assertThat(state.formError()).isEqualTo("must not be null");
     }
@@ -214,13 +213,13 @@ class BeanValidationTest {
         var holder = FormField.text("holder", "Holder", Ticket::holder);
         var seats = FormField.integer("seats", "Seats", Ticket::seats).required();
         var form = BeanValidation.of(VALIDATOR).bind(Ticket.class, FormBinding.ofRecord(Ticket.class, holder, seats));
-        var state = new FormState();
+        var state = FormBindingAccess.shown(form);
 
-        assertThat(form.writeRecordIfValid(submitted("holder", "", "seats", "9"), state, null)).isEmpty();
+        assertThat(form.writeRecordIfValid(state.event(sent("holder", "", "seats", "9")), null)).isEmpty();
         assertThat(state.fieldError("holder")).isEqualTo("must not be blank");
         assertThat(state.fieldError("seats")).isEqualTo("must be less than or equal to 8");
 
-        assertThat(form.writeRecordIfValid(submitted("holder", "Ann", "seats", "2"), state, null)).contains(new Ticket("Ann", 2));
+        assertThat(form.writeRecordIfValid(state.event(sent("holder", "Ann", "seats", "2")), null)).contains(new Ticket("Ann", 2));
     }
 
     @Test
@@ -229,14 +228,14 @@ class BeanValidationTest {
         var form = BeanValidation.of(VALIDATOR).bind(Offer.class, FormBinding.of(TITLE, CONTACT, QUANTITY, PRICE));
         var own = BeanValidation.of(VALIDATOR).bind(Offer.class, FormBinding.of(ownMin));
 
-        List<UiField> fields = FormBindingAccess.fields(form, form.stateOf(null));
+        List<UiField> fields = FormBindingAccess.fields(form);
         assertThat(fields.get(0).isRequired()).isTrue();
         assertThat(fields.get(1).isRequired()).isFalse();
         assertThat(fields.get(2).isRequired()).isTrue();
         assertThat(fields.get(2).getMin()).isEqualTo("1");
         assertThat(fields.get(2).getMax()).isEqualTo("99");
         assertThat(fields.get(3).getMax()).isEqualTo("10000");
-        assertThat(FormBindingAccess.fields(own, own.stateOf(null)).get(0).getMin()).isEqualTo("5");
+        assertThat(FormBindingAccess.fields(own).get(0).getMin()).isEqualTo("5");
     }
 
     @Test
@@ -263,9 +262,9 @@ class BeanValidationTest {
         var lenient = BeanValidation.of(VALIDATOR).bind(Grouped.class, FormBinding.of(name));
         var strict = BeanValidation.of(VALIDATOR, Strict.class).bind(Grouped.class, FormBinding.of(name));
 
-        assertThat(lenient.submit(submitted("name", ""), new FormState())).isPresent();
-        assertThat(strict.submit(submitted("name", ""), new FormState())).isEmpty();
-        assertThat(FormBindingAccess.fields(strict, new FormState()).get(0).isRequired()).isTrue();
+        assertThat(lenient.submit(FormBindingAccess.shown(lenient).event(sent("name", "")))).isPresent();
+        assertThat(strict.submit(FormBindingAccess.shown(strict).event(sent("name", "")))).isEmpty();
+        assertThat(FormBindingAccess.fields(strict).get(0).isRequired()).isTrue();
     }
 
     @Test

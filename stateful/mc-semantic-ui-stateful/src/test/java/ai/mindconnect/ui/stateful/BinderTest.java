@@ -31,7 +31,7 @@ class BinderTest {
         }
 
         @Override
-        protected Object initialState(RouteParams params) {
+        protected Object initialModel(RouteParams params) {
             return new Object();
         }
 
@@ -94,10 +94,11 @@ class BinderTest {
     }
 
     @Test
-    void aHeadingHasNoIdAndCannotBeBound() {
-        assertThatThrownBy(() -> render(v -> v.bindTo(UiMenuItem.heading("Edit")).click(NOTHING)))
-                .isInstanceOf(IllegalStateException.class)
-                .hasMessageContaining("needs an id");
+    void aNodeWithoutAnIdGetsOneFromItsLabelAndKind() {
+        UiMenuItem heading = UiMenuItem.heading("Edit");
+        SuiView.Rendered r = render(v -> UiStack.of("root").child(UiAction.menu("more", "More", v.bindTo(heading).click(NOTHING))));
+        assertThat(heading.getId()).startsWith("edit-");
+        assertThat(r.handler(heading.getId(), "click")).isNotNull();
     }
 
     @Test

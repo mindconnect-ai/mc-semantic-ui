@@ -36,10 +36,17 @@ public final class Binder<N extends UiNode> {
      * Which node's form values travel with the event. By default the client
      * sends the enclosing {@code UiForm}; name another node to send its
      * values instead, or to send a form's values from a button outside it.
-     * In a component, name it with {@code id(...)}.
+     * The id is the node's own, as this part spells it; in a component it
+     * gets the prefix like every other id.
      */
     public Binder<N> payload(String payloadNodeId) {
-        this.payloadNodeId = payloadNodeId;
+        this.payloadNodeId = part.pageWideId(payloadNodeId);
+        return this;
+    }
+
+    /** {@link #payload} with an id that is page-wide already. */
+    Binder<N> payloadOf(String pageWideNodeId) {
+        this.payloadNodeId = pageWideNodeId;
         return this;
     }
 

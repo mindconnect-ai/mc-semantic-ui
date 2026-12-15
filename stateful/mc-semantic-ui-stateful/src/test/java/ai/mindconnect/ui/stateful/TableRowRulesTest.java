@@ -36,7 +36,12 @@ class TableRowRulesTest {
             TableColumn.editable(FROM), TableColumn.editable(TO)).editWith(SLOT_FORM);
 
     @SuiRoute("/slots")
-    public static class SlotsView extends SuiView<TableState> {
+    public static class SlotsView extends SuiView<SlotsView.Model> {
+        public static class Model {
+            TableState table = new TableState();
+            transient TablePage<Slot> slots;
+        }
+
         private final Map<String, Slot> slots;
 
         SlotsView(Map<String, Slot> slots) {
@@ -44,17 +49,20 @@ class TableRowRulesTest {
         }
 
         @Override
-        protected TableState initialState(RouteParams params) {
-            return new TableState();
+        protected Model initialModel(RouteParams params) {
+            return new Model();
         }
 
         @Override
-        protected UiNode render(TableState s) {
-            return table("slots", SLOT_TABLE, s,
-                    (offset, limit, sort) -> new TableDataSource.Page<>(List.copyOf(slots.values()), slots.size()))
-                    .onRowSave((rowId, values) -> SLOT_FORM.writeRecordIfValid(values, s.rowForm(), slots.get(rowId))
-                            .ifPresent(slot -> slots.put(rowId, slot)))
-                    .node();
+        protected void beforeRender(Model model) {
+            model.slots = new TablePage<>(List.copyOf(slots.values()), slots.size());
+        }
+
+        @Override
+        protected UiNode render(Model model) {
+            return table(SLOT_TABLE, model.table, model.slots, null,
+                    (row, values) -> SLOT_FORM.writeRecordIfValid(values, row, slots.get(row.id()))
+                            .ifPresent(slot -> slots.put(row.id(), slot)));
         }
     }
 
@@ -72,7 +80,7 @@ class TableRowRulesTest {
         engine.register(() -> new SlotsView(slots));
         var tab = new Tab(engine, "alice");
         tab.open("/slots");
-        tab.event("slots-edit", "click", "s1", Map.of(), SuiViewEngine.ToastDelivery.INLINE);
+        tab.event("table-edit", "click", "s1", Map.of(), SuiViewEngine.ToastDelivery.INLINE);
 
         var backwards = save(tab, "10", "9");
         assertThat(cell(backwards, "to")).containsEntry("validationError", "Ends before it starts.");
@@ -87,8 +95,8 @@ class TableRowRulesTest {
     }
 
     private static List<UiPatch.Operation> save(Tab tab, String from, String to) {
-        return ((SuiViewEngine.PatchResponse) tab.event("slots-save", "click", null,
-                Map.of("slots.from", from, "slots.to", to), SuiViewEngine.ToastDelivery.INLINE)).patch().getPatches();
+        return ((SuiViewEngine.PatchResponse) tab.event("table-save", "click", null,
+                Map.of("table.from", from, "table.to", to), SuiViewEngine.ToastDelivery.INLINE)).patch().getPatches();
     }
 
     @Test
@@ -101,7 +109,7 @@ class TableRowRulesTest {
     @Test
     void outsideARowARuleReadingAMissingFieldIsStillABug() {
         var form = FormBinding.of(FROM).check(v -> v.get(TO) > 0, "x");
-        assertThatThrownBy(() -> form.submit(new UiEvent("save", "click", null, Map.of("from", "1"), List.of(), null), new FormState()))
+        assertThatThrownBy(() -> form.submit(new UiEvent("save", "click", null, Map.of("from", "1"), List.of(), null)))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("\"to\" is not a field");
     }
 }

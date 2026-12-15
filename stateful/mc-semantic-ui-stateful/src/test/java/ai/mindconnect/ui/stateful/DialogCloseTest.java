@@ -32,32 +32,30 @@ import static org.assertj.core.api.Assertions.assertThat;
 class DialogCloseTest {
 
     @SuiRoute("/dialogs")
-    public static class DialogsView extends SuiView<DialogsView.State> {
-        public static class State {
+    public static class DialogsView extends SuiView<DialogsView.Model> {
+        public static class Model {
             public boolean editing = true;
             public boolean notice = true;
             public int closes;
         }
 
         @Override
-        protected State initialState(RouteParams params) {
-            return new State();
+        protected Model initialModel(RouteParams params) {
+            return new Model();
         }
 
         @Override
-        protected UiNode render(State s) {
-            if (s.editing) {
-                dialog(on(UiDialog.withId("edit", "Edit", UiText.of("edit-body", "editing"))).close(e -> {
-                    s.editing = false;
-                    s.closes++;
-                }));
-            }
+        protected UiNode render(Model model) {
+            on(dialog("Edit", model.editing ? UiText.of("editing") : null)).close(e -> {
+                model.editing = false;
+                model.closes++;
+            });
             // No close listener: the user cannot close this one on their own.
-            if (s.notice) dialog(UiDialog.withId("notice", "Notice", UiText.of("notice-body", "read me")));
-            return UiStack.of("page")
-                    .child(UiText.of("closes", "closed " + s.closes))
-                    .child(on(UiAction.secondary("open", "Edit")).click(e -> s.editing = true))
-                    .child(on(UiAction.secondary("dismiss", "Dismiss")).click(e -> s.notice = false));
+            dialog("Notice", model.notice ? UiText.of("read me") : null);
+            return UiStack.of(
+                    UiText.of("closes", "closed " + model.closes),
+                    on(UiAction.secondary("Edit")).click(e -> model.editing = true),
+                    on(UiAction.secondary("Dismiss")).click(e -> model.notice = false));
         }
     }
 
@@ -79,7 +77,7 @@ class DialogCloseTest {
     @EnumSource(StateLocation.class)
     void everyDeclaredDialogCarriesACloseTrigger(StateLocation location) {
         UiPage page = opened(location).open("/dialogs").page();
-        assertThat(page.getDialogs()).extracting(UiDialog::getId).containsExactly("edit", "notice");
+        assertThat(page.getDialogs()).extracting(UiDialog::getId).containsExactly("edit-dialog", "notice-dialog");
         assertThat(page.getDialogs()).allSatisfy(d -> {
             assertThat(d.getOnClose().getUrl()).endsWith("/" + d.getId() + "/close");
             assertThat(d.getCloseHref()).isNull();
@@ -91,17 +89,17 @@ class DialogCloseTest {
     void closingADialogReachesTheView_itCanBeOpenedAgain(StateLocation location) {
         var tab = opened(location);
 
-        var closed = event(tab, "edit", "close");
+        var closed = event(tab, "edit-dialog", "close");
         assertThat(closed).anySatisfy(op -> {
             assertThat(op.getOp()).isEqualTo(UiPatch.Op.REMOVE);
-            assertThat(op.getTargetId()).isEqualTo("edit");
+            assertThat(op.getTargetId()).isEqualTo("edit-dialog");
         });
         assertThat(closed).anySatisfy(op -> assertThat(op.getAttributes()).containsEntry("text", "closed 1"));
 
-        var reopened = event(tab, "open", "click");
+        var reopened = event(tab, "edit-action", "click");
         assertThat(reopened).anySatisfy(op -> {
             assertThat(op.getOp()).isEqualTo(UiPatch.Op.APPEND);
-            assertThat(op.getNode().getId()).isEqualTo("edit");
+            assertThat(op.getNode().getId()).isEqualTo("edit-dialog");
         });
     }
 
@@ -110,8 +108,12 @@ class DialogCloseTest {
     void aDialogWithoutCloseListenerStaysOpenWhenTheUserClosesIt(StateLocation location) {
         var tab = opened(location);
 
-        assertThat(event(tab, "notice", "close")).isEmpty();
-        assertThat(tab.open("/dialogs").page().getDialogs()).extracting(UiDialog::getId).contains("notice");
+        assertThat(event(tab, "notice-dialog", "close")).isEmpty();
+        assertThat(tab.reload().page().getDialogs()).extracting(UiDialog::getId).contains("notice-dialog");
+        assertThat(event(tab, "dismiss-action", "click")).singleElement().satisfies(op -> {
+            assertThat(op.getOp()).isEqualTo(UiPatch.Op.REMOVE);
+            assertThat(op.getTargetId()).isEqualTo("notice-dialog");
+        });
     }
 
     @Test
@@ -133,7 +135,9 @@ class DialogCloseTest {
             JsonNode reloaded = mapper.readTree(http.send(HttpRequest.newBuilder(URI.create(base
                             + posted.headers().firstValue("Location").orElseThrow())).header("Accept", "application/json").build(),
                     HttpResponse.BodyHandlers.ofString()).body());
-            assertThat(reloaded.get("dialogs").findValuesAsText("id")).doesNotContain("edit").contains("notice");
+            // A closed dialog leaves no trace in the tree either.
+            assertThat(reloaded.at("/node").findValuesAsText("id")).doesNotContain("edit-dialog", "notice-dialog");
+            assertThat(reloaded.get("dialogs").findValuesAsText("id")).doesNotContain("edit-dialog").contains("notice-dialog");
         }
     }
 }

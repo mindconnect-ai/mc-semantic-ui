@@ -89,13 +89,13 @@ class FormBindingWebTest {
     void fieldErrorsTravelAsPatches_aValidSubmitClearsThem(StateLocation location) throws Exception {
         open(location);
 
-        JsonNode invalid = click("first.save", "{\"first.name\":\"\",\"first.age\":\"abc\"}");
+        JsonNode invalid = click("first.save-action", "{\"first.name\":\"\",\"first.age\":\"abc\"}");
         assertThat(merged(invalid, "first.age").path("validationError").asText()).isEqualTo("Enter a whole number.");
         // "abc" is on the screen already: the answer leaves the value alone.
         assertThat(merged(invalid, "first.age").has("value")).isFalse();
         assertThat(merged(invalid, "first.name").path("validationError").asText()).isEqualTo("Required.");
 
-        JsonNode valid = click("first.save", "{\"first.name\":\"Eve\",\"first.age\":\"22\"}");
+        JsonNode valid = click("first.save-action", "{\"first.name\":\"Eve\",\"first.age\":\"22\"}");
         assertThat(people).containsExactly(new Person("Eve", 22));
         assertThat(merged(valid, "first.age").has("validationError")).isTrue();
         assertThat(merged(valid, "first.age").get("validationError").isNull()).isTrue();
@@ -105,7 +105,7 @@ class FormBindingWebTest {
     @Test
     void aNoScriptFormPostShowsTheErrorsOnTheReloadedPage() throws Exception {
         open(StateLocation.SERVER);
-        String url = find(page.get("node"), "save-person").at("/onClick/url").asText();
+        String url = find(page.get("node"), "save-person-action").at("/onClick/url").asText();
         HttpResponse<String> r = send(to(url).header("Content-Type", "application/x-www-form-urlencoded")
                 .header("Accept", "text/html").POST(HttpRequest.BodyPublishers.ofString("name=Ann&age=abc")));
         assertThat(r.statusCode()).isEqualTo(303);

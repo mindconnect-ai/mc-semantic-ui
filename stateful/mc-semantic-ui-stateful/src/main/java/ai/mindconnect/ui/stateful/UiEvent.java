@@ -37,14 +37,19 @@ public final class UiEvent {
     private final Set<String> read;
     /** This event's name of a value → the name it was sent under. */
     private final Map<String, String> sentNames;
+    /** The id prefix of the part this event is seen by; empty for the view. */
+    private final String scope;
+    /** The page's forms, for {@code FORM.submit(e)}; {@code null} for an event made by hand. */
+    private final PageForms forms;
 
     public UiEvent(String nodeId, String event, String rowId,
                    Map<String, Object> payload, List<UiUploadedFile> attachments, String principal) {
-        this(nodeId, event, rowId, payload, attachments, principal, new HashSet<>(), Map.of());
+        this(nodeId, event, rowId, payload, attachments, principal, new HashSet<>(), Map.of(), "", null);
     }
 
     private UiEvent(String nodeId, String event, String rowId, Map<String, Object> payload,
-                    List<UiUploadedFile> attachments, String principal, Set<String> read, Map<String, String> sentNames) {
+                    List<UiUploadedFile> attachments, String principal, Set<String> read, Map<String, String> sentNames,
+                    String scope, PageForms forms) {
         this.nodeId = nodeId;
         this.event = event;
         this.rowId = rowId;
@@ -53,6 +58,21 @@ public final class UiEvent {
         this.principal = principal;
         this.read = read;
         this.sentNames = sentNames;
+        this.scope = scope;
+        this.forms = forms;
+    }
+
+    /** This event with the page's forms, so a listener's {@code FORM.submit(e)} finds its form. */
+    UiEvent withForms(PageForms forms) {
+        return new UiEvent(nodeId, event, rowId, payload, attachments, principal, read, sentNames, scope, forms);
+    }
+
+    String scope() {
+        return scope;
+    }
+
+    PageForms forms() {
+        return forms;
     }
 
     private Object get(String name) {
@@ -71,6 +91,11 @@ public final class UiEvent {
         sentNames.forEach((local, sentName) -> localNames.put(sentName, local));
         for (String name : read) sent.put(name, payload.get(localNames.getOrDefault(name, name)));
         return sent;
+    }
+
+    /** Whether the event sent a value named {@code name}; does not count as reading it. */
+    boolean has(String name) {
+        return payload.containsKey(name);
     }
 
     /** Id of the node the listener was bound to. */
@@ -168,20 +193,24 @@ public final class UiEvent {
     }
 
     /**
-     * This event as the child component named {@code name} sees it — the
+     * This event as the component mounted at {@code path} sees it — the
      * child's fields under their local names —, so a parent can read a
-     * child's form: {@code AddressForm.FORM.submit(e.child("address"), s.address.form)}.
-     * Nested children chain: {@code e.child("order").child("address")}.
+     * child's form: {@code AddressForm.FORM.submit(e.child("billing"))} for
+     * the component mounted with {@code model.billing}. Nested children
+     * chain: {@code e.child("order").child("address")}, or {@code e.child("order.address")}.
      */
-    public UiEvent child(String name) {
-        return within(name + SuiStatefulPart.ID_SEPARATOR);
+    public UiEvent child(String path) {
+        return within(path);
     }
 
     /**
-     * This event as a component sees it: values whose name starts with
-     * {@code scope} — the component's id prefix — under their local name.
+     * This event as the part with the relative id prefix {@code prefix} sees
+     * it: values whose name starts with the prefix under their local name.
      */
-    UiEvent within(String scope) {
+    UiEvent within(String prefix) {
+        if (prefix == null || prefix.isEmpty()) return this;
+        String scope = prefix + SuiStatefulPart.ID_SEPARATOR;
+        String absolute = this.scope.isEmpty() ? prefix : this.scope + SuiStatefulPart.ID_SEPARATOR + prefix;
         Map<String, Object> local = new LinkedHashMap<>();
         Map<String, String> names = new HashMap<>();
         payload.forEach((name, value) -> {
@@ -196,7 +225,7 @@ public final class UiEvent {
                 names.put(name.substring(scope.length()), sentNames.getOrDefault(name, name));
             }
         });
-        return new UiEvent(nodeId, event, rowId, local, attachments, principal, read, names);
+        return new UiEvent(nodeId, event, rowId, local, attachments, principal, read, names, absolute, forms);
     }
 
     @Override

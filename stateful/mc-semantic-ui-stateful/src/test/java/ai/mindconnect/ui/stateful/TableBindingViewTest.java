@@ -7,6 +7,7 @@ import ai.mindconnect.ui.model.UiRow;
 import ai.mindconnect.ui.model.UiStack;
 import ai.mindconnect.ui.model.UiTable;
 import ai.mindconnect.ui.stateful.SuiViewEngineTest.Tab;
+
 import ai.mindconnect.ui.stateful.SuiViewSettings.StateLocation;
 import ai.mindconnect.ui.stateful.store.InMemoryViewStateStore;
 import com.fasterxml.jackson.databind.ObjectMapper;
@@ -48,17 +49,22 @@ class TableBindingViewTest {
         }
 
         @Override
-        public Page<Item> load(int offset, int limit, TableSort sort) {
+        public TablePage<Item> load(int offset, int limit, TableSort sort) {
             calls.add(name + " " + offset + "+" + limit + (sort == null ? "" : " " + sort.column() + " " + sort.direction()));
             Comparator<Item> order = sort != null && sort.column().equals("price") ? Comparator.comparingInt(Item::price)
                     : Comparator.comparing(Item::id);
             if (sort != null && sort.descending()) order = order.reversed();
-            return new Page<>(ITEMS.stream().sorted(order).skip(offset).limit(limit).toList(), ITEMS.size());
+            return new TablePage<>(ITEMS.stream().sorted(order).skip(offset).limit(limit).toList(), ITEMS.size());
         }
     }
 
-    /** A component whose whole state is the table's. */
-    public static class ItemList extends SuiComponent<TableState> {
+    /** A component with a table of its own; it loads its rows on its first render and keeps them in its model. */
+    public static class ItemList extends SuiComponent<ItemList.Model> {
+        public static class Model {
+            TableState table = new TableState();
+            TablePage<Item> rows;
+        }
+
         private final RecordingSource source;
 
         ItemList(RecordingSource source) {
@@ -66,44 +72,55 @@ class TableBindingViewTest {
         }
 
         @Override
-        protected UiNode render(TableState s) {
-            return table("list", PAGED, s, source).node();
+        protected void beforeRender(Model model) {
+            if (model.rows == null) model.rows = PAGED.load(model.table, source);
+        }
+
+        @Override
+        protected UiNode render(Model model) {
+            return table(PAGED, model.table, model.rows, () -> model.rows = PAGED.load(model.table, source));
         }
     }
 
     @SuiRoute("/items")
-    public static class ItemsView extends SuiView<ItemsView.State> {
-        public static class State {
+    public static class ItemsView extends SuiView<ItemsView.Model> {
+        public static class Model {
             TableState paged = new TableState();
+            TablePage<Item> pagedRows;
             TableState growing = new TableState();
-            TableState first = new TableState();
-            TableState second = new TableState();
+            TablePage<Item> growingRows;
+            ItemList.Model first = new ItemList.Model();
+            ItemList.Model second = new ItemList.Model();
         }
 
         final RecordingSource pagedSource = new RecordingSource("paged");
         final RecordingSource growingSource = new RecordingSource("growing");
         final RecordingSource componentSource = new RecordingSource("component");
         final List<String> deleted;
+        private final ItemList list = new ItemList(componentSource);
 
         ItemsView(List<String> deleted) {
             this.deleted = deleted;
         }
 
         @Override
-        protected State initialState(RouteParams params) {
-            return new State();
+        protected Model initialModel(RouteParams params) {
+            Model model = new Model();
+            model.pagedRows = PAGED.load(model.paged, pagedSource);
+            model.growingRows = GROWING.load(model.growing, growingSource);
+            return model;
         }
 
         @Override
-        protected UiNode render(State s) {
-            BoundTable paged = table("paged", PAGED, s.paged, pagedSource);
-            paged.table().setTitle("Items (" + paged.total() + ")");
-            paged.table().rowAction(onRow(UiAction.danger("delete", "Delete")).click(e -> deleted.add(e.rowId())));
-            return UiStack.of("page")
-                    .child(paged.node())
-                    .child(table("growing", GROWING, s.growing, growingSource).node())
-                    .child(child("first", s.first, new ItemList(componentSource)))
-                    .child(child("second", s.second, new ItemList(componentSource)));
+        protected UiNode render(Model model) {
+            return UiStack.of(
+                    table(PAGED, model.paged, model.pagedRows, () -> model.pagedRows = PAGED.load(model.paged, pagedSource))
+                            .title("Items (" + model.pagedRows.total() + ")")
+                            .rowAction(onRow(UiAction.danger("Delete")).click(e -> deleted.add(e.rowId()))),
+                    table(GROWING, model.growing, model.growingRows,
+                            () -> model.growingRows = GROWING.load(model.growing, growingSource)),
+                    list.of(model.first),
+                    list.of(model.second));
         }
     }
 
@@ -148,6 +165,7 @@ class TableBindingViewTest {
 
         assertThat(lastView.pagedSource.calls).containsExactly("paged 0+10");
         assertThat(lastView.growingSource.calls).containsExactly("growing 0+10");
+        assertThat(lastView.componentSource.calls).containsExactly("component 0+10", "component 0+10");
         UiTable table = (UiTable) ((UiStack) page.getNode()).getChildren().get(0);
         assertThat(table.getId()).isEqualTo("paged");
         assertThat(table.getTitle()).isEqualTo("Items (25)");
@@ -167,13 +185,13 @@ class TableBindingViewTest {
         var tab = opened(location);
 
         UiTable second = replacedTable(event(tab, "paged", "page", Map.of("page", "2")), "paged");
-        // An event renders twice: once with the old state to bind the listeners, once after the handler.
-        assertThat(lastView.pagedSource.calls).containsExactly("paged 0+10", "paged 10+10");
+        // The rows are in the model: only the listener that changes the page asks the source.
+        assertThat(lastView.pagedSource.calls).containsExactly("paged 10+10");
         assertThat(rowIds(second)).startsWith("i11").endsWith("i20");
         assertThat(second.getPagination().getPage()).isEqualTo(2);
 
         UiTable sorted = replacedTable(event(tab, "paged", "sort", Map.of("sortColumn", "price", "sortDirection", "asc")), "paged");
-        assertThat(lastView.pagedSource.calls).containsExactly("paged 10+10", "paged 0+10 price ASC");
+        assertThat(lastView.pagedSource.calls).containsExactly("paged 0+10 price ASC");
         assertThat(sorted.getPagination().getPage()).isEqualTo(1);
         assertThat(sorted.getSortColumn()).isEqualTo("price");
         assertThat(sorted.getSortDirection()).isEqualTo(UiTable.SortDirection.ASC);
@@ -181,9 +199,9 @@ class TableBindingViewTest {
 
         // The header now asks for DESC; the client sends what it asks for.
         event(tab, "paged", "page", Map.of("page", "3"));
-        assertThat(lastView.pagedSource.calls).containsExactly("paged 0+10 price ASC", "paged 20+10 price ASC");
+        assertThat(lastView.pagedSource.calls).containsExactly("paged 20+10 price ASC");
         UiTable descending = replacedTable(event(tab, "paged", "sort", Map.of("sortColumn", "price", "sortDirection", "desc")), "paged");
-        assertThat(lastView.pagedSource.calls).containsExactly("paged 20+10 price ASC", "paged 0+10 price DESC");
+        assertThat(lastView.pagedSource.calls).containsExactly("paged 0+10 price DESC");
         assertThat(rowIds(descending)).startsWith("i01", "i02");
         assertThat(descending.getPagination().getPage()).isEqualTo(1);
     }
@@ -194,7 +212,8 @@ class TableBindingViewTest {
         var tab = opened(location);
         var ops = event(tab, "paged", "sort", Map.of("sortColumn", "nope", "sortDirection", "desc"));
         assertThat(ops).isEmpty();
-        assertThat(lastView.pagedSource.calls).containsExactly("paged 0+10", "paged 0+10");
+        // The listener still reloads — unsorted, as before.
+        assertThat(lastView.pagedSource.calls).containsExactly("paged 0+10");
     }
 
     @ParameterizedTest
@@ -203,7 +222,7 @@ class TableBindingViewTest {
         var tab = opened(location);
 
         var more = event(tab, "growing-more", "click", Map.of());
-        assertThat(lastView.growingSource.calls).containsExactly("growing 0+10", "growing 0+20");
+        assertThat(lastView.growingSource.calls).containsExactly("growing 0+20");
         assertThat(more).allSatisfy(op -> {
             assertThat(op.getOp()).isEqualTo(UiPatch.Op.APPEND);
             assertThat(op.getTargetId()).isEqualTo("growing");
@@ -213,7 +232,7 @@ class TableBindingViewTest {
         assertThat(more.get(0).getNode()).isInstanceOf(UiRow.class);
 
         var rest = event(tab, "growing-more", "click", Map.of());
-        assertThat(lastView.growingSource.calls).containsExactly("growing 0+20", "growing 0+30");
+        assertThat(lastView.growingSource.calls).containsExactly("growing 0+30");
         assertThat(rest.stream().filter(op -> op.getOp() == UiPatch.Op.APPEND)).hasSize(5);
         assertThat(rest).anySatisfy(op -> {
             assertThat(op.getOp()).isEqualTo(UiPatch.Op.REMOVE);
@@ -229,17 +248,16 @@ class TableBindingViewTest {
         var paged = event(tab, "paged", "page", Map.of("page", "3"));
         assertThat(targets(paged)).containsExactly("paged");
 
-        var first = event(tab, "first.list", "page", Map.of("page", "2"));
-        assertThat(targets(first)).containsExactly("first.list");
-        assertThat(lastView.componentSource.calls).containsExactly(
-                "component 0+10", "component 0+10", "component 10+10", "component 0+10");
-        assertThat(rowIds(replacedTable(first, "first.list"))).startsWith("i11");
+        // A component's table is named after the component's place in the model and its own TableState.
+        var first = event(tab, "first.table", "page", Map.of("page", "2"));
+        assertThat(targets(first)).containsExactly("first.table");
+        assertThat(lastView.componentSource.calls).containsExactly("component 10+10");
+        assertThat(rowIds(replacedTable(first, "first.table"))).startsWith("i11");
 
-        var second = event(tab, "second.list", "sort", Map.of("sortColumn", "name", "sortDirection", "desc"));
-        assertThat(targets(second)).containsExactly("second.list");
-        assertThat(lastView.componentSource.calls).containsExactly(
-                "component 10+10", "component 0+10", "component 10+10", "component 0+10 name DESC");
-        assertThat(lastView.pagedSource.calls).containsExactly("paged 20+10", "paged 20+10");
+        var second = event(tab, "second.table", "sort", Map.of("sortColumn", "name", "sortDirection", "desc"));
+        assertThat(targets(second)).containsExactly("second.table");
+        assertThat(lastView.componentSource.calls).containsExactly("component 0+10 name DESC");
+        assertThat(lastView.pagedSource.calls).isEmpty();
     }
 
     @ParameterizedTest
@@ -247,7 +265,7 @@ class TableBindingViewTest {
     void rowActionsAddedToABoundTableGetTheirRowId(StateLocation location) {
         var tab = opened(location);
         event(tab, "paged", "page", Map.of("page", "2"));
-        tab.event("delete", "click", "i14", Map.of(), SuiViewEngine.ToastDelivery.INLINE);
+        tab.event("delete-action", "click", "i14", Map.of(), SuiViewEngine.ToastDelivery.INLINE);
         assertThat(deleted).containsExactly("i14");
     }
 

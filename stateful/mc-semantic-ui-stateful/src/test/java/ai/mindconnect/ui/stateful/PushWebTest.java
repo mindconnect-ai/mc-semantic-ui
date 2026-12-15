@@ -146,21 +146,22 @@ class PushWebTest {
         var alice = new Browser();
         Events stream = alice.listen(resumeUrl(alice.open("/stock")));
         assertThat(stream.status()).isEqualTo(200);
-        awaitConnections(1);
+        var bob = new Browser();
+        Events bobsStream = bob.listen(resumeUrl(bob.open("/stock")));
+        awaitConnections(2);
 
+        // Somebody changes the data — another session, a job — and says so.
         items.put("i03", new Item("i03", "Renamed", 97, true));
         views.publish("items");
 
-        String refresh = stream.nextTrigger(mapper);
-        assertThat(refresh).endsWith("/sui-page/refresh");
-        JsonNode answer = alice.post(refresh);
-        if (location == StateLocation.SERVER) {
+        // Both pages keep their rows in the model: refresh loads them again, and the old page can
+        // still be rendered from the stored model, so in both locations only the changed row travels.
+        for (var browser : List.of(alice, bob)) {
+            String refresh = (browser == alice ? stream : bobsStream).nextTrigger(mapper);
+            assertThat(refresh).endsWith("/sui-page/refresh");
+            JsonNode answer = browser.post(refresh);
             assertThat(answer.get("patches")).hasSize(1);
             assertThat(answer.get("patches").get(0).get("targetId").asText()).isEqualTo("i03");
-            assertThat(answer.toString()).contains("Renamed");
-        } else {
-            // No page to diff against in the client: the whole page, with the change.
-            assertThat(answer.has("node")).isTrue();
             assertThat(answer.toString()).contains("Renamed");
         }
 
@@ -182,7 +183,7 @@ class PushWebTest {
         awaitConnections(2);
 
         // Bob's page now renders "other" instead of "items": its open stream follows.
-        bob.post(eventUrl(bobsPage, "watch-other"));
+        bob.post(eventUrl(bobsPage, "other-action"));
         views.publish("items");
         assertThat(stocks.nextTrigger(mapper)).endsWith("/sui-page/refresh");
         assertThat(others.quietFor(300)).isTrue();

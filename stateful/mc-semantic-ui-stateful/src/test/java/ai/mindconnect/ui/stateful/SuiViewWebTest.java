@@ -43,24 +43,24 @@ class SuiViewWebTest {
 
     /** Collects what an upload brought: field, file name and content of each file. */
     @SuiRoute("/upload")
-    public static class UploadView extends SuiView<UploadView.State> {
-        public static class State {
+    public static class UploadView extends SuiView<UploadView.Model> {
+        public static class Model {
             List<String> received = new ArrayList<>();
         }
 
         @Override
-        protected State initialState(RouteParams params) {
-            return new State();
+        protected Model initialModel(RouteParams params) {
+            return new Model();
         }
 
         @Override
-        protected UiNode render(State s) {
-            return UiStack.of("upload-root")
-                    .child(UiText.of("received", String.join(",", s.received)))
-                    .child(on(UiUpload.of("drop", "Files")).upload(e -> {
+        protected UiNode render(Model model) {
+            return UiStack.of(
+                    UiText.of("received", String.join(",", model.received)),
+                    on(UiUpload.of("drop", "Files")).upload(e -> {
                         for (var file : e.attachments()) {
                             try (InputStream in = file.content().open()) {
-                                s.received.add(file.field() + "/" + file.name() + "="
+                                model.received.add(file.field() + "/" + file.name() + "="
                                         + new String(in.readAllBytes(), StandardCharsets.UTF_8) + " note=" + e.value("note"));
                             }
                         }
@@ -205,14 +205,14 @@ class SuiViewWebTest {
     void aJsonEventAnswersWithAPatch(StateLocation location) throws Exception {
         var tab = new Tab(location);
         tab.open("/counter");
-        HttpResponse<String> r = tab.click("inc");
+        HttpResponse<String> r = tab.click("plus-1-action");
         assertThat(r.statusCode()).isEqualTo(200);
         JsonNode patch = json(r);
         assertThat(patch.get("patches")).hasSize(1);
         assertThat(patch.at("/patches/0/op").asText()).isEqualTo("MERGE");
         assertThat(patch.at("/patches/0/attributes/text").asText()).isEqualTo("Clicked 1 times");
         // The second click goes out with what the first answer left.
-        assertThat(json(tab.click("inc")).at("/patches/0/attributes/text").asText()).isEqualTo("Clicked 2 times");
+        assertThat(json(tab.click("plus-1-action")).at("/patches/0/attributes/text").asText()).isEqualTo("Clicked 2 times");
     }
 
     @ParameterizedTest
@@ -220,7 +220,7 @@ class SuiViewWebTest {
     void jsonValuesReachTheHandler(StateLocation location) throws Exception {
         var tab = new Tab(location);
         tab.open("/counter");
-        HttpResponse<String> r = tab.send(tab.event("save-note", "click")
+        HttpResponse<String> r = tab.send(tab.event("save-action", "click")
                 .header("Content-Type", "application/json").header("Accept", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString("{\"note\":\"from json\"}")));
         assertThat(json(r).at("/toasts/0/message").asText()).isEqualTo("saved");
@@ -235,7 +235,7 @@ class SuiViewWebTest {
         tab.instance = location == StateLocation.CLIENT ? "client" : null;
         JsonNode opened = tab.open("/other");
         tab.instance = opened.at("/node/children/1/rowActions/0/onClick/url").asText().split("/")[3];
-        HttpResponse<String> r = tab.send(json(tab.event("pick", "click", "?row=p-carol")));
+        HttpResponse<String> r = tab.send(json(tab.event("pick-action", "click", "?row=p-carol")));
         assertThat(r.statusCode()).isEqualTo(200);
         // A tiny page: the row swap outweighs the budget, so a page comes back — showing the new name.
         JsonNode body = json(r);
@@ -267,11 +267,11 @@ class SuiViewWebTest {
         var stranger = new Tab(location);
         stranger.instance = owner.instance;
         stranger.packet = owner.packet;
-        HttpResponse<String> r = stranger.click("inc");
+        HttpResponse<String> r = stranger.click("plus-1-action");
         assertThat(r.statusCode()).isEqualTo(404);
         assertThat(r.body()).contains("expired");
         // And the owner's instance is untouched.
-        assertThat(json(owner.click("inc")).at("/patches/0/attributes/text").asText()).isEqualTo("Clicked 1 times");
+        assertThat(json(owner.click("plus-1-action")).at("/patches/0/attributes/text").asText()).isEqualTo("Clicked 1 times");
     }
 
     @ParameterizedTest
@@ -280,12 +280,12 @@ class SuiViewWebTest {
         var tab = new Tab(location);
         tab.instance = location == StateLocation.CLIENT ? "client" : "does-not-exist";
         tab.packet = location == StateLocation.CLIENT ? "1.ZXhwaXJlZA.c2lnbmF0dXJl" : null;
-        HttpResponse<String> r = tab.send(json(tab.event("inc", "click").header("Referer", "http://localhost/counter")));
+        HttpResponse<String> r = tab.send(json(tab.event("plus-1-action", "click").header("Referer", "http://localhost/counter")));
         assertThat(r.statusCode()).isEqualTo(200);
         assertThat(json(r).get("navigate").asText()).startsWith("/counter");
         assertThat(json(r).at("/toasts/0/message").asText()).contains("expired");
         // The fresh page works.
-        assertThat(json(tab.click("inc")).at("/patches/0/attributes/text").asText()).isEqualTo("Clicked 1 times");
+        assertThat(json(tab.click("plus-1-action")).at("/patches/0/attributes/text").asText()).isEqualTo("Clicked 1 times");
     }
 
     @ParameterizedTest
@@ -301,11 +301,11 @@ class SuiViewWebTest {
     void aFailingHandlerReportsAnErrorToastAndKeepsTheState(StateLocation location) throws Exception {
         var tab = new Tab(location);
         tab.open("/counter");
-        HttpResponse<String> r = tab.click("boom");
+        HttpResponse<String> r = tab.click("fail-action");
         assertThat(r.statusCode()).isEqualTo(200);
         assertThat(json(r).at("/toasts/0/level").asText()).isEqualTo("ERROR");
         assertThat(json(r).at("/toasts/0/message").asText()).isEqualTo("kaboom");
-        assertThat(json(tab.click("inc")).at("/patches/0/attributes/text").asText()).isEqualTo("Clicked 1 times");
+        assertThat(json(tab.click("plus-1-action")).at("/patches/0/attributes/text").asText()).isEqualTo("Clicked 1 times");
     }
 
     // ── the server keeps the state ─────────────────────────────────────────
@@ -322,7 +322,7 @@ class SuiViewWebTest {
     @Test
     void anEventAnswerCarriesTheVersion() throws Exception {
         String id = open("/counter");
-        HttpResponse<String> r = send(json(to("/sui/s/" + id + "/inc/click")));
+        HttpResponse<String> r = send(json(to("/sui/s/" + id + "/plus-1-action/click")));
         assertThat(header(r, SuiViewEndpoint.VERSION_HEADER)).isEqualTo("2");
         assertThat(header(r, SuiViewEndpoint.STATE_HEADER)).isNull();
     }
@@ -337,7 +337,7 @@ class SuiViewWebTest {
     @Test
     void aFormPostIsAppliedAndRedirectedBack_toastsWaitForThePage() throws Exception {
         String id = open("/counter");
-        HttpResponse<String> r = send(to("/sui/s/" + id + "/save-note/click")
+        HttpResponse<String> r = send(to("/sui/s/" + id + "/save-action/click")
                 .header("Content-Type", "application/x-www-form-urlencoded").header("Accept", "text/html")
                 .POST(HttpRequest.BodyPublishers.ofString("note=" + URLEncoder.encode("hi there", StandardCharsets.UTF_8))));
         assertThat(r.statusCode()).isEqualTo(303);
@@ -368,9 +368,9 @@ class SuiViewWebTest {
         tab.instance = "client";
 
         String first = tab.packet;
-        HttpResponse<String> r = tab.click("inc");
+        HttpResponse<String> r = tab.click("plus-1-action");
         assertThat(header(r, SuiViewEndpoint.STATE_HEADER)).isNotEqualTo(first);
-        tab.click("toggle");
+        tab.click("dialog-action");
         tab.send(json(tab.event("away", "click")));
         assertThat(clientModeStore.size()).isZero();
     }
@@ -380,7 +380,7 @@ class SuiViewWebTest {
         var tab = new Tab(StateLocation.CLIENT);
         tab.open("/counter");
         tab.packet = tab.packet.substring(0, tab.packet.length() - 2) + (tab.packet.endsWith("AA") ? "BB" : "AA");
-        HttpResponse<String> r = tab.click("inc");
+        HttpResponse<String> r = tab.click("plus-1-action");
         assertThat(r.statusCode()).isEqualTo(404);
         assertThat(r.body()).contains("expired");
     }
@@ -394,7 +394,7 @@ class SuiViewWebTest {
 
     @Test
     void aFormPostWithoutThePacketStartsThePageOver() throws Exception {
-        HttpResponse<String> r = send(to(servers.get(StateLocation.CLIENT), "/sui/s/client/save-note/click")
+        HttpResponse<String> r = send(to(servers.get(StateLocation.CLIENT), "/sui/s/client/save-action/click")
                 .header("Content-Type", "application/x-www-form-urlencoded").header("Accept", "text/html")
                 .header("Referer", "http://localhost/counter")
                 .POST(HttpRequest.BodyPublishers.ofString("note=hi")));

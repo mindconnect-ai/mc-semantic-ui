@@ -290,18 +290,18 @@ public abstract class ViewStateStoreContract {
     }
 
     @SuiRoute("/contract-counter")
-    public static class CounterView extends SuiView<CounterView.State> {
-        public static class State {
+    public static class CounterView extends SuiView<CounterView.Model> {
+        public static class Model {
             int count;
         }
 
         @Override
-        protected State initialState(RouteParams params) {
-            return new State();
+        protected Model initialModel(RouteParams params) {
+            return new Model();
         }
 
         @Override
-        protected UiNode render(State s) {
+        protected UiNode render(Model s) {
             return UiStack.of("root")
                     .child(UiText.of("count", "Clicked " + s.count + " times"))
                     .child(on(UiAction.primary("inc", "+1")).click(e -> s.count++));

@@ -68,32 +68,33 @@ class FormBindingBeanViewTest {
     static final TableBinding<Customer> CUSTOMER_TABLE = TableBinding.of(Customer::getId,
             TableColumn.of("id", "Id", Customer::getId), TableColumn.editable(NAME), TableColumn.editable(AGE));
 
-    /** A form checked as the user leaves each field, its bean in the component's own state. */
-    public static class LiveEditor extends SuiComponent<LiveEditor.State> {
-        public static class State {
+    /** A form checked as the user leaves each field, its bean in the component's own model. */
+    public static class LiveEditor extends SuiComponent<LiveEditor.Model> {
+        public static class Model {
             public Customer customer;
-            public FormState form = new FormState();
         }
 
         @Override
-        protected UiNode render(State s) {
-            return UiStack.of(id("box"))
-                    .child(UiText.of(id("heading"), "Live: " + s.customer.describe()))
-                    .child(form("form", LIVE_FORM, s.form, s.customer));
+        protected UiNode render(Model model) {
+            return UiStack.of(
+                    UiText.of("heading", "Live: " + model.customer.describe()),
+                    form(LIVE_FORM, model.customer));
         }
     }
 
     @SuiRoute("/customer")
-    public static class CustomerView extends SuiView<CustomerView.State> {
-        public static class State {
+    public static class CustomerView extends SuiView<CustomerView.Model> {
+        public static class Model {
             public Customer customer;
-            public FormState form = new FormState();
-            public LiveEditor.State live = new LiveEditor.State();
+            public LiveEditor.Model live = new LiveEditor.Model();
             public TableState table = new TableState();
+            /** Read again before every render: the rows are not stored. */
+            transient TablePage<Customer> customers;
         }
 
         private final List<String> saved;
         private final Map<String, Customer> customers;
+        private final LiveEditor liveEditor = new LiveEditor();
 
         CustomerView(List<String> saved, Map<String, Customer> customers) {
             this.saved = saved;
@@ -101,32 +102,35 @@ class FormBindingBeanViewTest {
         }
 
         @Override
-        protected State initialState(RouteParams params) {
-            State s = new State();
-            s.customer = new Customer(null, "Ann", 30, "ann@example.com");
-            s.live.customer = new Customer(null, "Lee", 20, "lee@example.com");
-            return s;
+        protected Model initialModel(RouteParams params) {
+            Model model = new Model();
+            model.customer = new Customer(null, "Ann", 30, "ann@example.com");
+            model.live.customer = new Customer(null, "Lee", 20, "lee@example.com");
+            return model;
         }
 
         @Override
-        protected UiNode render(State s) {
-            return UiStack.of("page")
-                    .child(UiText.of("heading", "Editing " + s.customer.describe()))
-                    .child(form("customer", CUSTOMER_FORM, s.form, s.customer)
-                            .action(on(UiAction.primary("save", "Save")).click(e -> {
-                                if (CUSTOMER_FORM.writeBeanIfValid(e, s.form, s.customer)) saved.add(s.customer.describe());
+        protected void beforeRender(Model model) {
+            model.customers = new TablePage<>(List.copyOf(customers.values()), customers.size());
+        }
+
+        @Override
+        protected UiNode render(Model model) {
+            return UiStack.of(
+                    UiText.of("heading", "Editing " + model.customer.describe()),
+                    form(CUSTOMER_FORM, model.customer)
+                            .action(on(UiAction.primary("Save")).click(e -> {
+                                if (CUSTOMER_FORM.writeBeanIfValid(e, model.customer)) saved.add(model.customer.describe());
                             }))
-                            .action(on(UiAction.secondary("shout", "Shout")).click(e ->
-                                    s.customer.setName(s.customer.getName().toUpperCase()))))
-                    .child(child("live", s.live, new LiveEditor()))
-                    .child(table("customers", CUSTOMER_TABLE, s.table,
-                            (offset, limit, sort) -> new TableDataSource.Page<>(List.copyOf(customers.values()), customers.size()))
-                            .onRowSave((rowId, values) -> {
-                                Customer customer = customers.get(rowId);
-                                if (CUSTOMER_FORM.writeBeanIfValid(values, s.table.rowForm(), customer)) {
-                                    saved.add(customer.describe());
-                                }
-                            }).node());
+                            .action(on(UiAction.secondary("Shout")).click(e ->
+                                    model.customer.setName(model.customer.getName().toUpperCase())))
+                            .action(on(UiAction.secondary("Next")).click(e ->
+                                    model.customer = new Customer(null, "Ned", 50, "ned@example.com"))),
+                    liveEditor.of(model.live),
+                    table(CUSTOMER_TABLE, model.table, model.customers, null, (row, values) -> {
+                        Customer customer = customers.get(row.id());
+                        if (CUSTOMER_FORM.writeBeanIfValid(values, row, customer)) saved.add(customer.describe());
+                    }));
         }
     }
 
@@ -169,12 +173,12 @@ class FormBindingBeanViewTest {
     void invalidInputNeverReachesTheBean_aValidSubmitWritesItAndTheFormShowsIt(StateLocation location) {
         var tab = opened(location);
 
-        var invalid = click(tab, "save", Map.of("name", "Bee", "age", "-1", "email", "bea@example.com"));
+        var invalid = click(tab, "save-action", Map.of("name", "Bee", "age", "-1", "email", "bea@example.com"));
         assertThat(merged(invalid, "age")).containsEntry("validationError", "Must be at least 0.").doesNotContainKey("value");
         assertThat(targets(invalid)).doesNotContain("heading");
         assertThat(saved).isEmpty();
 
-        var valid = click(tab, "save", Map.of("name", " Bea ", "age", "31", "email", "bea@example.com"));
+        var valid = click(tab, "save-action", Map.of("name", " Bea ", "age", "31", "email", "bea@example.com"));
         assertThat(saved).containsExactly("Bea/31/bea@example.com");
         assertThat(merged(valid, "heading")).containsEntry("text", "Editing Bea/31/bea@example.com");
         // " Bea " was sent; the field now shows the bean, trimmed.
@@ -187,24 +191,66 @@ class FormBindingBeanViewTest {
     void aChangeTheHandlerMakesToTheBeanShowsInTheForm(StateLocation location) {
         var tab = opened(location);
 
-        var ops = click(tab, "shout", Map.of());
+        var ops = click(tab, "shout-action", Map.of());
         assertThat(merged(ops, "name")).containsEntry("value", "ANN");
         assertThat(merged(ops, "heading")).containsEntry("text", "Editing ANN/30/ann@example.com");
     }
 
     @Test
-    void theStateWithItsBeanIsPlainJson() throws Exception {
-        var mapper = new ObjectMapper();
+    void theModelWithItsBeanIsPlainJson_theTransientRowsAreNotInIt() throws Exception {
+        // As the engine maps a model: by its fields.
+        var mapper = new ObjectMapper().setVisibility(com.fasterxml.jackson.annotation.PropertyAccessor.FIELD,
+                com.fasterxml.jackson.annotation.JsonAutoDetect.Visibility.ANY);
         var view = new CustomerView(saved, customers);
-        CustomerView.State s = view.initialState(RouteParams.empty());
-        s.form.input("age", "abc").fieldError("age", "Enter a whole number.");
+        CustomerView.Model model = view.initialModel(RouteParams.empty());
+        view.beforeRender(model);
 
-        JsonNode json = mapper.valueToTree(s);
+        JsonNode json = mapper.valueToTree(model);
         assertThat(json.at("/customer/name").asText()).isEqualTo("Ann");
-        assertThat(json.at("/form/input/age").asText()).isEqualTo("abc");
-        CustomerView.State back = mapper.treeToValue(json, CustomerView.State.class);
+        assertThat(json.has("customers")).isFalse();
+        CustomerView.Model back = mapper.treeToValue(json, CustomerView.Model.class);
         assertThat(back.customer.describe()).isEqualTo("Ann/30/ann@example.com");
-        assertThat(back.form.fieldError("age")).isEqualTo("Enter a whole number.");
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void inputThatDidNotReachTheBeanSurvivesAReload_withItsMessage(StateLocation location) {
+        var tab = opened(location);
+        click(tab, "save-action", Map.of("name", "Bee", "age", "abc", "email", "bea@example.com"));
+
+        JsonNode page = new ObjectMapper().valueToTree(tab.reload().page());
+        assertThat(findField(page.get("node"), "age").path("value").asText()).isEqualTo("abc");
+        assertThat(findField(page.get("node"), "age").path("validationError").asText()).isEqualTo("Enter a whole number.");
+        assertThat(findField(page.get("node"), "name").path("value").asText()).isEqualTo("Bee");
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void keptInputIsDroppedWhenAListenerChangesTheBean(StateLocation location) {
+        var tab = opened(location);
+        click(tab, "save-action", Map.of("name", "Bee", "age", "abc", "email", "bea@example.com"));
+
+        var ops = click(tab, "shout-action", Map.of());
+        assertThat(merged(ops, "name")).containsEntry("value", "ANN");
+        assertThat(merged(ops, "age")).containsEntry("value", "30").containsEntry("validationError", null);
+
+        JsonNode page = new ObjectMapper().valueToTree(tab.reload().page());
+        assertThat(findField(page.get("node"), "age").path("value").asText()).isEqualTo("30");
+        assertThat(findField(page.get("node"), "age").has("validationError")).isFalse();
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void keptInputIsDroppedWhenAListenerPutsAnotherBeanIntoTheModel(StateLocation location) {
+        var tab = opened(location);
+        click(tab, "save-action", Map.of("name", "Bee", "age", "abc", "email", "bea@example.com"));
+
+        var ops = click(tab, "next-action", Map.of());
+        assertThat(merged(ops, "name")).containsEntry("value", "Ned");
+        assertThat(merged(ops, "age")).containsEntry("value", "50").containsEntry("validationError", null);
+
+        JsonNode page = new ObjectMapper().valueToTree(tab.reload().page());
+        assertThat(findField(page.get("node"), "age").path("value").asText()).isEqualTo("50");
     }
 
     // ── checked as the user leaves a field ─────────────────────────────────
@@ -264,13 +310,13 @@ class FormBindingBeanViewTest {
     @EnumSource(StateLocation.class)
     void aSavedRowIsWrittenIntoItsBean(StateLocation location) {
         var tab = opened(location);
-        event(tab, "customers-edit", "click", "c2", Map.of());
+        event(tab, "table-edit", "click", "c2", Map.of());
 
-        var invalid = click(tab, "customers-save", Map.of("customers.name", "Dee", "customers.age", "-3"));
+        var invalid = click(tab, "table-save", Map.of("table.name", "Dee", "table.age", "-3"));
         assertThat(targets(invalid)).containsExactly("c2");
         assertThat(customers.get("c2").describe()).isEqualTo("Di/52/di@example.com");
 
-        var ops = click(tab, "customers-save", Map.of("customers.name", "Dee", "customers.age", "53"));
+        var ops = click(tab, "table-save", Map.of("table.name", "Dee", "table.age", "53"));
         assertThat(customers.get("c2").describe()).isEqualTo("Dee/53/di@example.com");
         assertThat(saved).containsExactly("Dee/53/di@example.com");
         assertThat(merged(ops, "c2")).containsEntry("cells", null);

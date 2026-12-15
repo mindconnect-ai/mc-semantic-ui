@@ -15,7 +15,7 @@ import java.util.Optional;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** Writing a form's values back: into a bean through setters, into a new record, without the engine. */
+/** Writing a form's values back: into a bean through setters, into a new record — through the public API, without the engine. */
 class FormBindingTwoWayTest {
 
     /** A bean with one property per kind. */
@@ -74,11 +74,12 @@ class FormBindingTwoWayTest {
     }
 
     @Test
-    void writeBeanIfValidWritesEveryKindThroughItsSetter_andTheStateShowsWhatTheBeanNowHolds() {
+    void writeBeanIfValidWritesEveryKindThroughItsSetter_andTheFormShowsWhatTheBeanNowHolds() {
         var booking = new Booking();
-        var state = BOOKING_FORM.stateOf(booking);
+        var form = new OneForm<>(BOOKING_FORM);
+        var event = form.event(validBooking());
 
-        assertThat(BOOKING_FORM.writeBeanIfValid(submitted(validBooking()), state, booking)).isTrue();
+        assertThat(BOOKING_FORM.writeBeanIfValid(event, booking)).isTrue();
 
         assertThat(booking.title).isEqualTo("Launch");
         assertThat(booking.notes).isEqualTo("two\nlines");
@@ -95,10 +96,9 @@ class FormBindingTwoWayTest {
         assertThat(booking.opens).isEqualTo(LocalDateTime.of(2026, 2, 1, 8, 0));
         assertThat(booking.room).isEqualTo("b");
         assertThat(booking.tags).containsExactly("y", "x");
-        // " Launch " was sent; the field now shows the value as written.
-        assertThat(state.input("title")).isEqualTo("Launch");
-        assertThat(state.hasErrors()).isFalse();
-        assertThat(BOOKING_FORM.hasChanges(state, booking)).isFalse();
+        // Nothing is kept: the form shows the bean, " Launch " as "Launch".
+        assertThat(form.kept()).isNull();
+        assertThat(BOOKING_FORM.hasChanges(event, booking)).isFalse();
     }
 
     @Test
@@ -106,11 +106,12 @@ class FormBindingTwoWayTest {
         var booking = new Booking();
         booking.title = "Old";
         booking.seats = 3;
-        var state = BOOKING_FORM.stateOf(booking);
+        var form = new OneForm<>(BOOKING_FORM);
 
         var oneBad = validBooking();
         oneBad.put("seats", "0");
-        assertThat(BOOKING_FORM.writeBeanIfValid(submitted(oneBad), state, booking)).isFalse();
+        assertThat(BOOKING_FORM.writeBeanIfValid(form.event(oneBad), booking)).isFalse();
+        var state = form.kept();
 
         assertThat(booking.title).isEqualTo("Old");
         assertThat(booking.seats).isEqualTo(3);
@@ -131,7 +132,7 @@ class FormBindingTwoWayTest {
         var form = FormBinding.of(from, to).check(to, v -> v.get(to) >= v.get(from), "Must not be before From.");
         var bean = new Bean();
 
-        assertThat(form.writeBeanIfValid(submitted(payload("from", "5", "to", "4")), new FormState(), bean)).isFalse();
+        assertThat(form.writeBeanIfValid(new OneForm<>(form).event(payload("from", "5", "to", "4")), bean)).isFalse();
         assertThat(bean.from).isEqualTo(1);
         assertThat(bean.to).isEqualTo(2);
     }
@@ -146,7 +147,7 @@ class FormBindingTwoWayTest {
                 FormField.text("name", "Name", (Bean b) -> b.name, (b, v) -> b.name = v));
         var bean = new Bean();
 
-        assertThat(form.writeBeanIfValid(submitted(payload("id", "forged", "name", "Ann")), form.stateOf(bean), bean)).isTrue();
+        assertThat(form.writeBeanIfValid(new OneForm<>(form).event(payload("id", "forged", "name", "Ann")), bean)).isTrue();
         assertThat(bean.id).isEqualTo("b-1");
         assertThat(bean.name).isEqualTo("Ann");
     }
@@ -155,7 +156,7 @@ class FormBindingTwoWayTest {
     void writeBeanWritesOnlyTheFieldsTheValuesHave() {
         var name = FormField.text("title", "Title", (Booking b) -> b.title, (b, v) -> b.title = v);
         var seats = FormField.integer("seats", "Seats", (Booking b) -> b.seats, (b, v) -> b.seats = v);
-        var rowValues = FormBinding.of(seats).submit(submitted(payload("seats", "9")), new FormState()).orElseThrow();
+        var rowValues = FormBinding.of(seats).submitInto(submitted(payload("seats", "9")), new FormState()).orElseThrow();
         var booking = new Booking();
         booking.title = "Kept";
 
@@ -170,17 +171,15 @@ class FormBindingTwoWayTest {
         var booking = new Booking();
         booking.title = "Launch";
         booking.fee = new BigDecimal("12.50");
-        var state = BOOKING_FORM.stateOf(booking);
-        assertThat(BOOKING_FORM.hasChanges(state, booking)).isFalse();
+        var form = new OneForm<>(BOOKING_FORM);
+        assertThat(BOOKING_FORM.hasChanges(form.event(payload()), booking)).isFalse();
+        assertThat(BOOKING_FORM.hasChanges(form.event(payload("fee", "12.5", "title", " Launch ")), booking)).isFalse();
+        assertThat(BOOKING_FORM.hasChanges(form.event(payload("fee", "abc")), booking)).isTrue();
+        assertThat(BOOKING_FORM.hasChanges(form.event(payload("fee", "12.50", "seats", "3")), booking)).isTrue();
 
-        state.input("fee", "12.5").input("title", " Launch ");
-        assertThat(BOOKING_FORM.hasChanges(state, booking)).isFalse();
-
-        state.input("fee", "abc");
-        assertThat(BOOKING_FORM.hasChanges(state, booking)).isTrue();
-
-        state.input("fee", "12.50").input("seats", "3");
-        assertThat(BOOKING_FORM.hasChanges(state, booking)).isTrue();
+        // Input the form keeps counts for a field the event does not send.
+        BOOKING_FORM.writeBeanIfValid(form.event(payload("title", "Launch", "seats", "x")), booking);
+        assertThat(BOOKING_FORM.hasChanges(form.event(payload("title", "Launch")), booking)).isTrue();
     }
 
     // ── records ────────────────────────────────────────────────────────────
@@ -198,28 +197,29 @@ class FormBindingTwoWayTest {
 
     @Test
     void writeRecordIfValidCopiesTheExistingRecordWithTheFormsValues() {
-        var state = PRODUCT_FORM.stateOf(EXISTING);
+        var form = new OneForm<>(PRODUCT_FORM);
 
         Optional<Product> written = PRODUCT_FORM.writeRecordIfValid(
-                submitted(payload("sku", "B-2", "name", " New ", "stock", "8", "price", "2.5", "active", true)), state, EXISTING);
+                form.event(payload("sku", "B-2", "name", " New ", "stock", "8", "price", "2.5", "active", true)), EXISTING);
 
         assertThat(written).contains(new Product("p-1", "B-2", "New", 8, new BigDecimal("2.5"), true, List.of("x")));
-        assertThat(state.input("name")).isEqualTo("New");
+        assertThat(form.kept()).isNull();
     }
 
     @Test
     void withoutAnExistingRecordUnboundComponentsAreNullZeroOrFalse() {
-        var values = PRODUCT_FORM.submit(submitted(payload("sku", "B-2", "name", "", "stock", "8", "price", "")),
-                new FormState()).orElseThrow();
+        var values = PRODUCT_FORM.submit(submitted(payload("sku", "B-2", "name", "", "stock", "8", "price", "")))
+                .orElseThrow();
 
         assertThat(PRODUCT_FORM.writeRecord(values)).isEqualTo(new Product(null, "B-2", "", 8, null, false, null));
     }
 
     @Test
     void writeRecordIfValidIsEmptyOnAnyMessage() {
-        var state = PRODUCT_FORM.stateOf(EXISTING);
+        var form = new OneForm<>(PRODUCT_FORM);
 
-        assertThat(PRODUCT_FORM.writeRecordIfValid(submitted(payload("sku", "", "stock", "x")), state, EXISTING)).isEmpty();
+        assertThat(PRODUCT_FORM.writeRecordIfValid(form.event(payload("sku", "", "stock", "x")), EXISTING)).isEmpty();
+        var state = form.kept();
         assertThat(state.fieldError("sku")).isEqualTo("Required.");
         assertThat(state.fieldError("stock")).isEqualTo("Enter a whole number.");
     }
@@ -239,7 +239,7 @@ class FormBindingTwoWayTest {
 
     @Test
     void writeRecordNeedsARecordBinding() {
-        var values = FormBinding.of(SKU).submit(submitted(payload("sku", "A")), new FormState()).orElseThrow();
+        var values = FormBinding.of(SKU).submit(submitted(payload("sku", "A"))).orElseThrow();
         assertThatThrownBy(() -> FormBinding.of(SKU).writeRecord(values))
                 .isInstanceOf(IllegalStateException.class).hasMessageContaining("FormBinding.ofRecord");
     }
@@ -252,7 +252,7 @@ class FormBindingTwoWayTest {
             }
         }
         var form = FormBinding.ofRecord(Positive.class, FormField.integer("amount", "Amount", Positive::amount));
-        var values = form.submit(submitted(payload("amount", "-1")), new FormState()).orElseThrow();
+        var values = form.submit(submitted(payload("amount", "-1"))).orElseThrow();
         assertThatThrownBy(() -> form.writeRecord(values)).isInstanceOf(IllegalArgumentException.class).hasMessage("negative");
     }
 }

@@ -83,12 +83,12 @@ class FormValidatorTest {
         var form = FormBinding.of(NAME, AGE).validateWith(rules);
         var state = new FormState();
 
-        assertThat(form.submit(submitted("name", "", "age", "abc"), state)).isEmpty();
+        assertThat(form.submitInto(submitted("name", "", "age", "abc"), state)).isEmpty();
         assertThat(state.fieldError("name")).isEqualTo("Required.");
         assertThat(state.fieldError("age")).isEqualTo("Enter a whole number.");
         assertThat(rules.fieldsAsked).isEmpty();
 
-        assertThat(form.submit(submitted("name", "root", "age", "3"), state)).isEmpty();
+        assertThat(form.submitInto(submitted("name", "root", "age", "3"), state)).isEmpty();
         assertThat(state.fieldError("name")).isEqualTo("Reserved.");
         assertThat(state.fieldError("age")).isNull();
         assertThat(rules.fieldsAsked).containsExactly("name", "age");
@@ -99,20 +99,20 @@ class FormValidatorTest {
         var form = FormBinding.of(NAME, AGE).validateWith(new RuleBook<>(m -> m.name, m -> m.age));
         var member = new Member("m1", "Ann", 30);
 
-        var state = form.stateOf(member);
-        assertThat(form.writeBeanIfValid(submitted("name", "kid", "age", "20"), state, member)).isFalse();
+        var page = new OneForm<>(form);
+        assertThat(form.writeBeanIfValid(page.event(Map.of("name", "kid", "age", "20")), member)).isFalse();
         assertThat(member.name).isEqualTo("Ann");
         assertThat(member.age).isEqualTo(30);
-        assertThat(state.fieldError("age")).isEqualTo("A kid is under 18.");
-        assertThat(state.input("age")).isEqualTo("20");
+        assertThat(page.kept().fieldError("age")).isEqualTo("A kid is under 18.");
+        assertThat(page.kept().input("age")).isEqualTo("20");
 
-        assertThat(form.writeBeanIfValid(submitted("name", "x", "age", "20"), state, member)).isFalse();
-        assertThat(state.formError()).isEqualTo("Not a member.");
+        assertThat(form.writeBeanIfValid(page.event(Map.of("name", "x", "age", "20")), member)).isFalse();
+        assertThat(page.kept().formError()).isEqualTo("Not a member.");
         assertThat(member.name).isEqualTo("Ann");
 
-        assertThat(form.writeBeanIfValid(submitted("name", "kid", "age", "9"), state, member)).isTrue();
+        assertThat(form.writeBeanIfValid(page.event(Map.of("name", "kid", "age", "9")), member)).isTrue();
         assertThat(member.name).isEqualTo("kid");
-        assertThat(state.hasErrors()).isFalse();
+        assertThat(page.kept()).isNull();
     }
 
     @Test
@@ -120,11 +120,11 @@ class FormValidatorTest {
         var name = FormField.text("name", "Name", Pass::name).required();
         var age = FormField.integer("age", "Age", Pass::age);
         var form = FormBinding.ofRecord(Pass.class, name, age).validateWith(new RuleBook<>(Pass::name, Pass::age));
-        var state = new FormState();
+        var page = new OneForm<>(form);
 
-        assertThat(form.writeRecordIfValid(submitted("name", "kid", "age", "40"), state, null)).isEmpty();
-        assertThat(state.fieldError("age")).isEqualTo("A kid is under 18.");
-        assertThat(form.writeRecordIfValid(submitted("name", "kid", "age", "4"), state, null)).contains(new Pass("kid", 4));
+        assertThat(form.writeRecordIfValid(page.event(Map.of("name", "kid", "age", "40")), null)).isEmpty();
+        assertThat(page.kept().fieldError("age")).isEqualTo("A kid is under 18.");
+        assertThat(form.writeRecordIfValid(page.event(Map.of("name", "kid", "age", "4")), null)).contains(new Pass("kid", 4));
     }
 
     @Test
@@ -132,7 +132,8 @@ class FormValidatorTest {
         var hinted = FormField.integer("age", "Age", (Member m) -> m.age).customize(f -> f.setHint("years"));
         var form = FormBinding.of(NAME, hinted).validateWith(new RuleBook<>(m -> m.name, m -> m.age));
 
-        List<UiField> fields = form.fields(form.stateOf(null), id -> id);
+        List<UiField> fields = new ArrayList<>();
+        form.render(null, null, id -> id, (field, ui) -> fields.add(ui));
         assertThat(fields.get(0).isRequired()).isTrue();
         assertThat(fields.get(1).isRequired()).isTrue();
         assertThat(fields.get(1).getHint()).isEqualTo("years");
@@ -154,7 +155,12 @@ class FormValidatorTest {
             TableColumn.editable(NAME), TableColumn.editable(AGE)).validateWith(new RuleBook<>(m -> m.name, m -> m.age));
 
     @SuiRoute("/members")
-    public static class MembersView extends SuiView<TableState> {
+    public static class MembersView extends SuiView<MembersView.Model> {
+        public static class Model {
+            TableState table = new TableState();
+            transient TablePage<Member> rows;
+        }
+
         private final Map<String, Member> members;
 
         MembersView(Map<String, Member> members) {
@@ -162,16 +168,19 @@ class FormValidatorTest {
         }
 
         @Override
-        protected TableState initialState(RouteParams params) {
-            return new TableState();
+        protected Model initialModel(RouteParams params) {
+            return new Model();
         }
 
         @Override
-        protected UiNode render(TableState s) {
-            return table("members", MEMBER_TABLE, s,
-                    (offset, limit, sort) -> new TableDataSource.Page<>(List.copyOf(members.values()), members.size()))
-                    .onRowSave((rowId, values) -> MEMBER_FORM.writeBeanIfValid(values, s.rowForm(), members.get(rowId)))
-                    .node();
+        protected void beforeRender(Model model) {
+            model.rows = new TablePage<>(List.copyOf(members.values()), members.size());
+        }
+
+        @Override
+        protected UiNode render(Model model) {
+            return table(MEMBER_TABLE, model.table, model.rows, null,
+                    (row, values) -> MEMBER_FORM.writeBeanIfValid(values, row, members.get(row.id())));
         }
     }
 
@@ -186,7 +195,7 @@ class FormValidatorTest {
         var tab = new Tab(engine, "alice");
         tab.open("/members");
 
-        var edit = ((SuiViewEngine.PatchResponse) tab.event("members-edit", "click", "m1", Map.of(),
+        var edit = ((SuiViewEngine.PatchResponse) tab.event("table-edit", "click", "m1", Map.of(),
                 SuiViewEngine.ToastDelivery.INLINE)).patch().getPatches();
         Map<String, Object> cells = (Map<String, Object>) edit.get(0).getAttributes().get("cells");
         assertThat((Map<String, Object>) cells.get("age")).containsEntry("required", true);
@@ -207,7 +216,7 @@ class FormValidatorTest {
     }
 
     private static List<UiPatch.Operation> save(Tab tab, String name, String age) {
-        return ((SuiViewEngine.PatchResponse) tab.event("members-save", "click", null,
-                Map.of("members.name", name, "members.age", age), SuiViewEngine.ToastDelivery.INLINE)).patch().getPatches();
+        return ((SuiViewEngine.PatchResponse) tab.event("table-save", "click", null,
+                Map.of("table.name", name, "table.age", age), SuiViewEngine.ToastDelivery.INLINE)).patch().getPatches();
     }
 }

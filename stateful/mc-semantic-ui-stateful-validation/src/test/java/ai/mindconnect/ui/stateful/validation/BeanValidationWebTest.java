@@ -8,7 +8,6 @@ import ai.mindconnect.ui.model.UiStack;
 import ai.mindconnect.ui.model.UiText;
 import ai.mindconnect.ui.stateful.FormBinding;
 import ai.mindconnect.ui.stateful.FormField;
-import ai.mindconnect.ui.stateful.FormState;
 import ai.mindconnect.ui.stateful.RouteParams;
 import ai.mindconnect.ui.stateful.SuiRoute;
 import ai.mindconnect.ui.stateful.SuiView;
@@ -65,10 +64,9 @@ class BeanValidationWebTest {
             .bind(Supplier.class, FormBinding.of(NAME, EMAIL, LEAD_DAYS).validateOnChange());
 
     @SuiRoute("/supplier")
-    public static class SupplierView extends SuiView<SupplierView.State> {
-        public static class State {
+    public static class SupplierView extends SuiView<SupplierView.Model> {
+        public static class Model {
             public Supplier supplier = new Supplier();
-            public FormState form = new FormState();
         }
 
         private final List<String> saved;
@@ -78,20 +76,20 @@ class BeanValidationWebTest {
         }
 
         @Override
-        protected State initialState(RouteParams params) {
-            State s = new State();
-            s.supplier.setName("Acme");
-            s.supplier.setLeadDays(5);
-            return s;
+        protected Model initialModel(RouteParams params) {
+            Model model = new Model();
+            model.supplier.setName("Acme");
+            model.supplier.setLeadDays(5);
+            return model;
         }
 
         @Override
-        protected UiNode render(State s) {
-            return UiStack.of("page")
-                    .child(UiText.of("heading", s.supplier.getName() + " delivers in " + s.supplier.getLeadDays() + " days"))
-                    .child(form("supplier", SUPPLIER_FORM, s.form, s.supplier)
-                            .action(on(UiAction.primary("save", "Save")).click(e -> {
-                                if (SUPPLIER_FORM.writeBeanIfValid(e, s.form, s.supplier)) saved.add(s.supplier.getName());
+        protected UiNode render(Model model) {
+            return UiStack.of(
+                    UiText.of("heading", model.supplier.getName() + " delivers in " + model.supplier.getLeadDays() + " days"),
+                    form(SUPPLIER_FORM, model.supplier)
+                            .action(on(UiAction.primary("Save")).click(e -> {
+                                if (SUPPLIER_FORM.writeBeanIfValid(e, model.supplier)) saved.add(model.supplier.getName());
                             })));
         }
     }
@@ -162,7 +160,7 @@ class BeanValidationWebTest {
         open(location);
         assertThat(find(page.get("node"), "name").path("required").asBoolean()).isTrue();
         assertThat(find(page.get("node"), "leadDays").path("max").asText()).isEqualTo("30");
-        String save = find(page.get("node"), "save").at("/onClick/url").asText();
+        String save = find(page.get("node"), "save-action").at("/onClick/url").asText();
 
         JsonNode invalid = post(save, "{\"name\":\" \",\"email\":\"nope\",\"leadDays\":\"40\"}");
         assertThat(merged(invalid, "name").path("validationError").asText()).isEqualTo("must not be blank");
@@ -191,5 +189,20 @@ class BeanValidationWebTest {
         JsonNode good = post(change, "{\"leadDays\":\"3\"}");
         assertThat(targets(good)).containsExactlyInAnyOrder("leadDays", "heading");
         assertThat(merged(good, "heading").path("text").asText()).isEqualTo("Acme delivers in 3 days");
+    }
+
+    @ParameterizedTest
+    @EnumSource(StateLocation.class)
+    void inputTheBeanRefusedIsCheckedAgainBySave(StateLocation location) throws Exception {
+        open(location);
+        String change = find(page.get("node"), "leadDays").at("/onChange/url").asText();
+        String save = find(page.get("node"), "save-action").at("/onClick/url").asText();
+        post(change, "{\"leadDays\":\"x\"}");
+
+        // The bean never saw "x"; the save reads it again and refuses it. The field already shows "x" and
+        // its message, as the change left it: nothing to patch.
+        JsonNode saveAttempt = post(save, "{\"name\":\"Acme\",\"email\":\"\",\"leadDays\":\"x\"}");
+        assertThat(saved).isEmpty();
+        assertThat(saveAttempt.get("patches")).isEmpty();
     }
 }

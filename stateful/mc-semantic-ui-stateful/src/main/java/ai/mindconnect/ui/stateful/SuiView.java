@@ -4,8 +4,12 @@ import ai.mindconnect.ui.model.UiDialog;
 import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiToast;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Deque;
+import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -13,63 +17,61 @@ import java.util.Set;
 import java.util.TreeSet;
 
 /**
- * A server-side stateful view: state that lives between requests, a
- * {@link #render(Object)} that turns it into a {@link UiNode} tree, and Java
- * listeners bound to nodes while rendering.
+ * A page with a model: a plain object that holds everything the page shows
+ * and lives between requests, a {@link #render} that turns it into a
+ * {@link UiNode} tree, and Java listeners bound while rendering that change
+ * the model — the framework renders again and sends the browser what changed.
  *
  * <pre>{@code
  * @SuiRoute("/counter")
- * public class CounterView extends SuiView<CounterView.State> {
+ * public class CounterPage extends SuiView<CounterPage.Model> {
  *
- *     public static class State { int count; }
+ *     public static class Model { int count; }
  *
- *     @Override protected State initialState(RouteParams params) { return new State(); }
+ *     @Override protected Model initialModel(RouteParams params) { return new Model(); }
  *
- *     @Override protected UiNode render(State s) {
- *         return UiStack.of("counter")
- *             .child(UiText.of("count", "Clicked " + s.count + " times"))
- *             .child(on(UiAction.primary("inc", "+1")).click(e -> s.count++));
+ *     @Override protected UiNode render(Model model) {
+ *         return UiStack.of(
+ *             UiText.of("Clicked " + model.count + " times"),
+ *             on(UiAction.primary("+1")).click(e -> model.count++));
  *     }
  * }
  * }</pre>
  *
- * <p><b>The contract.</b> {@code render} is a pure function of the state: it
- * is called again after every event, and everything it binds with
- * {@link #on(UiNode)} is bound again. Listeners therefore never have to
- * survive between requests — only the state does, as JSON. A handler changes
- * the state (or calls {@link #toast}, {@link #navigate}); the framework
- * re-renders, diffs the new tree against the one the client has, and sends
- * the difference.
+ * <p><b>The model</b> is a plain JSON-able class — fields, a no-arg
+ * constructor — and holds the application's own objects: the customer being
+ * edited, the page of products shown. It is stored as the instance's view
+ * state, so {@code render} needs no data access: {@link #initialModel} loads
+ * what the page shows first, and the listeners that change it load what it
+ * shows next. A {@code transient} field is not stored; fill it in
+ * {@link #beforeRender}. Collaborators (services, repositories) come through
+ * the constructor: the factory the view is registered with makes one per
+ * call.
  *
- * <p><b>Ids.</b> Every node that receives events needs an {@code id}, and ids
- * should be stable across renders — derive them from your data
- * ({@code "order-" + order.id()}), never from a counter. An id that changes on
- * every render costs a {@code REPLACE} on every event.
+ * <p><b>Components</b> are fields of the view, created with it:
+ * {@code private final Counter counter = new Counter();}, mounted in
+ * {@code render} with a part of the model, {@code counter.of(model.apples)}.
+ * What they tell the view arrives through {@link #on(Event, java.util.function.BiConsumer)}.
  *
- * <p><b>State.</b> {@code S} is a plain JSON-able class the view owns —
- * public fields or getters/setters, a no-arg constructor. Collaborators
- * (services, repositories) come through the view's constructor and are never
- * part of the state: the factory the view is registered with makes one per
- * call, {@code register(() -> new OrdersView(orders))}.
- *
- * <p><b>Dialogs.</b> An open dialog is state, not an event: decide in
- * {@code render} whether to call {@link #dialog(UiDialog)}, and the diff opens
- * or closes it on the client. The user closing it — ×, backdrop, Escape —
- * is an event like any other: {@code on(dialog).close(e -> s.editing = null)}.
- *
- * <p><b>Components.</b> A part of the page with state and listeners of its
- * own, used in several views or several times on one, is a
- * {@link SuiComponent}, placed with {@link #child}.
+ * <p><b>Ids</b> are made for listeners that have none; a node the diff
+ * should match across renders without a listener needs no id either —
+ * the framework names it after its place. Ids must be unique on a page.
  */
-public abstract class SuiView<S> extends SuiStatefulPart<S> {
+public abstract class SuiView<M> extends SuiStatefulPart<M> {
 
     // ── set by the engine ──────────────────────────────────────────────────
     private ViewContext context;
+    private PageForms forms = new PageForms();
     // ── per render ─────────────────────────────────────────────────────────
     private Map<String, UiEventHandler> handlers;
     private List<UiDialog> dialogs;
     private Set<String> topics;
     private String title;
+    private Deque<Mount> mounts;
+    private Set<String> mountPrefixes;
+    private Map<UiNode, UiNode> replacements;
+    /** Every dialog made in this render, open or not: none stays in the tree. */
+    private Set<UiNode> madeDialogs;
     // ── per event ──────────────────────────────────────────────────────────
     private final List<UiToast> toasts = new ArrayList<>();
     private String navigateTo;
@@ -79,14 +81,24 @@ public abstract class SuiView<S> extends SuiStatefulPart<S> {
     }
 
     /**
-     * The state a fresh instance starts with. {@code params} are the query
-     * parameters of the {@code GET} that opened the view.
+     * The model a fresh instance starts with, with the data it shows loaded.
+     * {@code params} are the query parameters of the {@code GET} that opened
+     * the view.
      */
-    protected abstract S initialState(RouteParams params);
+    protected abstract M initialModel(RouteParams params);
+
+    /**
+     * Brings the model up to date with the data behind it — runs when the
+     * page is shown again (a reload, the back button) and when a topic it
+     * subscribes to is published. Empty by default: a model that only holds
+     * its own input has nothing to refresh.
+     */
+    protected void refresh(M model) {
+    }
 
     /** The browser title for this render; {@code null} keeps the default. */
     protected final void title(String title) {
-        requireRendering();
+        currentMount();
         this.title = title;
     }
 
@@ -108,21 +120,84 @@ public abstract class SuiView<S> extends SuiStatefulPart<S> {
         this.context = context;
     }
 
+    /** The model a fresh instance starts with. */
+    public final M newModel(RouteParams params) {
+        return initialModel(params);
+    }
+
+    /** Runs {@link #refresh} as a listener of the page would run. */
+    public final void doRefresh(M model) {
+        refresh(model);
+    }
+
+    /** The forms' kept input, as loaded with the model and stored with it. */
+    final PageForms forms() {
+        return forms;
+    }
+
+    final void useForms(PageForms forms) {
+        this.forms = forms;
+    }
+
     /** Runs {@link #render} and collects what it, and every component in it, bound and declared. */
-    public final Rendered doRender(S state) {
+    public final Rendered doRender(M model) {
+        if (RENDERING.get() != null) throw new IllegalStateException("a view renders while another one does");
         handlers = new LinkedHashMap<>();
         dialogs = new ArrayList<>();
         topics = new TreeSet<>();
         title = null;
+        mounts = new ArrayDeque<>();
+        mountPrefixes = new HashSet<>();
+        replacements = new IdentityHashMap<>();
+        madeDialogs = Collections.newSetFromMap(new IdentityHashMap<>());
+        RENDERING.set(this);
+        forms.startRender();
         try {
-            UiNode node = renderPart(state);
+            UiNode node = renderAt(new Mount(this, model, "", null));
+            node = settle(node);
+            forms.endRender();
             return new Rendered(node, List.copyOf(dialogs), Map.copyOf(handlers), title,
                     Collections.unmodifiableSet(topics));
         } finally {
+            RENDERING.remove();
             handlers = null;
             dialogs = null;
             topics = null;
+            mounts = null;
+            mountPrefixes = null;
+            replacements = null;
+            madeDialogs = null;
         }
+    }
+
+    /**
+     * After the render: dialogs leave the tree for the page's dialog layer,
+     * nodes asked to be replaced are, and a dialog nobody listens to the
+     * close of gets a listener that keeps it open.
+     */
+    private UiNode settle(UiNode root) {
+        Set<UiNode> declared = madeDialogs;
+        UiNode replaced = replacements.remove(root);
+        if (replaced != null) root = replaced;
+        if (root != null && declared.contains(root)) root = null;
+        if (root != null) settleChildren(root, declared);
+        for (UiDialog dialog : dialogs) {
+            settleChildren(dialog, declared);
+            if (dialog.getOnClose() == null) {
+                addHandler(dialog.getId(), "close", e -> { });
+                dialog.setOnClose(context.eventTrigger(dialog.getId(), "close", false, null));
+            }
+        }
+        return root;
+    }
+
+    private void settleChildren(UiNode node, Set<UiNode> declared) {
+        NodeTree.replaceChildren(node, child -> {
+            UiNode replacement = replacements.remove(child);
+            if (replacement != null) return replacement;
+            return declared.contains(child) ? null : child;
+        });
+        for (UiNode child : NodeTree.children(node)) settleChildren(child, declared);
     }
 
     /** Toasts and navigation a handler asked for, cleared on read. */
@@ -156,6 +231,27 @@ public abstract class SuiView<S> extends SuiStatefulPart<S> {
         return context;
     }
 
+    Mount topMount() {
+        return mounts == null ? null : mounts.peek();
+    }
+
+    void enter(Mount mount) {
+        if (!mountPrefixes.add(mount.prefix)) {
+            throw new IllegalStateException(mount.describe() + " is mounted twice at \"" + mount.prefix
+                    + "\" — mount each part of the model once, or name the mounts: of(\"name\", part)");
+        }
+        mounts.push(mount);
+    }
+
+    void leave(Mount mount) {
+        mounts.pop();
+    }
+
+    /** After the render, {@code node} is replaced by {@code replacement} wherever it is in the tree. */
+    void replaceAfterRender(UiNode node, UiNode replacement) {
+        replacements.put(node, replacement);
+    }
+
     void addHandler(String nodeId, String event, UiEventHandler handler) {
         String key = key(nodeId, event);
         if (handlers.containsKey(key)) {
@@ -165,8 +261,9 @@ public abstract class SuiView<S> extends SuiStatefulPart<S> {
         handlers.put(key, handler);
     }
 
-    void declareDialog(UiDialog dialog) {
-        dialogs.add(dialog);
+    void declareDialog(UiDialog dialog, boolean open) {
+        madeDialogs.add(dialog);
+        if (open) dialogs.add(dialog);
     }
 
     void declareTopic(String topic) {

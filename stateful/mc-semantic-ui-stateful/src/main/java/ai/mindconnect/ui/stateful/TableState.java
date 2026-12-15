@@ -5,12 +5,12 @@ import com.fasterxml.jackson.annotation.JsonAutoDetect;
 import com.fasterxml.jackson.annotation.JsonInclude;
 
 /**
- * What a bound table keeps between events: the page — with pages the one
- * shown, with "load more" how many pages are loaded —, the sort, and the row
- * being edited with its {@link FormState}. Never the rows: the
- * {@link TableDataSource} is asked for them in every render.
+ * The model of a table: the page — with pages the one shown, with "load
+ * more" how many pages are loaded —, the sort, and the row being edited with
+ * what was typed into it. The rows are next to it in the model, as a
+ * {@link TablePage} that {@link TableBinding#load} fills for this state.
  *
- * <p>Put one in the state of the view or component that shows the table,
+ * <p>Put one in the model of the view or component that shows the table,
  * {@code new TableState()} to start on the first page, unsorted. Plain JSON,
  * defaults left out: {@code {"page":2,"sortColumn":"price","sortDirection":"DESC"}}.
  */
@@ -54,12 +54,8 @@ public final class TableState {
         return editingRowId;
     }
 
-    /**
-     * Input and messages of the row being edited; {@code null} when none is.
-     * A save handler puts a message here — {@link FormState#fieldError} — to
-     * keep the row in edit mode.
-     */
-    public FormState rowForm() {
+    /** Input and messages of the row being edited; {@code null} when none is. */
+    FormState rowForm() {
         return rowForm;
     }
 
