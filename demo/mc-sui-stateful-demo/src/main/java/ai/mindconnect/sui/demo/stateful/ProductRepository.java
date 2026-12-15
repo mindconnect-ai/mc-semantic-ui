@@ -2,6 +2,7 @@ package ai.mindconnect.sui.demo.stateful;
 
 import ai.mindconnect.ui.stateful.TableSort;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -25,7 +26,7 @@ public class ProductRepository {
         for (int i = 0; i < names.length; i++) {
             String category = CATEGORIES.get(i % CATEGORIES.size());
             save(new Product(UUID.randomUUID(), String.format("SKU-%03d", i + 1), names[i],
-                    category, 1990L + i * 350L, i % 7 != 3));
+                    category, BigDecimal.valueOf(1990L + i * 350L, 2), i % 7 != 3));
         }
     }
 
@@ -36,7 +37,7 @@ public class ProductRepository {
             Comparator<Product> by = switch (sort.column()) {
                 case "name" -> Comparator.comparing(Product::name, String.CASE_INSENSITIVE_ORDER);
                 case "category" -> Comparator.comparing(Product::category);
-                case "price" -> Comparator.comparingLong(Product::priceCents);
+                case "price" -> Comparator.comparing(Product::price);
                 case "active" -> Comparator.comparing(Product::active);
                 default -> Comparator.comparing(Product::sku);
             };

@@ -68,10 +68,10 @@ public final class StatefulDemo {
         };
         var products = new ProductRepository();
         var views = new SuiViewEndpoint(settings, store, new ObjectMapper().findAndRegisterModules())
-                .register(CounterView::new)
-                .register(SupplierView::new)
-                .register(() -> new ProductsView(products));
-        products.onChange(() -> views.publish(ProductsView.TOPIC));
+                .register(CounterPage::new)
+                .register(SupplierPage::new)
+                .register(() -> new ProductsPage(products));
+        products.onChange(() -> views.publish(ProductsPage.TOPIC));
         var document = new SuiHtmlDocument(new SuiServerRenderer());
         var router = new UiRouter()
                 .add(views)
