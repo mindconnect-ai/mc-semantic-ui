@@ -230,6 +230,10 @@ fresh empty one, so nothing has to be moved by hand at release time.
   upload trigger was collected and dropped. An endpoint reads them with
   `form()` or `body(type)`; an upload without a payload sends what it always
   sent. The JavaFX client does the same for a trigger that names its payload.
+- **The JavaFX client paints `UiDrawerGroup`.** Two drawers at one edge share
+  it side by side or lie as a stack, pushing the content or over it, with the
+  strip's grip and `onActiveChange`, as in the browser. Until now the desktop
+  client did not render a group.
 - **Endpoints: `UiRequest.queries()`** is the whole query string, every name
   with all its values — for an endpoint that passes on what it does not know
   by name.
@@ -407,7 +411,8 @@ fresh empty one, so nothing has to be moved by hand at release time.
   reported through `onActiveChange` with `{id}` in the URL. The group owns
   edge, scope, mode and the strip's size (`size`, `minSize`, `maxSize`,
   `resizable`); a drawer inside keeps its title, icon, badge, content and
-  state. Rendered by the browser, the server and the JavaFX client alike.
+  state. Browser only for now — the server-side template and the JavaFX
+  painter are still to come.
   Outside a group, a drawer the user opens at an edge where another is
   open sends that one to its handle: it would otherwise lie under the new
   one with its own handle hidden, unreachable.
