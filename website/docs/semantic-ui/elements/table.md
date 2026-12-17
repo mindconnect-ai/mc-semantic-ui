@@ -37,7 +37,7 @@ pagination trigger.*
 | `icon` | `String` | Leading icon token in the header, before the title. See [icons](./icon.md). |
 | `headerExtra` | `UiNode` | Node rendered in the header bar between title and actions — e.g. a compact search form. The bar renders when there is a title, a headerExtra **or** an action. |
 | `columns` | `List<UiColumn>` | Column definitions, left to right. See [`column`](./column.md). |
-| `rows` | `List<UiRow>` | The data rows. Empty renders a single "No rows." cell. See [`row`](./row.md). |
+| `rows` | `List<UiRow>` | The data rows. Empty renders a single "No rows." cell. A row may show a node in a cell (`row.cells`), e.g. a field to edit it in place. See [`row`](./row.md). |
 | `actions` | `List<UiAction>` | Table-level buttons in the header bar (New, Export, …). The bar renders when there is a title **or** at least one action. |
 | `actionsOverflow` | `WRAP` · `MENU` | What the button bar does when its buttons do not fit one row. `WRAP` (default) takes another line; `MENU` keeps one row and folds the buttons that do not fit, from the end, into a trailing "⋯" menu — see [responsive](../responsive.md#button-bars-wrap-or-a--more-menu). |
 | `rowActions` | `List<UiAction>` | One shared action template rendered into a trailing cell of *every* row. `{id}` in the trigger `url` is replaced with the row's id. |
@@ -158,7 +158,8 @@ UiTable.of("products", "Products")
 ```
 
 With a `sortTrigger` the server sorts instead — the placeholders are filled in
-per header, exactly like `{page}` in `pageTrigger`:
+per header, exactly like `{page}` in `pageTrigger`. Without JavaScript the
+server-rendered header is then a link (a `GET` trigger) or a one-button form:
 
 ```java
        .sortTrigger(UiTrigger.go("/products?sort={column}&dir={direction}"))

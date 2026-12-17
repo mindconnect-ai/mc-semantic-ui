@@ -242,6 +242,8 @@ class UiRouterTest {
         assertEquals(1, request.query("size", 1));
         assertEquals("fallback", request.query("q", "fallback"));
         assertEquals(java.util.List.of("a", "b"), request.queries("tag"));
+        assertEquals(java.util.List.of("page", "tag"), java.util.List.copyOf(request.queries().keySet()));
+        assertEquals(java.util.List.of("a", "b"), request.queries().get("tag"));
         assertEquals("acme", request.value("namespace", String.class));
 
         var counter = request.session().get("counter", () -> new int[1]);
@@ -254,6 +256,21 @@ class UiRouterTest {
         assertEquals("event: delta\nid: 4\ndata: {\"text\":\"hi\"}\n\n",
                 UiEventSink.frame("delta", 4L, Map.of("text", "hi")));
         assertEquals("event: log\ndata: one\ndata: two\n\n", UiEventSink.frame("log", null, "one\ntwo"));
+    }
+
+    @Test
+    void sendsATriggerAsTheEventTheClientFires() {
+        var sent = new java.util.ArrayList<String>();
+        UiEventSink sink = new UiEventSink() {
+            public void send(String event, Object data) { sent.add(UiEventSink.frame(event, null, data)); }
+            public void send(String event, long id, Object data) { }
+            public void heartbeat() { }
+            public void close() { }
+            public void onClose(Runnable whenClosed) { }
+        };
+        sink.trigger(ai.mindconnect.ui.model.UiTrigger.api("POST", "/refresh"));
+        assertEquals(java.util.List.of(
+                "event: trigger\ndata: {\"url\":\"/refresh\",\"method\":\"POST\",\"behavior\":\"APPLY_RESPONSE\"}\n\n"), sent);
     }
 
     @Test

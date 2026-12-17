@@ -1,6 +1,7 @@
 package ai.mindconnect.ui.endpoint;
 
 import ai.mindconnect.ui.model.UiPatch;
+import ai.mindconnect.ui.model.UiTrigger;
 import com.fasterxml.jackson.databind.ObjectMapper;
 
 /**
@@ -25,6 +26,16 @@ public interface UiEventSink {
     }
 
     /**
+     * Asks the client to fire {@code trigger} as if the page had, with the
+     * page's request headers and its answer applied as usual: the way to say
+     * "fetch what changed" when the server knows that something did but not
+     * what the page should show. The browser client fires it by itself.
+     */
+    default void trigger(UiTrigger trigger) {
+        send(TRIGGER_EVENT, trigger);
+    }
+
+    /**
      * Says that the work is finished although the stream stays open, as a
      * chat's does between turns: the client stops showing it as running.
      * {@link #close()} ends the stream itself.
@@ -38,6 +49,9 @@ public interface UiEventSink {
 
     /** The event that tells a client the work is finished. */
     String DONE_EVENT = "done";
+
+    /** The event a client fires as a {@link UiTrigger}. */
+    String TRIGGER_EVENT = "trigger";
 
     /**
      * Tells the client the stream is still alive although there is nothing to

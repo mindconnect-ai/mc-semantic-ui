@@ -117,6 +117,7 @@ public class UiTable extends UiNode {
     private String maxHeight;
 
     public UiTable column(UiColumn column)         { columns.add(column);    return this; }
+    public UiTable title(String title)             { setTitle(title);        return this; }
     public UiTable headerExtra(UiNode node)        { this.headerExtra = node; return this; }
     public UiTable icon(String iconToken)          { this.icon = iconToken; return this; }
     /**

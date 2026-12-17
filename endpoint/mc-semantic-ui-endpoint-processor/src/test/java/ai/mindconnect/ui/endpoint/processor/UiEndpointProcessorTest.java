@@ -107,6 +107,13 @@ class UiEndpointProcessorTest {
                     return say("import " + files.size() + " first=" + first.name() + " into=" + into);
                 }
 
+                public record AttachOptions(boolean index, String note) { }
+
+                @UiPost("/attach")
+                UiPatch attach(UiUploadedFile file, AttachOptions options) {
+                    return say("attach " + file.name() + " index=" + options.index() + " note=" + options.note());
+                }
+
                 @UiPost(value = "/{name}/run", stream = true)
                 UiResponse run(String name, Map<String, String> fields) {
                     return UiResponse.stream(sink -> sink.send("line", name + fields));
@@ -151,7 +158,8 @@ class UiEndpointProcessorTest {
         assertEquals(UiRoute.post("/agents/import").upload(), route("IMPORT_CSV"));
         assertEquals(UiRoute.post("/agents/{name}/run").streaming(), route("RUN"));
         assertEquals(UiRoute.get("/agents/export").download(), route("EXPORT"));
-        assertEquals(11, router.routes().size());
+        assertEquals(UiRoute.post("/agents/attach").upload(), route("ATTACH"));
+        assertEquals(12, router.routes().size());
     }
 
     @Test
@@ -249,6 +257,18 @@ class UiEndpointProcessorTest {
                 b -> b.uploads(List.of(file)).query("into", "team"))));
         assertInstanceOf(UiResponse.Stream.class, call("POST", "/agents/billing/run",
                 b -> b.form(java.util.Map.of("prompt", "hi"))));
+    }
+
+    @Test
+    void passesAnUploadAndTheValuesSentBesideIt() throws Exception {
+        var file = new UiUploadedFile("files", "a.csv", "text/csv", 1, () -> new ByteArrayInputStream(new byte[1]));
+        assertEquals("attach a.csv index=true note=Q3 report", toast(call("POST", "/agents/attach",
+                b -> b.uploads(List.of(file)).form(java.util.Map.of("index", "true", "note", "Q3 report")))));
+
+        UiTrigger attach = trigger("attach", new Class<?>[] {String.class}, "upload-options");
+        assertEquals(UiTrigger.Behavior.UPLOAD, attach.getBehavior());
+        assertEquals("/agents/attach", attach.getUrl());
+        assertEquals("upload-options", attach.getPayload());
     }
 
     @Test
@@ -427,7 +447,7 @@ class UiEndpointProcessorTest {
         UiEndpointBinding binding = bindings.get(0);
         assertEquals("demo.AgentEndpoints", binding.type().getName());
         var bound = new UiRouter().add(binding.endpoints(binding.type().getConstructor().newInstance()));
-        assertEquals(11, bound.routes().size());
+        assertEquals(12, bound.routes().size());
     }
 
     private static String one(String name) {

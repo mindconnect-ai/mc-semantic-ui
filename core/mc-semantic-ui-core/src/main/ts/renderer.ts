@@ -19,7 +19,7 @@ import { renderSectionEntry } from "./renderers/section-entry.js";
 import { renderStack }        from "./renderers/stack.js";
 import { renderScrollPane }   from "./renderers/scrollpane.js";
 import { renderIFrame }       from "./renderers/iframe.js";
-import { renderTable, outlineTable } from "./renderers/table.js";
+import { renderTable, outlineTable, tableRowParts, renderTableRow, renderEmptyTableRow } from "./renderers/table.js";
 import { renderColumn }       from "./renderers/column.js";
 import { renderRow }          from "./renderers/row.js";
 import { renderHeader }       from "./renderers/header.js";
@@ -71,6 +71,7 @@ export {
 // dispatcher like any other; the handler slot is the older way of replacing
 // how a row is drawn, and the "item" handler delegates to it.
 import { defaultRenderItem } from "./renderers/shared.js";
+import { suggestPicksUnder } from "./renderers/suggest.js";
 import type { OutlineHandler } from "./snapshot.js";
 import { renderAppShell } from "./renderers/app-shell.js";
 
@@ -1161,25 +1162,6 @@ export class SuiRenderer {
     }
 
     /**
-     * Handles patch ops that address a table's rows or columns. Tables
-     * render with their full model embedded as {@code data-node} (see
-     * renderTable); a matching patch edits that model and re-renders the
-     * whole table through the morpher, which keeps thead/tbody/selection
-     * consistent and preserves focus/scroll.
-     *
-     * <p>Handled cases — returns {@code true} when consumed:
-     * <ul>
-     *   <li>{@code REPLACE} a {@code row}/{@code column} node whose target
-     *       id matches a model row/column;</li>
-     *   <li>{@code REMOVE} where the target id matches a model row/column;</li>
-     *   <li>{@code APPEND} a {@code row} node targeting the table itself
-     *       (appends to {@code rows}; an existing id is replaced instead so
-     *       repeated appends stay idempotent).</li>
-     * </ul>
-     * Anything else (e.g. patching a cell-template subtree, whose suffixed
-     * ids never match model entries) falls back to the generic DOM path.
-     */
-    /**
      * The target with {@code op.attributes} written over it.
      *
      * <p>A shallow merge on purpose: naming a field replaces it whole, so
@@ -1221,93 +1203,218 @@ export class SuiRenderer {
      * they were.
      */
     private keepUserInput(merged: UiNode, attributes: Record<string, unknown>, target: HTMLElement): UiNode {
-        if (!this.inputReader) return merged;
-        let live: Record<string, unknown>;
-        try { live = this.inputReader(target); } catch { return merged; }
-        if (!live || Object.keys(live).length === 0) return merged;
-
-        const withLive = (node: unknown, replacedByMerge: (key: string) => boolean): unknown => {
-            if (node == null || typeof node !== "object") return node;
-            if (Array.isArray(node)) {
-                let changed = false;
-                const out = node.map(child => {
-                    const next = withLive(child, () => false);
-                    if (next !== child) changed = true;
-                    return next;
-                });
-                return changed ? out : node;
-            }
-            const record = node as Record<string, unknown>;
-            let copy: Record<string, unknown> | null = null;
-            if (record.type === "field" && typeof record.id === "string" && record.editable === true
-                && record.fieldType !== "FILE" && Object.prototype.hasOwnProperty.call(live, record.id)
-                && !replacedByMerge("value")) {
-                copy = { ...record, value: live[record.id] };
-            }
-            for (const [key, value] of Object.entries(record)) {
-                if (value == null || typeof value !== "object" || replacedByMerge(key)) continue;
-                const next = withLive(value, () => false);
-                if (next !== value) (copy ??= { ...record })[key] = next;
-            }
-            return copy ?? node;
-        };
-        return withLive(merged, key => Object.prototype.hasOwnProperty.call(attributes, key)) as UiNode;
+        const live = this.readUserInput(target);
+        if (!live) return merged;
+        // A field whose picks came from the server as suggestions knows their
+        // labels only on the page: they are added to its options, or the redraw
+        // would show the ids the picks stand for.
+        return withUserInput(merged, live, key => Object.prototype.hasOwnProperty.call(attributes, key),
+            suggestPicksUnder(target)) as UiNode;
     }
 
+    /** What the user has entered below {@code target}, or {@code null} when there is nothing to keep. */
+    private readUserInput(target: HTMLElement): Record<string, unknown> | null {
+        if (!this.inputReader) return null;
+        let live: Record<string, unknown>;
+        try { live = this.inputReader(target); } catch { return null; }
+        return live && Object.keys(live).length > 0 ? live : null;
+    }
+
+    /**
+     * Handles patch ops that land inside a table. Tables render with their
+     * full model embedded as {@code data-node} (see renderTable); a patch
+     * edits that model and redraws as little as it has to:
+     * <ul>
+     *   <li>a row ({@code REPLACE}/{@code MERGE}/{@code REMOVE} on its id,
+     *       {@code APPEND} of a {@code row} to the table) — that row's
+     *       {@code <tr>}, and in it only the cells that came out different;
+     *       every other row keeps its elements;</li>
+     *   <li>a node inside the table (a field in a cell, a header button) —
+     *       that node's element, as anywhere else;</li>
+     *   <li>a column — the whole table, since it changes a cell in every
+     *       row.</li>
+     * </ul>
+     * Returns {@code true} when consumed. Anything else — a patch on the
+     * table itself, a node drawn from a cellTemplate or row action (whose
+     * suffixed ids are not in the model) — goes the generic DOM path.
+     *
+     * <p>Rows used to be patched by redrawing the whole table from the
+     * patched model. A morph keeps the elements but puts every control's
+     * value back to the model's, so a row being edited lost what the user had
+     * typed whenever any other row changed.
+     */
     private applyTablePatch(op: UiPatchOperation, target: HTMLElement): boolean {
         const wrapper = target.closest<HTMLElement>('[data-sui="table"][data-node]');
         if (!wrapper) return false;
-        let model: { rows?: Array<{ id?: string }>; columns?: Array<{ id?: string }> };
+        let model: UiTable;
         try { model = JSON.parse(wrapper.getAttribute("data-node")!); }
         catch { return false; }
         const rows = model.rows ?? (model.rows = []);
         const cols = model.columns ?? (model.columns = []);
-        const type = (op.node as { type?: string } | undefined)?.type;
+        const node = op.node as { type?: string; id?: string } | undefined;
+        const rowIdx = rows.findIndex(x => x.id === op.targetId);
+        const colIdx = rowIdx < 0 ? cols.findIndex(x => x.id === op.targetId) : -1;
 
-        let changed = false;
-        if (op.op === "APPEND" && target === wrapper && type === "row") {
-            const idx = rows.findIndex(x => x.id != null && x.id === (op.node as { id?: string }).id);
-            if (idx >= 0) rows[idx] = op.node as never; else rows.push(op.node as never);
-            changed = true;
-        } else if (target !== wrapper && op.op === "REPLACE" && (type === "row" || type === "column")) {
-            const list = type === "row" ? rows : cols;
-            const idx = list.findIndex(x => x.id === op.targetId);
-            if (idx < 0) return false;
-            list[idx] = op.node as never;
-            changed = true;
-        } else if (target !== wrapper && op.op === "MERGE") {
-            // A merge inside a table has to go through the table's own model
-            // for the same reason a replace does, and one more besides. The
-            // generic path would render the row on its own, and a row rendered
-            // outside a table is a key/value <dl> by design (see renderRow) —
-            // so a merge on a row would have swapped a <tr> for a definition
-            // list and taken the cells with it.
-            const ri = rows.findIndex(x => x.id === op.targetId);
-            const ci = ri < 0 ? cols.findIndex(x => x.id === op.targetId) : -1;
-            if (ri < 0 && ci < 0) return false;
-            const list = ri >= 0 ? rows : cols;
-            const idx = ri >= 0 ? ri : ci;
-            list[idx] = Object.assign({}, list[idx], op.attributes ?? {}) as never;
-            changed = true;
-        } else if (target !== wrapper && op.op === "REMOVE") {
-            const ri = rows.findIndex(x => x.id === op.targetId);
-            const ci = ri < 0 ? cols.findIndex(x => x.id === op.targetId) : -1;
-            if (ri < 0 && ci < 0) return false;
-            if (ri >= 0) rows.splice(ri, 1); else cols.splice(ci, 1);
-            changed = true;
+        if (target === wrapper) {
+            // Anything else addressed to the table itself is a change to the
+            // table as a whole, and the generic path redraws it.
+            if (op.op !== "APPEND" || node?.type !== "row") return false;
+            const row = node as UiTableRow;
+            const idx = row.id == null ? -1 : rows.findIndex(x => x.id === row.id);
+            const shown = idx >= 0 ? this.tableRowElement(wrapper, row.id!) : null;
+            if (idx >= 0 && shown) {
+                // An id the table already has is replaced, so repeated appends stay idempotent.
+                const old = rows[idx];
+                rows[idx] = row;
+                this.redrawTableRow(model, old, row, shown);
+            } else {
+                if (idx >= 0) rows.splice(idx, 1);
+                const wasEmpty = rows.length === 0;
+                rows.push(row);
+                if (!this.addTableRow(wrapper, model, row, wasEmpty)) return false;
+            }
+        } else if (rowIdx >= 0) {
+            // A row: only its <tr> changes, and in it only the cells that come
+            // out different. The other rows keep their elements, and with them
+            // what the user typed, the focus and the scroll position.
+            const old = rows[rowIdx];
+            if (op.op === "REPLACE" && node?.type === "row") {
+                rows[rowIdx] = node as UiTableRow;
+                this.redrawTableRow(model, old, rows[rowIdx], target);
+            } else if (op.op === "MERGE") {
+                const merged = Object.assign({}, old, op.attributes ?? {}) as UiTableRow;
+                merged.cells = this.cellsKeepingUserInput(old.cells, merged.cells, target);
+                rows[rowIdx] = merged;
+                this.redrawTableRow(model, old, merged, target);
+            } else if (op.op === "REMOVE") {
+                rows.splice(rowIdx, 1);
+                this.models.delete(op.targetId);
+                this.animateLeave(target);
+                if (rows.length === 0) this.addTableRow(wrapper, model, null, false);
+            } else {
+                return false;
+            }
+        } else if (colIdx >= 0) {
+            // A column changes a cell in every row, so the table is redrawn —
+            // from a model that holds what the user has entered, so nothing
+            // typed into a row is lost to it.
+            if (op.op === "REPLACE" && node?.type === "column") cols[colIdx] = node as UiTableColumn;
+            else if (op.op === "MERGE") cols[colIdx] = Object.assign({}, cols[colIdx], op.attributes ?? {}) as UiTableColumn;
+            else if (op.op === "REMOVE") cols.splice(colIdx, 1);
+            else return false;
+            model = this.keepUserInput(model as UiNode, {}, wrapper) as UiTable;
+            this.withTailChase(wrapper, () => {
+                this.morph(wrapper, this.render(model as never), "outerHTML");
+            });
+        } else {
+            // A node inside the table — a field in a row's cell, a button in
+            // the header. The element is patched as anywhere else; the table's
+            // model learns of it too, or the next row patch or redraw would
+            // bring the old node back.
+            const at = locateIn(model, op.targetId);
+            if (!at) return false;
+            if (op.op === "MERGE") {
+                const current = heldAt(at) as UiNode;
+                const attributes = op.attributes ?? {};
+                const merged = this.keepUserInput(Object.assign({}, current, attributes) as UiNode, attributes, target);
+                setAt(at, merged);
+                this.morph(target, this.render(merged), "outerHTML");
+            } else if (op.op === "REPLACE" && node) {
+                setAt(at, node);
+                this.morph(target, this.render(node as UiNode), "outerHTML");
+            } else if (op.op === "REMOVE") {
+                if (Array.isArray(at.parent)) at.parent.splice(at.key as number, 1);
+                else delete at.parent[at.key as string];
+                this.models.delete(op.targetId);
+                // As anywhere: an item in a list in a cell takes its <li> along.
+                const li = target.closest("li");
+                this.animateLeave(li && wrapper.contains(li) ? li : target);
+            } else {
+                return false;
+            }
         }
-        if (!changed) return false;
-        this.withTailChase(wrapper, () => {
-            this.morph(wrapper, this.render(model as never), "outerHTML");
-        });
-        // The table's model was read back out of the DOM and patched there, so
-        // the copy of the tree still holds the table as it was: put the patched
-        // one in its place, or a snapshot would report stale rows.
+        // The table's model is the one in its data-node; the model index and
+        // the copy of the tree take the patched one too, or a later merge on
+        // the table or a snapshot would see the old rows.
+        wrapper.setAttribute("data-node", JSON.stringify(model));
         if (wrapper.id) {
-            this.replaceInTree(wrapper.id, model as unknown as UiNode);
+            this.models.set(wrapper.id, model as UiNode);
+            this.replaceInTree(wrapper.id, model as UiNode);
             this.treeChanged(wrapper.id, op.op);
         }
         return true;
+    }
+
+    /** The {@code <tr>} of the row with this id in the table, if it is on the page. */
+    private tableRowElement(wrapper: HTMLElement, rowId: string): HTMLElement | null {
+        const element = document.getElementById(rowId);
+        return element && element.tagName === "TR" && wrapper.contains(element) ? element : null;
+    }
+
+    /**
+     * Brings a row's {@code <tr>} from {@code before} to {@code after}: each
+     * cell is drawn for both, and only the cells that differ are morphed. The
+     * whole row is morphed only when its own tag or its number of cells
+     * changes, which a row patch on its own does not do.
+     */
+    private redrawTableRow(table: UiTable, before: UiTableRow, after: UiTableRow, tr: HTMLElement): void {
+        const was = tableRowParts(table, before, this);
+        const now = tableRowParts(table, after, this);
+        const tds = Array.from(tr.children).filter(child => child.tagName === "TD") as HTMLElement[];
+        if (was.open !== now.open || tds.length !== now.cells.length || was.cells.length !== now.cells.length) {
+            this.morph(tr, `${now.open}${now.cells.join("")}</tr>`, "outerHTML");
+            return;
+        }
+        now.cells.forEach((html, i) => {
+            if (html !== was.cells[i]) this.morph(tds[i], html, "outerHTML");
+        });
+    }
+
+    /**
+     * Adds a row's {@code <tr>} at the end of the table's body — or, with
+     * {@code row} null, the placeholder of a table that has none left. The
+     * placeholder goes when the first row comes. False when the table has no
+     * body to add to.
+     */
+    private addTableRow(wrapper: HTMLElement, table: UiTable, row: UiTableRow | null, wasEmpty: boolean): boolean {
+        const tbody = wrapper.querySelector<HTMLElement>(":scope > .sui-table-scroll > table > tbody");
+        if (!tbody) return false;
+        if (wasEmpty) tbody.querySelector(".sui-table-empty")?.parentElement?.remove();
+        // A <tbody> to parse in, because a <tr> outside a table body is not one.
+        const holder = document.createElement("tbody");
+        holder.innerHTML = row ? renderTableRow(table, row, this) : renderEmptyTableRow(table);
+        const tr = holder.firstElementChild;
+        if (!tr) return true;
+        this.withTailChase(tbody, () => { tbody.appendChild(tr); });
+        if (row) this.animateEnter([tr]);
+        return true;
+    }
+
+    /**
+     * The cells of a merged row, with what the user has entered kept where
+     * the merge did not say otherwise — the rule {@link #keepUserInput}
+     * applies to any MERGE, per cell. A cell the merge left as it was stays
+     * the same node, so its {@code <td>} is not redrawn at all; a cell node
+     * that changed (a field that got a {@code validationError}) keeps the
+     * user's value unless its own {@code value} changed.
+     */
+    private cellsKeepingUserInput(before: UiTableRow["cells"], after: UiTableRow["cells"], tr: HTMLElement): UiTableRow["cells"] {
+        if (!before || !after || before === after) return after;
+        const live = this.readUserInput(tr);
+        const cells: Record<string, UiNode> = {};
+        for (const [key, cell] of Object.entries(after)) {
+            const was = before[key] as unknown as Record<string, unknown> | undefined;
+            const now = cell as unknown as Record<string, unknown>;
+            if (was && JSON.stringify(was) === JSON.stringify(now)) {
+                cells[key] = was as unknown as UiNode;
+            } else if (live && was && now && was.type === now.type && was.id === now.id) {
+                cells[key] = withUserInput(now, live,
+                    k => JSON.stringify(was[k]) !== JSON.stringify(now[k])) as UiNode;
+            } else {
+                cells[key] = cell;
+            }
+        }
+        return cells;
     }
 
     /**
@@ -1743,4 +1850,76 @@ function heldAt(at: { parent: Record<string, unknown> | unknown[]; key: string |
 /** Whether a value is the node with this id. */
 function isNodeWithId(value: unknown, id: string): boolean {
     return isNodeLike(value) && (value as { id?: unknown }).id === id;
+}
+
+/**
+ * {@code node} with {@code live} — the user's input, field id → value —
+ * written into its editable fields, except where {@code replacedByMerge} says
+ * the merge itself supplies that part (checked on {@code node}'s own keys
+ * only). Copy on write: nodes without a field whose value changes come back
+ * as they were. {@code picks} are the suggestions the user has picked, per
+ * field id: a field with {@code suggest} gets them added to its options, since
+ * their labels are known on the page only.
+ */
+type SuggestPicks = Map<string, Array<{ value: string; label: string }>>;
+const NO_PICKS: SuggestPicks = new Map();
+function withUserInput(node: unknown, live: Record<string, unknown>, replacedByMerge: (key: string) => boolean,
+                       picks: SuggestPicks = NO_PICKS): unknown {
+    if (node == null || typeof node !== "object") return node;
+    if (Array.isArray(node)) {
+        let changed = false;
+        const out = node.map(child => {
+            const next = withUserInput(child, live, () => false, picks);
+            if (next !== child) changed = true;
+            return next;
+        });
+        return changed ? out : node;
+    }
+    const record = node as Record<string, unknown>;
+    let copy: Record<string, unknown> | null = null;
+    if (record.type === "field" && typeof record.id === "string" && record.editable === true
+        && record.fieldType !== "FILE" && Object.prototype.hasOwnProperty.call(live, record.id)
+        && !replacedByMerge("value")) {
+        copy = { ...record, value: live[record.id] };
+        const shown = record.suggest && !replacedByMerge("options") ? picks.get(record.id) : undefined;
+        if (shown && shown.length > 0) {
+            const known = Array.isArray(record.options) ? record.options as Array<{ value?: string }> : [];
+            const added = shown.filter(p => !known.some(o => o?.value === p.value));
+            if (added.length > 0) copy.options = [...known, ...added];
+        }
+    }
+    for (const [key, value] of Object.entries(record)) {
+        if (value == null || typeof value !== "object" || replacedByMerge(key)) continue;
+        const next = withUserInput(value, live, () => false, picks);
+        if (next !== value) (copy ??= { ...record })[key] = next;
+    }
+    return copy ?? node;
+}
+
+/**
+ * Where the node with this id sits inside a table's model, below its rows,
+ * header and actions. Not in its columns or row actions: those are templates,
+ * drawn once per row under ids of their own.
+ */
+function locateIn(table: UiTable, id: string): { parent: Record<string, unknown> | unknown[]; key: string | number } | null {
+    const walk = (value: unknown): { parent: Record<string, unknown> | unknown[]; key: string | number } | null => {
+        if (value == null || typeof value !== "object") return null;
+        const entries: Array<[string | number, unknown]> = Array.isArray(value)
+            ? value.map((child, i) => [i, child])
+            : Object.entries(value as Record<string, unknown>)
+                .filter(([key]) => value !== table || (key !== "columns" && key !== "rowActions"));
+        for (const [key, child] of entries) {
+            if (isNodeWithId(child, id)) return { parent: value as Record<string, unknown> | unknown[], key };
+            const hit = walk(child);
+            if (hit) return hit;
+        }
+        return null;
+    };
+    return walk(table);
+}
+
+/** Puts a node where {@link locateIn} found the old one. */
+function setAt(at: { parent: Record<string, unknown> | unknown[]; key: string | number }, node: unknown): void {
+    if (Array.isArray(at.parent)) at.parent[at.key as number] = node;
+    else at.parent[at.key as string] = node;
 }

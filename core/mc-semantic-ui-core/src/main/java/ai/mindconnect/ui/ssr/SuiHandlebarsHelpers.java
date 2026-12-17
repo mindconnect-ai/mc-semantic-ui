@@ -173,8 +173,12 @@ public final class SuiHandlebarsHelpers {
         // {{{sortTh table column}}} → one <th>. A plain header for a normal
         // column; for a sortable one a <button> carrying the sort state, and
         // — when the table has a sortTrigger — a data-trigger with {column}
-        // and {direction} substituted. Byte-for-byte parity with
-        // sortAttrs()/sortControl() in renderers/table.ts.
+        // and {direction} substituted. Parity with sortAttrs()/sortControl()
+        // in renderers/table.ts, plus what a page without JavaScript needs to
+        // follow the trigger, as pageButton does for the pagination: a GET
+        // without payload becomes an <a href>, anything else a one-button
+        // <form>. The control keeps its data-trigger, so the bus still
+        // dispatches it where it is loaded.
         hb.registerHelper("sortTh", (ctx, opts) -> {
             if (!(ctx instanceof ai.mindconnect.ui.model.UiTable table)
                     || !(opts.param(0, null) instanceof ai.mindconnect.ui.model.UiColumn col)) {
@@ -194,25 +198,37 @@ public final class SuiHandlebarsHelpers {
             String nextDir  = (active && asc) ? "DESC" : "ASC";
             String indicator = active ? (asc ? "↑" : "↓") : "↕";
 
-            String trigger = "";
-            if (table.getSortTrigger() != null) {
-                var t = table.getSortTrigger();
-                var copy = new ai.mindconnect.ui.model.UiTrigger();
-                copy.setMethod(t.getMethod());
-                copy.setBehavior(t.getBehavior());
-                copy.setPayload(t.getPayload());
-                copy.setUrl(t.getUrl() == null ? null : t.getUrl()
-                        .replace("{column}", java.net.URLEncoder.encode(key, java.nio.charset.StandardCharsets.UTF_8))
-                        .replace("{direction}", nextDir.toLowerCase(java.util.Locale.ROOT)));
-                trigger = " data-trigger='" + encodeTrigger(copy, mapper) + "'";
+            String th = "<th" + idAttr + " class=\"sui-th-sortable" + (active ? " is-sorted" : "")
+                    + "\" aria-sort=\"" + ariaSort + "\">";
+            String sortAttrs = " class=\"sui-sort-btn\" data-sui-sort=\"" + escapeHtml(key) + "\""
+                    + " data-sui-sort-dir=\"" + nextDir + "\"";
+            String inner = label + "<span class=\"sui-sort-indicator\" aria-hidden=\"true\">" + indicator + "</span>";
+            if (table.getSortTrigger() == null) {
+                return new com.github.jknack.handlebars.Handlebars.SafeString(
+                        th + "<button type=\"button\"" + sortAttrs + ">" + inner + "</button></th>");
             }
+            var t = table.getSortTrigger();
+            var copy = new ai.mindconnect.ui.model.UiTrigger();
+            copy.setMethod(t.getMethod());
+            copy.setBehavior(t.getBehavior());
+            copy.setPayload(t.getPayload());
+            copy.setUrl(t.getUrl() == null ? null : t.getUrl()
+                    .replace("{column}", java.net.URLEncoder.encode(key, java.nio.charset.StandardCharsets.UTF_8))
+                    .replace("{direction}", nextDir.toLowerCase(java.util.Locale.ROOT)));
+            String trigger = " data-trigger='" + encodeTrigger(copy, mapper) + "'";
+            String url = escapeAttr(copy.getUrl() == null ? "" : copy.getUrl());
+            String method = copy.getMethod() == null ? "GET" : copy.getMethod().toUpperCase(java.util.Locale.ROOT);
+            if ("GET".equals(method) && (copy.getPayload() == null || copy.getPayload().isBlank())) {
+                return new com.github.jknack.handlebars.Handlebars.SafeString(
+                        th + "<a href=\"" + url + "\"" + sortAttrs + trigger + ">" + inner + "</a></th>");
+            }
+            boolean tunneled = !"GET".equals(method) && !"POST".equals(method);
+            String tunnel = tunneled
+                    ? "<input type=\"hidden\" name=\"_method\" value=\"" + escapeAttr(method) + "\">" : "";
             return new com.github.jknack.handlebars.Handlebars.SafeString(
-                    "<th" + idAttr + " class=\"sui-th-sortable" + (active ? " is-sorted" : "")
-                            + "\" aria-sort=\"" + ariaSort + "\">"
-                            + "<button type=\"button\" class=\"sui-sort-btn\" data-sui-sort=\"" + escapeHtml(key) + "\""
-                            + " data-sui-sort-dir=\"" + nextDir + "\"" + trigger + ">"
-                            + label + "<span class=\"sui-sort-indicator\" aria-hidden=\"true\">" + indicator + "</span>"
-                            + "</button></th>");
+                    th + "<form method=\"" + (tunneled ? "post" : method.toLowerCase(java.util.Locale.ROOT))
+                            + "\" action=\"" + url + "\" class=\"sui-sort-form\">" + tunnel
+                            + "<button type=\"submit\"" + sortAttrs + trigger + ">" + inner + "</button></form></th>");
         });
 
         // {{{shellHeader shell}}} / {{{shellMenu shell}}} → the app shell's two
@@ -341,6 +357,16 @@ public final class SuiHandlebarsHelpers {
         // value and caption for an option that has none.
         hb.registerHelper("choices", (ctx, opts) ->
                 ctx instanceof ai.mindconnect.ui.model.UiField f ? choiceMaps(f) : java.util.List.of());
+
+        // {{{suggestAttrs this}}} → the attributes that hand a field's typing
+        // control to the browser's suggestion enhancer (renderers/suggest.ts):
+        // combobox semantics, the url, and the separator, minimum and debounce
+        // when the model sets them; nothing when the field takes no
+        // suggestions (UiField#getSuggestMode). Twin of suggestAttrs() in
+        // renderers/field.ts, attribute for attribute.
+        hb.registerHelper("suggestAttrs", (ctx, opts) ->
+                ctx instanceof ai.mindconnect.ui.model.UiField f && f.getSuggestMode() != null
+                        ? new com.github.jknack.handlebars.Handlebars.SafeString(suggestAttrs(f)) : "");
 
         // {{{richtext value}}} / {{richtext value}} → a RICHTEXT value reduced to
         // what the editor itself produces (RichTextSanitizer). A plain string:
@@ -476,7 +502,10 @@ public final class SuiHandlebarsHelpers {
                     + " value=\"" + escapeAttr(rowId) + "\"" + checked + ">");
         });
 
-        // {{cell row col}} → renders one table cell. Two modes:
+        // {{cell row col}} → renders one table cell. Three modes:
+        //
+        //  (0) the row has a node in row.cells under the column's key →
+        //      render that node as it is, for this row only.
         //
         //  (a) col.cellTemplate is set → clone the template, run
         //      {dataKey}-substitution against (row.data + row.id), suffix
@@ -522,6 +551,17 @@ public final class SuiHandlebarsHelpers {
                 Object k = colMap.get("dataKey");
                 if (k == null || (k instanceof String s && s.isEmpty())) k = colMap.get("id");
                 dataKey = k == null ? null : k.toString();
+            }
+            // A node the row put into this cell wins over value and template.
+            Object cellNode = null;
+            if (dataKey != null && ctx instanceof ai.mindconnect.ui.model.UiRow r && r.getCells() != null) {
+                cellNode = r.getCells().get(dataKey);
+            } else if (dataKey != null && ctx instanceof Map<?, ?> rowMap && rowMap.get("cells") instanceof Map<?, ?> cells
+                    && cells.get(dataKey) != null) {
+                cellNode = mapper.convertValue(cells.get(dataKey), ai.mindconnect.ui.model.UiNode.class);
+            }
+            if (cellNode != null) {
+                return new com.github.jknack.handlebars.Handlebars.SafeString(renderer.renderChild(cellNode));
             }
             if (cellTemplate != null) {
                 Object substituted = substituteCellTemplate(cellTemplate, subCtx,
@@ -786,6 +826,19 @@ public final class SuiHandlebarsHelpers {
 
     /** Truthiness for the {@code or} helper: non-null, non-false, non-empty. */
     /** A field's choices as template maps; value and label never null (see the `choices` helper). */
+    private static String suggestAttrs(ai.mindconnect.ui.model.UiField f) {
+        var b = new StringBuilder(" autocomplete=\"off\" role=\"combobox\" aria-autocomplete=\"list\" aria-expanded=\"false\"");
+        b.append(" data-sui-suggest=\"").append(com.github.jknack.handlebars.Handlebars.Utils.escapeExpression(f.getSuggest().getUrl())).append('"');
+        String sep = f.getSuggestSeparator();
+        if ("text".equals(f.getSuggestMode()) && sep != null && !sep.isEmpty()) {
+            b.append(" data-sui-suggest-separator=\"").append(com.github.jknack.handlebars.Handlebars.Utils.escapeExpression(sep)).append('"');
+        }
+        if (f.getSuggestMinChars() != null) b.append(" data-sui-suggest-min=\"").append(f.getSuggestMinChars()).append('"');
+        if (f.getSuggestDebounceMs() != null) b.append(" data-sui-suggest-debounce=\"").append(f.getSuggestDebounceMs()).append('"');
+        if (!"text".equals(f.getSuggestMode())) b.append(" data-sui-suggest-mode=\"").append(f.getSuggestMode()).append('"');
+        return b.toString();
+    }
+
     private static java.util.List<java.util.Map<String, Object>> choiceMaps(ai.mindconnect.ui.model.UiField f) {
         return f.choicesInDisplayOrder().stream().map(c -> java.util.Map.<String, Object>of(
                 "value", c.option().getValue() == null ? "" : c.option().getValue(),

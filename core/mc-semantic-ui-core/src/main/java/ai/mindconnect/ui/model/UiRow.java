@@ -26,8 +26,25 @@ public class UiRow extends UiNode {
     /** Column-key → cell value. LinkedHashMap so iteration order matches insertion. */
     private Map<String, Object> data = new LinkedHashMap<>();
 
+    /**
+     * Column-key → a node this row shows in that cell instead of its value —
+     * a field to edit the value in, a pair of buttons. Wins over the value
+     * and over the column's {@code cellTemplate}, for this row only; the
+     * node is rendered as it is, no placeholders filled, no ids suffixed.
+     * Absent for a row of plain values.
+     */
+    @JsonInclude(JsonInclude.Include.NON_EMPTY)
+    private Map<String, UiNode> cells;
+
     public UiRow put(String dataKey, Object value) {
         this.data.put(dataKey, value);
+        return this;
+    }
+
+    /** Shows {@code node} in the cell of column {@code dataKey}; see {@link #cells}. */
+    public UiRow cell(String dataKey, UiNode node) {
+        if (this.cells == null) this.cells = new LinkedHashMap<>();
+        this.cells.put(dataKey, node);
         return this;
     }
 

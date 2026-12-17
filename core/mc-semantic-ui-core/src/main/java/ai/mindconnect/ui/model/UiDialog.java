@@ -37,11 +37,39 @@ public class UiDialog extends UiNode {
     /** The dialog's body — anything that renders as a {@link UiNode}. */
     private UiNode node;
 
+    /**
+     * Fired when the user closes the dialog — its ×, a click on the backdrop,
+     * Escape — instead of the client removing it on its own: the server
+     * decides, and its answer removes the dialog (or keeps it). Without
+     * JavaScript the × is a form posting to this trigger's URL. Wins over
+     * {@link #closeHref}.
+     */
+    private UiTrigger onClose;
+
     public static UiDialog of(String title, String closeHref, UiNode node) {
         var d = new UiDialog();
         d.setTitle(title);
         d.closeHref = closeHref;
         d.node = node;
         return d;
+    }
+
+    /**
+     * A dialog with an id, like {@code UiDrawer.of(id, title, content)}; the
+     * name differs only because {@code of(String, String, UiNode)} already
+     * takes {@code (title, closeHref, node)}.
+     */
+    public static UiDialog withId(String id, String title, UiNode node) {
+        var d = new UiDialog();
+        d.setId(id);
+        d.setTitle(title);
+        d.node = node;
+        return d;
+    }
+
+    /** Sets {@link #onClose}. */
+    public UiDialog onClose(UiTrigger trigger) {
+        this.onClose = trigger;
+        return this;
     }
 }

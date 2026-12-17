@@ -97,12 +97,18 @@ is a sweet spot, and where it explicitly isn't.
 | `ext/mc-semantic-ui-ext-chart`        | Chart extension (bar / line / area / pie / donut, SVG)                     |
 | `ext/mc-semantic-ui-ext-kanban`       | Kanban extension (lanes of cards, dragged between them; SSR too)          |
 | `ext/mc-semantic-ui-ext-calendar`     | Calendar extension (month / week / day views of events; SSR too)          |
+| `stateful/mc-semantic-ui-stateful`    | **Experimental.** Server-side stateful views: Java listeners on nodes, state kept between requests, only the diff on the wire ([README](stateful/mc-semantic-ui-stateful/README.md)) |
+| `stateful/mc-semantic-ui-stateful-postgres` | A `ViewStateStore` in one PostgreSQL table over plain JDBC, so a cluster of nodes shares the stateful views ([README](stateful/mc-semantic-ui-stateful-postgres/README.md)) |
+| `stateful/mc-semantic-ui-stateful-validation` | Bean Validation for the stateful forms and editable tables ([README](stateful/mc-semantic-ui-stateful-validation/README.md)) |
 | `editor/mc-sui-editor`                | Embeddable visual editor (Tree + Property panel + Live preview)            |
 | `editor/mc-sui-editor-app`            | Standalone demo for the editor with sample content                         |
 | `editor/mc-sui-editor-standalone-app` | Backend-free editor SPA: projects/pages in localStorage, live preview, exports to static / Spring Boot / Node |
 | `demo/mc-sui-shop-spring-demo`               | End-to-end demo app: Postgres-backed product CRUD                          |
 | `demo/mc-sui-shop-client-demo`        | Backend-free shop: list + detail dialog + upload, driven by client triggers |
 | `demo/mc-sui-file-explorer-demo`      | File explorer over the real filesystem, with drag-and-drop `UiUpload`      |
+| `demo/mc-sui-quarkus-demo`            | The endpoints on Quarkus: a counter, a stream, an upload with options      |
+| `demo/mc-sui-stateful-demo`           | The product admin as stateful views on the JDK server — no controller per action, SSR and SPA |
+| `demo/mc-sui-stateful-spring-demo`    | Skeleton: stateful views wired under Spring Boot — one configuration class, a table with an edit dialog, push |
 | `demo/mc-sui-shop-node-demo`               | Pure Node.js / Express demo — product list served as plain JSON, no Java   |
 | `demo/mc-sui-widget-demo`             | Static, backend-free showcase of every widget (plain JS `UiNode` literals) |
 
@@ -277,6 +283,36 @@ address nodes by `id`. The SPA renderer applies it via `applyPatch(...)`
 — ideal for chatty interactions and streaming (e.g. appending chat
 tokens) without re-shipping the full tree.
 
+### Stateful views (experimental) — listeners in Java, only the diff on the wire
+
+The add-on `mc-semantic-ui-stateful` adds a second way to program the same
+UI. A page class holds a model — a plain object with what the page shows —
+and a `render` method; listeners bound while rendering change the model,
+and the framework keeps it, renders again and sends only what changed:
+
+```java
+@SuiRoute("/counter")
+public class CounterPage extends SuiView<CounterPage.Model> {
+    public static class Model { int count; }
+
+    @Override protected Model initialModel(RouteParams params) { return new Model(); }
+
+    @Override protected UiNode render(Model model) {
+        return UiStack.of(
+            UiText.of("Clicked " + model.count + " times"),
+            on(UiAction.primary("+1")).click(e -> model.count++));
+    }
+}
+```
+
+Registered by hand and mounted on the endpoint framework, so it runs on
+Spring and on the JDK's own server alike:
+`new UiRouter().add(new SuiViewEndpoint().register(CounterPage::new))`.
+No controller per action, no new client code — the click is an ordinary
+trigger to one generic endpoint and the answer an ordinary `UiPatch`, so it
+also works without JavaScript. See
+[`stateful/mc-semantic-ui-stateful`](stateful/mc-semantic-ui-stateful/README.md).
+
 ## Embed it as a UI island
 
 You don't need a full SPA shell. Drop a `<div>` into any existing page,
@@ -329,9 +365,12 @@ for local handlers, patches and the history caveat.
   framework entirely; the same JSON renders as plain HTML when no JS
   is loaded.
 - **Vaadin Flow** runs the component tree on the server with sticky
-  WebSocket sessions. `semantic-ui` is stateless: the JSON tree is the
-  response to one request, no server-side UI session, no per-user
-  RAM cost.
+  WebSocket sessions. `semantic-ui` is stateless by default: the JSON tree
+  is the response to one request, no server-side UI session, no per-user
+  RAM cost. When you want Vaadin's programming model — listeners in Java,
+  no endpoint per button — the `mc-semantic-ui-stateful` add-on gives you
+  that too, with the state as a JSON document in a pluggable store instead
+  of a sticky session, and the same view still working without JavaScript.
 
 Long-form comparison matrix lives in [`doc/concept.md`](doc/concept.md).
 

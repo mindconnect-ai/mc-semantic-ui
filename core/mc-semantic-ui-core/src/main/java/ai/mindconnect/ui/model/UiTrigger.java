@@ -67,7 +67,8 @@ public class UiTrigger {
     private String method;
     /**
      * Optional id of a UI node whose editable field values are gathered and
-     * sent as the JSON request body. Null = no body (or a plain navigation).
+     * sent as the JSON request body — as form fields beside the files for
+     * {@link Behavior#UPLOAD}. Null = no body (or a plain navigation).
      */
     private String payload;
     /** How the client handles the response. Defaults to {@link Behavior#APPLY_RESPONSE}. */
@@ -227,9 +228,16 @@ public class UiTrigger {
     }
 
     public static UiTrigger upload(String method, String url) {
-        UiTrigger t = new UiTrigger();
-        t.url      = url;
-        t.method   = method;
+        return upload(method, url, null);
+    }
+
+    /**
+     * File upload that sends the values of {@code payloadNodeId}'s fields
+     * along, as form fields beside the files — a checkbox next to the drop
+     * zone that says what to do with the file.
+     */
+    public static UiTrigger upload(String method, String url, String payloadNodeId) {
+        UiTrigger t = api(method, url, payloadNodeId);
         t.behavior = Behavior.UPLOAD;
         return t;
     }

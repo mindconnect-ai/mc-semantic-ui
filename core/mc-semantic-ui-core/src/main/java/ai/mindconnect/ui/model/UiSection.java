@@ -57,6 +57,16 @@ public class UiSection extends UiNode {
     }
 
     /**
+     * Adds a ready-made section — one with an icon, a click listener
+     * ({@code on(entry).click(...)} in a stateful view), {@code selectOnClick}
+     * — in the same chain as the other {@code section(...)} calls.
+     */
+    public UiSection section(UiSectionEntry entry) {
+        sections.add(java.util.Objects.requireNonNull(entry, "entry"));
+        return this;
+    }
+
+    /**
      * Adds a section whose tab renders as a navigation link to
      * {@code href} in SSR mode. The {@code content} is still required so
      * the active panel (selected via {@link #initialSection(String)}) has

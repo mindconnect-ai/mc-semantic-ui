@@ -7,8 +7,9 @@ import TabItem from '@theme/TabItem';
 
 # `row` — one record in a table
 
-**`UiRow`** is a single row of a [`table`](./table.md). It holds two things: a
-`data` map of cell values keyed by the columns' `dataKey`s, and — inherited from
+**`UiRow`** is a single row of a [`table`](./table.md). It holds a `data` map
+of cell values keyed by the columns' `dataKey`s, optionally `cells` — nodes shown
+in place of some of those values —, and — inherited from
 `UiNode` — an `id` that is the row's stable identity. That id is what selection,
 row highlighting and the `{id}` placeholder in row-action triggers all resolve
 against.
@@ -36,6 +37,7 @@ also carries a data key no column asks for — it is simply not rendered.*
 |---|---|---|
 | `id` | `String` | Row identity. Rendered as the `<tr id>`, matched against the table's `selectedRowId` / `selectedRowIds`, and substituted for `{id}` in row-action triggers. |
 | `data` | `Map<String, Object>` | Cell values, keyed by column `dataKey`. A `LinkedHashMap`, so insertion order is preserved (though the *columns* decide render order). |
+| `cells` | `Map<String, UiNode>` | Optional. A node this row shows in a cell instead of its value — a field to edit it in, a pair of buttons — keyed by column `dataKey`. Wins over the value and over the column's `cellTemplate`, for this row only. Rendered as it is: no placeholders filled, no ids suffixed, so give the node ids unique on the page. |
 | `title` | `String` | Inherited from `UiNode`. Unused by the table renderer. |
 | `cssClass` | `String` | Inherited. Not applied to the `<tr>`; the renderer only adds `sui-row--selected`. |
 
@@ -104,6 +106,13 @@ When cells come up blank, compare the two lists first.
 as-is — no number, date or currency formatting happens in the renderer. Put
 already-formatted strings in `data`, or move the presentation into the column's
 [`cellTemplate`](./column.md).
+
+**A cell can hold a node.** `row.cell("price", UiField.decimal(...).asEditable())`
+puts a node into one cell of one row — the way to edit a row in place. Named
+inputs in it travel with a trigger whose `payload` is the table's id (the client
+collects every named control under that element), so a Save button in the same
+row sends what was typed. A `<form>` cannot span the cells of a row, so without
+JavaScript such a Save button posts nothing; in-row editing needs the SPA.
 
 **Row nodes are patch targets.** Because the `<tr>` carries the row id, a
 [patch](../triggers.md) can `REPLACE` or `REMOVE` a single row without re-sending

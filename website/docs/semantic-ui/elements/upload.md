@@ -63,6 +63,10 @@ UiUpload.of("contract", "Signed contract")
         .accept(".pdf")
         .onUpload(UiTrigger.upload("PUT", "/api/contracts/7"));
 
+// With the values of another node sent along as form fields:
+UiUpload.of("chat-file", "Attach a file")
+        .onUpload(UiTrigger.upload("POST", "/api/chat/files", "upload-options"));
+
 // Client-only: the handler receives the File objects, no backend involved.
 UiUpload.of("preview", "Preview an image")
         .accept("image/*")
@@ -96,6 +100,12 @@ trigger would. The bus builds a `FormData`, appends every selected file under
 `multipart/form-data`, and applies the response exactly like `APPLY_RESPONSE` —
 so the server answers with a `UiPage` or a `UiPatch`.
 
+**A `payload` travels as form fields.** A trigger that names a payload node
+(`UiTrigger.upload(method, url, payloadNodeId)`) sends that node's values in
+the same `FormData`, each as text: a checkbox as `true` / `false`, a list as
+one field per entry, nothing for an empty field. See
+[Triggers](../triggers.md#sending-values-along-with-the-files).
+
 **`INVOKE` gets the raw files.** A client handler receives them on
 `ctx.files` as browser `File` objects, which is enough for a preview, a size
 check or a fully offline demo. Return a patch to fold the result back into the
@@ -104,7 +114,9 @@ page, or return nothing if the handler already updated things itself.
 **Upload fires on arrival, not on submit.** The trigger runs on `drop` and on
 the hidden input's `change`. An upload zone sitting inside a
 [`form`](./form.md) is therefore independent of that form's Save button — do
-not expect the files to travel with the form's JSON payload.
+not expect the files to travel with the form's JSON payload. The other way
+round works: name the form as the upload trigger's `payload`, and its values
+travel with the files.
 
 **`accept` filters the picker, it does not validate.** The browser's dialog
 honours it, drag-and-drop largely does not, and neither is a security boundary.
