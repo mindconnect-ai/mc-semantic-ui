@@ -36,6 +36,7 @@
         <module>endpoint/mc-semantic-ui-endpoint-processor</module>
         <module>endpoint/mc-semantic-ui-endpoint-spring</module>
         <module>endpoint/mc-semantic-ui-endpoint-jdk</module>
+        <module>endpoint/mc-semantic-ui-endpoint-quarkus</module>
         <module>ext/mc-semantic-ui-ext-json</module>
         <module>ext/mc-semantic-ui-ext-markdown</module>
         <module>ext/mc-semantic-ui-ext-diagram</module>
@@ -54,6 +55,7 @@
         <module>demo/mc-sui-shop-client-demo</module>
         <module>demo/mc-sui-file-explorer-demo</module>
         <module>demo/mc-sui-merge-demo</module>
+        <module>demo/mc-sui-quarkus-demo</module>
         <!-- No Java; in the reactor so a broken Node demo fails the build. -->
         <module>demo/mc-sui-shop-node-demo</module>
     </modules>

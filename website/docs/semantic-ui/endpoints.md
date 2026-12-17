@@ -10,13 +10,14 @@ address, the server answers with a `UiPage` or a `UiPatch`. The endpoint modules
 let you write that server side **once, without a web framework**, and mount it
 on whatever serves it.
 
-There are three modules:
+There are four modules:
 
 | Module | Package | What it holds |
 |---|---|---|
 | `mc-semantic-ui-endpoint` | `ai.mindconnect.ui.endpoint` | The neutral part: `UiRoute`, `UiEndpoints`, `UiRouter`, `UiHandler`, `UiFilter`, `UiRequest`, `UiResponse`, `UiSession`, `UiEventSink`, `UiUploadedFile`, `UiContent`. No Spring, no servlet API. |
 | `mc-semantic-ui-endpoint-spring` | `ai.mindconnect.ui.endpoint.spring` | The adapter for Spring MVC. Mounts every route as one `RouterFunction`. |
 | `mc-semantic-ui-endpoint-jdk` | `ai.mindconnect.ui.endpoint.jdk` | The adapter for the HTTP server that ships with the JDK. For tests, demos and small tools. |
+| `mc-semantic-ui-endpoint-quarkus` | `ai.mindconnect.ui.endpoint.quarkus` | The adapter for Quarkus. Mounts every route on the Vert.x Web router Quarkus answers HTTP with. |
 
 An endpoint takes a `UiRequest` and returns a `UiResponse`. Neither knows about
 HTTP: there are no status codes, no header names, no `MultipartFile`. The
@@ -742,6 +743,97 @@ await installAll(renderer, bus);
 completely before the handler runs. Sessions are held in memory. It listens on `127.0.0.1` unless told otherwise. Keep it that way, or
 put the application on Spring.
 :::
+
+## Running on Quarkus
+
+`mc-semantic-ui-endpoint-quarkus` serves the same endpoints from a Quarkus
+application. It mounts them on the Vert.x Web router Quarkus answers HTTP
+with, so they sit beside the application's own REST resources and routes.
+
+```xml
+<dependency>
+  <groupId>ai.mindconnect</groupId>
+  <artifactId>mc-semantic-ui-endpoint-quarkus</artifactId>
+  <version>0.6.1</version>
+</dependency>
+```
+
+Having the jar on the classpath is enough: its `UiEndpointRoutes` bean mounts
+the routes when Quarkus sets up its router. It takes the application's
+`UiRouter` bean when there is one. Otherwise it makes a router from the beans
+it finds:
+
+| Bean | Effect |
+|---|---|
+| a class annotated `@UiEndpoint` | Its routes, through the binding the annotation processor wrote. Quarkus removes a bean nothing injects, so annotate the class `@Unremovable` as well. |
+| `UiEndpoints` | Its routes. |
+| `UiFilter` | Runs around every call. |
+| `UiAppShell` | The document a browser gets for every screen, as on [Spring](#one-address-per-screen-the-app-shell). |
+| `UiRequestCustomizer` | Adds what only this host knows to every request: a user, a tenant. It gets the Vert.x `RoutingContext`. |
+| `UiCallInterceptor` | Runs around the answering of a call, on the thread that answers it. The place to bind what the application keeps per thread. |
+| `ObjectMapper` | Reads bodies and writes answers. Without one the adapter uses its own. |
+| `SuiAssetRegistry` | Served at `/sui/assets` and `/sui/assets.js`. Without one it is the registry of the classpath. |
+
+```java
+@ApplicationScoped
+public class AgentUi {
+
+    @Produces
+    @Singleton
+    UiEndpoints agents(AgentService agents) {
+        return new AgentEndpoints(agents, new AgentPages(), new AgentRuns(agents));
+    }
+
+    @Produces
+    @Singleton
+    UiRequestCustomizer user(CurrentUser user) {
+        return (http, request) -> request.user(user.of(http));
+    }
+}
+```
+
+`UiVertxMount` is what does the mounting, and an application can call it
+itself, for a second router or for settings the beans do not cover:
+
+```java
+void mount(@Observes Router http) {
+    UiVertxMount.of(router)
+            .html(new SuiHtmlDocument(new SuiServerRenderer())::render)
+            .maxBodySize(50 * 1024 * 1024)
+            .mount(http);
+}
+```
+
+`UiVertxMount` needs Vert.x Web only, so the same call mounts a router on a
+plain Vert.x server. Its builder takes `mapper`, `html`, `assets`,
+`sessionTimeout`, `maxBodySize`, `customize` and `around`.
+
+What to know:
+
+- **Threads.** Handlers run on a worker thread and may block. A value an
+  earlier Vert.x handler bound to its thread is not there; bind it in a
+  `UiCallInterceptor`.
+- **Calls without a route** are passed on. The application's other routes and
+  its static files answer as before, and Quarkus serves the stylesheets and
+  scripts under `/sui/` from the core's jar by itself.
+- **Uploads** are written to a temporary folder and removed when the call
+  ends. `quarkus.http.limits.max-body-size` (10 MB by default) answers a bare
+  `413` before any route is asked; keep it above `maxBodySize`.
+- **Sessions** are kept in memory and found again through a `SUI_SESSION`
+  cookie, as on the JDK server. The adapter has no login and no CSRF check;
+  those are the application's.
+- **Errors.** An exception that no `onError` maps is handed to Quarkus, which
+  answers `500` with its own error page.
+- **A missing `@Unremovable`** shows as a warning at start that names the
+  class, and its routes answer `404`.
+
+`demo/mc-sui-quarkus-demo` is a whole application in three classes: an
+annotated endpoint class, the page, and a `UiAppShell` that renders the page
+on the server and hands it to the SPA bootstrap.
+
+```bash
+mvn -f demo/mc-sui-quarkus-demo/pom.xml quarkus:dev     # http://localhost:9096
+```
 
 ## Streaming
 
