@@ -34,7 +34,7 @@ an ordinary patch. A view even works without JavaScript.
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-stateful</artifactId>
-  <version>0.6.1</version>
+  <version>0.7.0</version>
 </dependency>
 ```
 
@@ -584,7 +584,7 @@ provider.
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-stateful-validation</artifactId>
-  <version>0.6.1</version>
+  <version>0.7.0</version>
 </dependency>
 <dependency>
   <groupId>org.hibernate.validator</groupId>
@@ -850,7 +850,7 @@ connection pool are the application's:
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-stateful-postgres</artifactId>
-  <version>0.6.1</version>
+  <version>0.7.0</version>
 </dependency>
 <dependency>
   <groupId>org.postgresql</groupId>
@@ -897,12 +897,12 @@ rest is ordinary Spring configuration. The dependencies:
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-stateful</artifactId>
-  <version>0.6.1</version>
+  <version>0.7.0</version>
 </dependency>
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-endpoint-spring</artifactId>
-  <version>0.6.1</version>
+  <version>0.7.0</version>
 </dependency>
 <dependency>
   <groupId>com.github.jknack</groupId>

@@ -34,13 +34,13 @@ maps what you know onto this model.
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-stateful</artifactId>
-  <version>0.6.1</version>
+  <version>0.7.0</version>
 </dependency>
 <!-- a host: the JDK's own server here, or mc-semantic-ui-endpoint-spring -->
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-endpoint-jdk</artifactId>
-  <version>0.6.1</version>
+  <version>0.7.0</version>
 </dependency>
 <!-- renders the page as HTML; optional in the core, so name it -->
 <dependency>
@@ -883,7 +883,7 @@ the stateful module stays free of the API:
 <dependency>
     <groupId>ai.mindconnect</groupId>
     <artifactId>mc-semantic-ui-stateful-validation</artifactId>
-    <version>0.6.1</version>
+    <version>0.7.0</version>
 </dependency>
 <!-- plus a provider, e.g. org.hibernate.validator:hibernate-validator -->
 ```

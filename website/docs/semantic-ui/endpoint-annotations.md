@@ -92,7 +92,7 @@ up in your application.
   <dependency>
     <groupId>ai.mindconnect</groupId>
     <artifactId>mc-semantic-ui-endpoint</artifactId>
-    <version>0.6.0</version>
+    <version>0.7.0</version>
   </dependency>
 </dependencies>
 
@@ -106,7 +106,7 @@ up in your application.
           <path>
             <groupId>ai.mindconnect</groupId>
             <artifactId>mc-semantic-ui-endpoint-processor</artifactId>
-            <version>0.6.0</version>
+            <version>0.7.0</version>
           </path>
         </annotationProcessorPaths>
       </configuration>
@@ -131,7 +131,7 @@ Three things to watch for:
     <path>
       <groupId>ai.mindconnect</groupId>
       <artifactId>mc-semantic-ui-endpoint-processor</artifactId>
-      <version>0.6.0</version>
+      <version>0.7.0</version>
     </path>
   </annotationProcessorPaths>
   ```
