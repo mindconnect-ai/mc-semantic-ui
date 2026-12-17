@@ -1,0 +1,17 @@
+server:
+  port: 9095
+
+# The core's server-side renderer: the shell in StatefulViewConfiguration renders pages with it.
+mindconnect:
+  sui:
+    ssr:
+      enabled: true
+
+demo:
+  views:
+    # SERVER: the instance lives in the ViewStateStore bean, the client holds its id.
+    # CLIENT: the state travels as a signed packet; needs client-state-key.
+    state-location: ${SUI_STATE_LOCATION:SERVER}
+    # Base64 of at least 32 random bytes, e.g. `openssl rand -base64 32`. Never commit a real one.
+    client-state-key: ${SUI_CLIENT_STATE_KEY:}
+    idle-timeout: 30m

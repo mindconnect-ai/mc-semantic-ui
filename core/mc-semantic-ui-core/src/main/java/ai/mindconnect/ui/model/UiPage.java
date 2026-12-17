@@ -6,6 +6,7 @@ import lombok.EqualsAndHashCode;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Top-level document envelope: a renderable {@link #node} subtree plus
@@ -56,6 +57,31 @@ public class UiPage extends UiNode {
      * page renderers don't have to set it unless they want resume support.
      */
     private List<ActiveStream> activeStreams;
+
+    /**
+     * Headers the client sends with every request a trigger on this page
+     * fires, to this page's own origin. An answer that carries a header of
+     * the same name replaces its value for the next request, and the next
+     * page replaces the whole set — a page without it clears it. While a page
+     * carries any, the browser client fires its triggers one after the other,
+     * so no two requests go out with the same value.
+     *
+     * <p>For a server that hands the client something to bring back — a
+     * signed token, a version — without a field in every form.
+     * {@code null} / empty = none (the common case).
+     */
+    private Map<String, String> requestHeaders;
+
+    /**
+     * {@code true}: the browser client fires this page's triggers one after
+     * the other — a trigger waits for the answer to the one before it — so
+     * answers are applied in the order the server gave them. For a server
+     * whose answers build on each other, such as patches against the page as
+     * the previous answer left it. A page with {@link #requestHeaders} is
+     * sequential anyway. {@code null} = triggers run side by side (the common
+     * case).
+     */
+    private Boolean sequentialTriggers;
 
     /**
      * One SSE stream the SPA should re-attach to. Identified by

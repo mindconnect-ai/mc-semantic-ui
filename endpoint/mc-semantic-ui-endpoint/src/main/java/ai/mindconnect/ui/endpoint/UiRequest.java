@@ -46,7 +46,7 @@ public final class UiRequest {
     private UiRequest(Builder b) {
         this.route = b.route;
         this.path = Map.copyOf(b.path);
-        this.query = Map.copyOf(b.query);
+        this.query = java.util.Collections.unmodifiableMap(new LinkedHashMap<>(b.query));
         this.headers = java.util.Collections.unmodifiableMap(b.headers);
         this.fields = b.fields == null ? null : java.util.Collections.unmodifiableMap(new LinkedHashMap<>(b.fields));
         this.json = b.json;
@@ -161,6 +161,15 @@ public final class UiRequest {
     /** Every value the query string has under {@code name}; empty when none. */
     public List<String> queries(String name) {
         return query.getOrDefault(name, List.of());
+    }
+
+    /**
+     * The whole query string, every name with all its values, in the order
+     * sent: for an endpoint that passes on what it does not know by name — the
+     * parameters a page was opened with.
+     */
+    public Map<String, List<String>> queries() {
+        return query;
     }
 
     /**

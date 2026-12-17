@@ -14,6 +14,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
@@ -97,6 +98,40 @@ class UiPageModelSeedTest {
 
         assertFalse(block.contains("</script>"), block);
         assertTrue(block.contains("<\\/script>"), block);
+    }
+
+    @Test
+    void aHybridPageParksItsRequestHeadersForTheClient() throws Exception {
+        var page = pageSaying("hello");
+        page.setRequestHeaders(Map.of("X-Token", "abc.def"));
+
+        assertTrue(render(page, "/sui/bootstrap.js").contains(
+                "<script type=\"application/json\" id=\"sui-request-headers\">{\"X-Token\":\"abc.def\"}</script>"));
+        assertFalse(render(page, null).contains("sui-request-headers"));
+        assertFalse(render(pageSaying("hello"), "/sui/bootstrap.js").contains("sui-request-headers"));
+    }
+
+    @Test
+    void aHybridPageMarksSequentialTriggersOnItsRoot() throws Exception {
+        var page = pageSaying("hello");
+        page.setSequentialTriggers(true);
+
+        assertTrue(render(page, "/sui/bootstrap.js").contains("<div id=\"sui-root\" data-sui-sequential-triggers>"));
+        assertFalse(render(page, null).contains("data-sui-sequential-triggers"));
+        assertFalse(render(pageSaying("hello"), "/sui/bootstrap.js").contains("data-sui-sequential-triggers"));
+    }
+
+    @Test
+    void aHybridPageParksItsActiveStreamsForTheClient() throws Exception {
+        var page = pageSaying("hello");
+        page.setActiveStreams(List.of(UiPage.ActiveStream.of("chan-7", "/chat/7/resume", null, "/chat/7")));
+
+        assertTrue(render(page, "/sui/bootstrap.js").contains(
+                "<script type=\"application/json\" id=\"sui-active-streams\">"
+                        + "[{\"channelId\":\"chan-7\",\"resumeUrl\":\"/chat/7/resume\",\"returnHref\":\"/chat/7\"}]"
+                        + "</script>"));
+        assertFalse(render(page, null).contains("sui-active-streams"));
+        assertFalse(render(pageSaying("hello"), "/sui/bootstrap.js").contains("sui-active-streams"));
     }
 
     /** The smallest RequestAttributes the converter's three lookups need. */

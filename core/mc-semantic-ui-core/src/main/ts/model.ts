@@ -480,6 +480,12 @@ export interface UiTableRow {
     display?: "HIDDEN" | "BLANK";
     id?: string;
     data?: Record<string, unknown>;
+    /**
+     * Column key → a node this row shows in that cell instead of its value
+     * (a field, buttons). Wins over the value and the column's cellTemplate,
+     * for this row only; rendered as it is.
+     */
+    cells?: Record<string, UiNode> | null;
     cssClass?: string;
     /**
      * DOM event triggers, inherited by every node type. `onClick` is also the
@@ -1082,6 +1088,18 @@ export interface UiPage {
      * navigations, F5, and second tabs joining the same session.
      */
     activeStreams?: UiPageActiveStream[];
+    /**
+     * Headers the bus sends with every request a trigger on this page fires,
+     * to this page's own origin. An answer carrying a header of the same name
+     * replaces its value; the next page replaces the whole set. While a page
+     * carries any, the bus fires its triggers one after the other.
+     */
+    requestHeaders?: Record<string, string>;
+    /**
+     * The bus fires this page's triggers one after the other, so answers that
+     * build on each other are applied in order. Implied by requestHeaders.
+     */
+    sequentialTriggers?: boolean;
 }
 
 /**
@@ -1096,6 +1114,12 @@ export interface UiDialog extends UiNodeBase {
     type: "dialog";
     /** URL the close button navigates to (SSR closes by navigation). */
     closeHref?: string;
+    /**
+     * Fired when the user closes the dialog (×, backdrop, Escape) instead of
+     * removing it on the client: the server's answer removes it, or keeps it.
+     * Without JavaScript the × posts to its URL. Wins over `closeHref`.
+     */
+    onClose?: UiTrigger;
     /** The dialog body. Same UiNode types as a regular page node. */
     node?: UiNode;
 }

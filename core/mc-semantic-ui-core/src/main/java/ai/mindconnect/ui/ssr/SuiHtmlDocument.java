@@ -20,6 +20,10 @@ public final class SuiHtmlDocument {
 
     /** Element the hybrid document parks its model in, for the SPA to seed from. */
     public static final String MODEL_ELEMENT_ID = "sui-model";
+    /** Element the hybrid document parks the page's request headers in. */
+    public static final String REQUEST_HEADERS_ELEMENT_ID = "sui-request-headers";
+    /** Element the hybrid document parks the page's active streams in. */
+    public static final String ACTIVE_STREAMS_ELEMENT_ID = "sui-active-streams";
 
     private static final String THEME_LIGHT = "light";
     private static final String THEME_SBB   = "sbb";
@@ -65,11 +69,13 @@ public final class SuiHtmlDocument {
         // The body always wraps the rendered HTML in #sui-root so a SPA
         // bootstrap (if loaded) can attach to it. The wrapper is harmless
         // in pure SSR — it's a single div around the content.
-        String body = "<div id=\"sui-root\">" + html + "</div>";
+        String body = (Boolean.TRUE.equals(page.getSequentialTriggers()) && bootstrapUrl != null
+                ? "<div id=\"sui-root\" data-sui-sequential-triggers>" : "<div id=\"sui-root\">") + html + "</div>";
         String scriptTag = bootstrapUrl == null
                 ? SSR_AUTO_WIRING_SCRIPT
                 : "<script type=\"module\" src=\"" + escapeAttr(bootstrapUrl) + "\"></script>";
-        String model = bootstrapUrl == null ? "" : renderModel(page);
+        String model = bootstrapUrl == null ? "" : renderModel(page) + renderRequestHeaders(page)
+                + renderActiveStreams(page);
 
         return "<!DOCTYPE html>\n<html class=\"sui-theme-" + theme + "\"><head><meta charset=\"UTF-8\">"
                 + themeStylesheets(theme)
@@ -116,6 +122,38 @@ public final class SuiHtmlDocument {
         } catch (Exception e) {
             // A page that renders but cannot be serialised is still a page.
             // Losing MERGE beats losing the screen.
+            return "";
+        }
+    }
+
+    /**
+     * Emits {@link UiPage#getRequestHeaders()} for the SPA to send with its
+     * triggers: the client cannot read the headers of the response that
+     * delivered the document, so the values ride in it, like the model.
+     */
+    private String renderRequestHeaders(UiPage page) {
+        if (page.getRequestHeaders() == null || page.getRequestHeaders().isEmpty()) return "";
+        try {
+            return "<script type=\"application/json\" id=\"" + REQUEST_HEADERS_ELEMENT_ID + "\">"
+                    + mapper.writeValueAsString(page.getRequestHeaders()).replace("</", "<\\/")
+                    + "</script>";
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /**
+     * Emits {@link UiPage#getActiveStreams()} for the SPA to open: a page the
+     * client fetched opens them when it is applied, and a server-rendered one
+     * is never applied, so they ride in the document, like the model.
+     */
+    private String renderActiveStreams(UiPage page) {
+        if (page.getActiveStreams() == null || page.getActiveStreams().isEmpty()) return "";
+        try {
+            return "<script type=\"application/json\" id=\"" + ACTIVE_STREAMS_ELEMENT_ID + "\">"
+                    + mapper.writeValueAsString(page.getActiveStreams()).replace("</", "<\\/")
+                    + "</script>";
+        } catch (Exception e) {
             return "";
         }
     }

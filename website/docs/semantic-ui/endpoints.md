@@ -899,6 +899,7 @@ public final class AgentRuns {
 | `send(event, data)` | Sends one event. A `String` goes out as it is, anything else as JSON. |
 | `send(event, id, data)` | The same with the event's sequence number, so a client can resume after it. |
 | `patch(uiPatch)` | Sends changes to the page. Every client applies them by itself; no handler is needed. |
+| `trigger(uiTrigger)` | Asks the client to fire a trigger as if the page had — "fetch what changed". The browser and JavaFX clients fire it by themselves. |
 | `done()` | Says the work is finished although the stream stays open, as a chat's does between turns. |
 | `heartbeat()` | Tells the client the stream is still alive although there is nothing to say. |
 | `close()` | Ends the stream. Sending after this does nothing. |

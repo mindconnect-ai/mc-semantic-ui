@@ -346,6 +346,31 @@ export class SuiEventBus {
     private csrfOptions: CsrfOptions | false = {};
     private fetcher: typeof fetch = withCsrf(this.rawFetcher, this.csrfOptions);
     private loadingPolicy: LoadingPolicy = "auto";
+    /** The current page's {@link UiPage#requestHeaders}, as the latest answers left them; null when it has none. */
+    private requestHeaders: Record<string, string> | null = null;
+    /** The current page's {@link UiPage#sequentialTriggers}. */
+    private sequentialTriggers = false;
+    /** Where triggers wait for the one before them while the page is sequential or carries request headers. */
+    private triggerQueue: Promise<void> = Promise.resolve();
+    /**
+     * The fetcher behaviours get: {@link #fetcher} plus the page's request
+     * headers on requests to this origin, whose answers may replace them.
+     */
+    private readonly triggerFetch: typeof fetch = async (input, init) => {
+        const carried = this.requestHeaders;
+        if (!carried || !isSameOrigin(input)) return this.fetcher(input, init);
+        const headers = new Headers(init?.headers);
+        for (const [name, value] of Object.entries(carried)) headers.set(name, value);
+        const res = await this.fetcher(input, { ...init, headers });
+        // Only into the set the request went out with: a new page may have replaced it meanwhile.
+        if (this.requestHeaders === carried) {
+            for (const name of Object.keys(carried)) {
+                const answered = res.headers?.get?.(name);
+                if (answered != null) carried[name] = answered;
+            }
+        }
+        return res;
+    };
     /** How this bus names itself; see {@link #id}. */
     private myId: string;
     private historyEnabled = true;
@@ -361,6 +386,8 @@ export class SuiEventBus {
         this.ensureDialogHost();
         this.registerDefaultBehaviors();
         this.seedModelsFromDocument();
+        this.seedRequestHeadersFromDocument();
+        this.seedActiveStreamsFromDocument();
         // A MERGE re-renders its target from the model; this is how it learns
         // what the user has entered since, so the re-render keeps it. Optional
         // call: a bus may be handed a renderer stand-in without the method.
@@ -384,6 +411,16 @@ export class SuiEventBus {
         this.onStreamEvent("patch", (data) => {
             try { this.renderer.applyPatch(JSON.parse(data)); }
             catch (err) { console.error("SuiEventBus: patch parse error", err, data); }
+        });
+        // A trigger event is the server asking the page to fire a trigger, as
+        // a click would: through dispatch, so the page's request headers, its
+        // trigger queue and the answer's handling all apply. Awaited, so the
+        // triggers of one stream go out one after the other.
+        this.onStreamEvent(TRIGGER_EVENT, async (data) => {
+            let trigger: UiTrigger;
+            try { trigger = JSON.parse(data); }
+            catch (err) { console.error("SuiEventBus: trigger parse error", err, data); return; }
+            await this.dispatch(trigger);
         });
     }
 
@@ -788,6 +825,9 @@ export class SuiEventBus {
      */
     applyPage(page: UiPage | null | undefined, fallbackHref?: string): void {
         if (page && page.node) this.renderer.mount(page.node);
+        // A new page brings its own request headers, or none.
+        this.requestHeaders = nonEmptyHeaders(page?.requestHeaders);
+        this.sequentialTriggers = page?.sequentialTriggers === true;
         // A full page render is a fresh screen: drop the previous page's open
         // dialogs and paint this page's own (page.dialogs) into the host. Each
         // dialog is a UiDialog node (a fixed-position .sui-dialog-host overlay
@@ -969,7 +1009,10 @@ export class SuiEventBus {
      * started, which no page lists, still lands in its target whenever that
      * target is on screen.
      */
-    private canReceive(handle: StreamHandle): boolean {
+    private canReceive(handle: StreamHandle, eventName: string): boolean {
+        // A trigger and the done after it land in no element: they are the bus's own business.
+        // Kept waiting for a target a push channel never has, a done would hold up every event after it.
+        if (eventName === TRIGGER_EVENT || eventName === "done") return true;
         return this.findStreamTarget(handle.channelId) != null;
     }
 
@@ -984,7 +1027,7 @@ export class SuiEventBus {
         if (this.flushing.has(handle)) return;
         this.flushing.add(handle);
         try {
-            while (handle.bufferedEvents.length > 0 && this.canReceive(handle)) {
+            while (handle.bufferedEvents.length > 0 && this.canReceive(handle, handle.bufferedEvents[0].event)) {
                 const next = handle.bufferedEvents[0];
                 if (!await this.deliver(next.event, next.data, this.syntheticReplayContext(handle))) return;
                 handle.bufferedEvents.shift();
@@ -1191,6 +1234,42 @@ export class SuiEventBus {
         }
     }
 
+    /**
+     * Picks up the request headers a server-rendered page carries in
+     * `<script type="application/json" id="sui-request-headers">` — the
+     * values a page fetched by the bus brings in its {@code requestHeaders}.
+     */
+    private seedRequestHeadersFromDocument(): void {
+        this.sequentialTriggers = document.getElementById("sui-root")?.hasAttribute?.("data-sui-sequential-triggers") === true;
+        const json = document.getElementById("sui-request-headers")?.textContent;
+        if (!json) return;
+        try {
+            this.requestHeaders = nonEmptyHeaders(JSON.parse(json));
+        } catch (err) {
+            console.warn("SuiEventBus: could not read the page's request headers", err);
+        }
+    }
+
+    /**
+     * Opens the streams a server-rendered page names in
+     * `<script type="application/json" id="sui-active-streams">` — what
+     * {@link #applyPage} does for a page the bus fetched. On the next
+     * microtask, so a fetcher the application sets right after constructing
+     * the bus is the one the streams go out with.
+     */
+    private seedActiveStreamsFromDocument(): void {
+        const json = document.getElementById("sui-active-streams")?.textContent;
+        if (!json) return;
+        let entries: NonNullable<UiPage["activeStreams"]>;
+        try {
+            entries = JSON.parse(json);
+        } catch (err) {
+            console.warn("SuiEventBus: could not read the page's active streams", err);
+            return;
+        }
+        if (Array.isArray(entries) && entries.length > 0) queueMicrotask(() => this.reconnectMissingStreams(entries));
+    }
+
     private ensureDialogHost(): HTMLElement {
         let host = document.getElementById("sui-dialogs");
         if (!host) {
@@ -1229,14 +1308,60 @@ export class SuiEventBus {
         host.innerHTML = html;
     }
 
-    /** Closes the dialog that {@code el} sits inside (its × / backdrop). */
+    /**
+     * Closes the dialog that {@code el} sits inside (its ×, backdrop, Escape).
+     * A dialog with an {@code onClose} trigger is not removed here: the
+     * trigger fires and the answer removes it — or keeps it, if the server
+     * says so —, so the screen never disagrees with whoever owns the dialog.
+     */
     private closeDialogAround(el: HTMLElement): void {
-        const host = el.closest(".sui-dialog-host");
+        const host = el.closest<HTMLElement>(".sui-dialog-host");
         if (!host) return;
+        const onClose = this.parseTriggerAttr(host, "data-close-trigger");
+        if (onClose) {
+            void this.dispatch(onClose, host);
+            return;
+        }
         // Through the renderer, not host.remove(): closing by backdrop click
         // and closing because the server sent a REMOVE are the same event to
         // the person watching, so they get the same animation.
         this.renderer.removeAnimated(host);
+    }
+
+    /**
+     * The topmost open dialog, for an Escape pressed with the focus outside
+     * every dialog — unless the key is meant for what the focus is in: an
+     * open menu, an open drawer's panel.
+     */
+    private escapableDialog(target: HTMLElement | null): HTMLElement | null {
+        if (document.querySelector?.("details.sui-menu-button[open]")) return null;
+        if (target?.closest?.(".sui-drawer--open .sui-drawer-panel, .sui-menu")) return null;
+        const hosts = this.dialogListenerHost?.querySelectorAll?.<HTMLElement>(".sui-dialog-host");
+        return hosts && hosts.length > 0 ? hosts[hosts.length - 1] : null;
+    }
+
+    /** Dialogs that were open at the last look, by id, so a re-render of one does not take the focus again. */
+    private dialogsOpen = new Set<string>();
+
+    /**
+     * Moves the focus into a dialog that has just opened — its first field,
+     * else the dialog box —, as a modal is expected to: Escape and typing
+     * then reach it. A dialog that was open already keeps its focus as it is,
+     * so a patch to it never makes the caret jump.
+     */
+    private focusOpenedDialogs(): void {
+        const hosts = Array.from(this.dialogListenerHost?.querySelectorAll?.<HTMLElement>(".sui-dialog-host") ?? []);
+        const isNew = (h: HTMLElement) => h.id ? !this.dialogsOpen.has(h.id) : !h.hasAttribute("data-sui-seen");
+        const opened = hosts.filter(isNew);
+        hosts.forEach(h => { if (!h.id) h.setAttribute("data-sui-seen", ""); });
+        this.dialogsOpen = new Set(hosts.map(h => h.id).filter(Boolean));
+        const top = opened[opened.length - 1];
+        if (!top || top.contains(document.activeElement)) return;
+        const field = Array.from(top.querySelectorAll<HTMLElement>(".sui-dialog-body input, .sui-dialog-body select, .sui-dialog-body textarea, .sui-dialog-body [contenteditable]"))
+            .find(el => el.getAttribute("type") !== "hidden" && !el.hasAttribute("disabled"));
+        const box = top.querySelector<HTMLElement>(".sui-dialog");
+        if (!field && box && !box.hasAttribute("tabindex")) box.setAttribute("tabindex", "-1");
+        (field ?? box)?.focus({ preventScroll: true });
     }
 
     // ── Automatic progressive enhancement ─────────────────────────────────────
@@ -1295,6 +1420,7 @@ export class SuiEventBus {
     /** Runs the idempotent post-render enhancers over the bus's root and its dialog host. */
     private enhance(): void {
         for (const target of this.enhanceTargets()) this.enhanceWithin(target);
+        try { this.focusOpenedDialogs(); } catch { /* ignore */ }
         // Drawers: handle, minimize, close, Escape, resize — and the user's
         // changes reported to the server through onStateChange / onClose.
         // Document-wide, so once.
@@ -1396,7 +1522,7 @@ export class SuiEventBus {
     private async safeFetch(url: string, init: RequestInit | undefined,
                             ctx: BehaviorContext | null): Promise<Response | null> {
         try {
-            return await this.fetcher(url, this.withJsonAccept(init));
+            return await (ctx?.fetch ?? this.fetcher)(url, this.withJsonAccept(init));
         } catch (cause) {
             void this.reportError({ kind: "network", response: null, cause, url, ctx });
             return null;
@@ -1472,15 +1598,31 @@ export class SuiEventBus {
      * Fires a trigger imperatively, as if a user had clicked an element
      * carrying it. The loading indicator is shown around the dispatch
      * according to {@link #setLoadingPolicy}.
+     *
+     * <p>While the page carries {@link UiPage#requestHeaders}, a trigger waits
+     * for the one before it: the answer to the first may replace a value the
+     * second has to send. So it does on a page marked
+     * {@link UiPage#sequentialTriggers}: answers that build on each other —
+     * patches against the page the previous answer left — must be applied in
+     * the order they were given, and two requests side by side may come back
+     * in either order.
      */
-    async dispatch(trigger: UiTrigger, sourceElement?: HTMLElement, files?: File[]): Promise<void> {
+    dispatch(trigger: UiTrigger, sourceElement?: HTMLElement, files?: File[]): Promise<void> {
+        if (!this.requestHeaders && !this.sequentialTriggers) return this.fire(trigger, sourceElement, files);
+        const turn = this.triggerQueue.then(() => this.fire(trigger, sourceElement, files));
+        this.triggerQueue = turn.catch(() => undefined);
+        return turn;
+    }
+
+    /** {@link #dispatch}, now. */
+    private async fire(trigger: UiTrigger, sourceElement?: HTMLElement, files?: File[]): Promise<void> {
         const ctx: BehaviorContext = {
             trigger,
             payload: trigger.payload ? this.collectPayload(trigger.payload) : null,
             sourceElement: sourceElement ?? this.root,
             url: this.rewriter(trigger.url ?? ""),
             method: (trigger.method ?? "GET").toUpperCase(),
-            fetch: this.fetcher,
+            fetch: this.triggerFetch,
             bus: this,
             files,
         };
@@ -1784,6 +1926,18 @@ export class SuiEventBus {
     }
 
     private handleKeydown(e: KeyboardEvent): void {
+        // Escape closes a dialog, the way its × does: the one the focus is
+        // in, else the topmost open one — unless something took the key
+        // first (an open menu, a drawer the focus is in).
+        if (e.key === "Escape" && !e.defaultPrevented) {
+            const target = e.target as HTMLElement | null;
+            const host = target?.closest?.<HTMLElement>(".sui-dialog-host") ?? this.escapableDialog(target);
+            if (host) {
+                e.preventDefault();
+                this.closeDialogAround(host);
+            }
+            return;
+        }
         if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
         const target = e.target as HTMLElement | null;
         if (!(target instanceof HTMLTextAreaElement)) return;
@@ -2521,9 +2675,9 @@ export class SuiEventBus {
     private async dispatchStreamEvent(eventName: string, data: string,
                                       ctx: BehaviorContext,
                                       handle: StreamHandle): Promise<void> {
-        if (this.canReceive(handle)) await this.flushBuffered(handle);
+        if (handle.bufferedEvents.length > 0) await this.flushBuffered(handle);
         // Not deliverable, or older events still waiting: queue, keep order.
-        if (!this.canReceive(handle) || handle.bufferedEvents.length > 0) {
+        if (!this.canReceive(handle, eventName) || handle.bufferedEvents.length > 0) {
             handle.bufferedEvents.push({ event: eventName, data });
             return;
         }
@@ -2572,6 +2726,31 @@ function applyResponseItem(body: unknown, fallbackHref: string | undefined, bus:
 }
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
+
+/**
+ * The stream event whose data is a {@link UiTrigger} the bus fires through
+ * {@link SuiEventBus#dispatch}: "fetch what changed" from a server that
+ * only knows that something did. Needs no target element.
+ */
+export const TRIGGER_EVENT = "trigger";
+
+/** A copy of {@code headers} when it names any, else null. */
+function nonEmptyHeaders(headers: Record<string, string> | null | undefined): Record<string, string> | null {
+    return headers && typeof headers === "object" && Object.keys(headers).length > 0 ? { ...headers } : null;
+}
+
+/** Whether a request goes to this page's own origin; a relative url does, wherever the bus runs. */
+function isSameOrigin(input: RequestInfo | URL): boolean {
+    const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    try {
+        const base = typeof location === "undefined" ? undefined : location.href;
+        const target = new URL(href, base);
+        return base !== undefined && target.origin === new URL(base).origin;
+    } catch {
+        // No base to resolve against: only a relative url fails to parse.
+        return typeof location === "undefined";
+    }
+}
 
 function readInputValue(
     input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,

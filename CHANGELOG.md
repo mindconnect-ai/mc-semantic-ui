@@ -59,6 +59,120 @@ fresh empty one, so nothing has to be moved by hand at release time.
   `UiAppShell` beans are served with nothing else to wire. `UiVertxMount`
   does the same by hand, and on a plain Vert.x server.
 
+- **Server-side stateful views**, in the new add-on `mc-semantic-ui-stateful`.
+  A page class has a model — a plain object holding what the page shows, the
+  application's own objects included — and a `render(model)`; Java listeners
+  bound while rendering — `on(UiAction.primary("+1")).click(e -> model.count++)`
+  — change the model, and the framework renders again and sends only the
+  difference as a `UiPatch`. No controller endpoint per action. The model is
+  stored between requests as JSON in a pluggable `ViewStateStore` (no sticky
+  sessions), or with `withStateLocation(CLIENT)` as a signed packet in the
+  browser (needs the SPA, at most 4 KB); `transient` fields are not stored
+  and are filled in `beforeRender(model)`. Registered with a factory on a
+  `SuiViewEndpoint`, mounted on a `UiRouter`, so it runs on Spring and on the
+  JDK server; nothing in the wire protocol changed, and it works without
+  JavaScript. See `stateful/mc-semantic-ui-stateful/README.md`.
+- **Stateful components.** `SuiComponent<M>` is created in the parent's
+  `render` and mounted with a part of the model, `counter.of(model.apples)`:
+  the part's place in the model is the id prefix every id in its tree gets,
+  so one component can be mounted many times. It tells its parent through
+  an `Event`, listened to next to where it is created:
+  `on(editor.saved, customer -> …)`. Listeners
+  without an id get one from their label; an id used twice fails the render.
+- **Stateful forms.** `FormBinding` declares a form's fields once — kind,
+  label, getter and setter, rules —; `form(FORM, bean)` shows an object of
+  the model, `writeBeanIfValid(e, bean)` / `writeRecordIfValid(e, record)`
+  write a valid submit into it (`validateOnChange()` per field as the user
+  leaves it). Input that does not reach the object, and its message, is kept
+  by the framework next to the model. `fieldError(e, FIELD, message)` for
+  what only the server can tell; `e.child("billing")` reads a child's form.
+- **Stateful tables.** `TableBinding` declares a table's columns once;
+  `load(tableState, source)` fills a `TablePage` of the model for the page
+  and sort the `TableState` holds, `table(binding, state, rows, reload)`
+  renders it with sorting, paging or "Load more" bound. A column made with
+  `TableColumn.editable(formField)` makes rows editable in place, with the
+  field's kind, rules and per-field errors (needs the SPA).
+- **Stateful forms: a hook for validation libraries.** `FormValidator<T>`
+  — per field after the field's own rules, on the whole bean or record once
+  written, and on the rendered field — attached with
+  `FormBinding.validateWith(…)` or `TableBinding.validateWith(…)`.
+- **Bean Validation for stateful forms**, in the new add-on
+  `mc-semantic-ui-stateful-validation`: `BeanValidation.of(validator)
+  .bind(Customer.class, form)` checks fields with the constraints of the
+  property of the same name, the written bean or record with its class-level
+  constraints, and marks fields required / sets `min`/`max` from the
+  annotations. Works on forms and editable table rows; brings the API only.
+- **`UiAction.primary/secondary/danger(label)`** without an id, for whoever
+  binds the button to name it; `UiTable.title(...)` in the builder chain.
+- **A dialog can tell the server it was closed.** `UiDialog.onClose` is fired
+  by the ×, a click on the backdrop and Escape instead of the client removing
+  the overlay; the answer removes it. Without JavaScript the × is a form
+  posting to the trigger. `UiDialog.withId(id, title, node)` builds a dialog
+  with an id. A dialog that opens takes the focus (its first field, else the
+  box; a patch to an open one leaves the focus alone), and Escape closes the
+  dialog the focus is in, else the topmost one — an open menu or drawer
+  takes it first. In stateful views `dialog("Edit customer", editor)` in
+  `render` declares a dialog and `openDialog(editor, customer)` /
+  `closeDialog(editor)` in a listener open and close it; the ×, the backdrop
+  and Escape close it on the server too, and which dialogs are open, with
+  their models, is kept next to the page's model — a reload shows them again.
+  A double click on the backdrop closes it once and shows nothing more: an
+  event for a control the page no longer has changes nothing (it was a 400
+  and an error toast).
+- **Stateful topics: `on(TOPIC)` subscribes without a listener** — the
+  publish renders the page again, for data read in `beforeRender`. A model
+  whose fields are all `transient` is stored as `{}` instead of failing.
+- **Stateful dialogs: the title can follow the model.**
+  `dialog(product -> product.id() == null ? "New product" : "Edit product", editor)`;
+  a title that changes while the dialog is open is merged. A dialog showing a
+  component is named after the component's class, no longer after its title
+  (`ProductEditComponent` → `product-edit-dialog`, `product-edit.save-action`).
+- **Stateful forms: rules apply to an edited row.**
+  `TableBinding.editWith(form)` edits rows with a form's cross-field rules and
+  validator (Bean Validation included); a rule reading a field that is not an
+  editable column is skipped, and a message on the whole row shows on its
+  first editable cell. Before, `FormBinding.check(...)` never ran in a row.
+- **`UiSection.section(entry)`** adds a ready-made `UiSectionEntry` — with an
+  icon or a click listener (`on(entry).click(...)`) — in the same chain.
+- **`UiPage.sequentialTriggers`** makes the bus fire a page's triggers one
+  after the other, so answers that build on each other are applied in order.
+  Stateful pages set it: with the state on the server, a push refresh and a
+  click could be answered in order and applied the other way round, leaving
+  a stale or broken screen.
+- **Stateful views: a form the view clears is cleared on the screen.** The
+  answer is now the difference to the page as the user left it: the fields
+  whose input the handler read count with what was typed. A form reset after
+  a valid submit empties its fields (it used to keep the typed text, the
+  server believing they were empty already); input no handler read is still
+  left alone.
+- **Stateful push.** A `Topic` constant names what the application tells
+  open pages: a page or component listens in its render,
+  `on(PRODUCTS, () -> …)`, and `views.publish(PRODUCTS)` from anywhere runs
+  only that topic's listeners on every open page that listens, then sends the
+  difference — one SSE stream per page, served to its owner for the topics
+  its last render listened to. A page shown again runs its topics' listeners. `PushBus` is the SPI for a cluster;
+  the in-memory one reaches the pages on its own node.
+- **Durable stores for stateful views.** `FileViewStateStore` keeps each
+  instance as a JSON file in a directory, for a single node whose open pages
+  survive a restart. The new module `mc-semantic-ui-stateful-postgres` adds
+  `PostgresViewStateStore`: one table over plain JDBC on your `DataSource`,
+  shared by every node of a cluster; `createSchema()` creates it.
+- **`mc-sui-stateful-spring-demo`** — stateful views wired under Spring Boot, all in one configuration class.
+- **A table cell can hold a node.** `UiRow.cells` (`row.cell(dataKey, node)`)
+  shows a node — a field, buttons — in one cell of one row instead of its
+  value, ahead of the column's `cellTemplate`; in the browser, SSR and JavaFX.
+- **A stream can ask the page to fetch.** A `trigger` event on an SSE stream
+  carries a `UiTrigger` that the browser client fires through `dispatch`, as a
+  click would — request headers, trigger queue and answer handling included —
+  and the JavaFX client fires too; it needs no target element. Send one with
+  `UiEventSink.trigger(uiTrigger)`.
+- **A server-rendered page opens its streams.** `SuiHtmlDocument` writes a
+  hybrid page's `activeStreams` into `#sui-active-streams`, and the bus opens
+  them when it takes the page over; before, only a page the bus fetched did.
+- **`UiPage.requestHeaders`.** Headers the browser client sends with every
+  request a trigger on the page fires to its own origin; an answer carrying
+  one replaces its value, the next page replaces the set. While a page carries
+  any, its triggers go out one after the other. Not in the JavaFX client.
 - **Endpoints: `UiResponse.done()` and `UiResponse.json(value)`.** The
   first answers a call that has nothing to show (`204` on the web), the second
   writes a list, a record or a single `UiNode` as bare JSON, without a page or
@@ -116,9 +230,25 @@ fresh empty one, so nothing has to be moved by hand at release time.
   upload trigger was collected and dropped. An endpoint reads them with
   `form()` or `body(type)`; an upload without a payload sends what it always
   sent. The JavaFX client does the same for a trigger that names its payload.
+- **Endpoints: `UiRequest.queries()`** is the whole query string, every name
+  with all its values — for an endpoint that passes on what it does not know
+  by name.
 
 ### Fixed
 
+- **A push stream hears every signal, not only the first.** The `done` sent
+  after each trigger waited for a target element a push channel never has,
+  and every later trigger queued behind it: a page got one push and then no
+  more.
+- **Opening a stateful page runs its topic listeners no more.** Without script
+  the redirect to `?_v=…` counted as the page shown again; only a real reload
+  runs them now.
+- **A patch to a table row redraws that row only.** It used to redraw the
+  whole table, which reset what the user had typed into a row being edited
+  (bar the focused field) whenever another row changed or rows were loaded.
+- **Server-sorted table headers work without JavaScript.** With a
+  `sortTrigger`, the SSR header was a `<button type="button">` that did
+  nothing until the SPA loaded; it is now a link (GET) or a one-button form.
 - **A resumed stream sends one `lastSeq`.** The browser and JavaFX clients
   appended `lastSeq=0` to a resume URL that already carried one
   (`?lastSeq=5&lastSeq=0`). The URL now carries exactly one: the last event

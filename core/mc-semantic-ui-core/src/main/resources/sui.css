@@ -1218,6 +1218,9 @@ a.sui-tree-label:hover { text-decoration: underline; }
     padding: var(--sui-space-sm) var(--sui-space-xl); background: none; border: 0; cursor: pointer;
     font: inherit; color: inherit; text-align: left;
 }
+/* Without JavaScript a server-sorted header is a link or a one-button form. */
+a.sui-sort-btn { text-decoration: none; }
+.sui-sort-form { display: block; margin: 0; }
 .sui-sort-btn:hover { color: var(--sui-color-text-body); }
 .sui-sort-btn:focus-visible { outline: 2px solid var(--sui-color-primary); outline-offset: -2px; }
 /* The indicator holds its width so the label doesn't shift when it changes. */
@@ -2265,6 +2268,8 @@ a[data-trigger].is-loading::before,
     font-family: inherit; text-decoration: none;
 }
 .sui-dialog-close:hover { color: var(--sui-color-text); }
+/* The × of a dialog with onClose sits in a form, so it posts without JS. */
+.sui-dialog-close-form { display: contents; }
 .sui-dialog-body { padding: var(--sui-space-xl); overflow: auto; }
 /* The form's own <h2> is redundant when the dialog header already shows the
    title. Hide it inside dialogs so we don't get two stacked titles. */

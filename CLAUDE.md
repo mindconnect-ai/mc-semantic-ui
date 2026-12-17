@@ -38,8 +38,8 @@ Keep `SuiServerRendererTest` green — it locks the SSR markup for every node.
 
 ## Modules
 
-Libraries live under `core/`, `endpoint/`, `ext/` and `javafx/`; everything else is an
-application. A node type and the ability to render it belong together, so the
+Libraries live under `core/`, `endpoint/`, `ext/`, `javafx/` and `stateful/`;
+everything else is an application. A node type and the ability to render it belong together, so the
 core owns only the types it can draw itself — anything needing its own painter
 is an extension.
 
@@ -76,10 +76,29 @@ not move with the directory.
   `ext/mc-semantic-ui-ext-chart` (`chart`),
   `ext/mc-semantic-ui-ext-kanban` (`kanban`, `kanban-lane`, `kanban-card`),
   `ext/mc-semantic-ui-ext-calendar` (`calendar`, `calendar-event`) — each adds node types
+- `stateful/mc-semantic-ui-stateful` — server-side stateful views: `SuiView<Model>`
+  with Java listeners bound during `render(model)` (the model holds the data; children, their `Event<T>`
+  wiring, topics and dialogs are declared in `render`; `openDialog`/`closeDialog` in listeners), a JSON-level `TreeDiff`
+  that turns two renders into a `UiPatch`, a `ViewStateStore` SPI (in-memory
+  and file stores shipped) and the one generic event endpoint, mounted on a `UiRouter` by
+  `SuiViewEndpoint` (views registered with a factory, no scanning). Free of
+  Spring and the servlet API like the endpoint module. Speaks the core protocol
+  unchanged — never add client code or node types here; a programming model,
+  not a node type, hence its own folder like `javafx/`.
+  `stateful/mc-semantic-ui-stateful-postgres` adds a `ViewStateStore` in one
+  PostgreSQL table over plain JDBC, for a cluster; the driver is the
+  application's
+- `stateful/mc-semantic-ui-stateful-validation` — Bean Validation
+  (`jakarta.validation`) for the stateful forms and table rows, as a
+  `FormValidator`; the only place jakarta may appear, the stateful module
+  stays free of it
 - `editor/mc-sui-editor` (+ `-app`, `-standalone-app`) — embeddable visual editor
 - `demo/mc-sui-shop-spring-demo` (Postgres CRUD), `mc-sui-widget-demo`,
   `mc-sui-file-explorer-demo`, `mc-sui-shop-client-demo`,
   `mc-sui-quarkus-demo` (the endpoints on Quarkus, port 9096),
+  `mc-sui-stateful-demo` (the product admin as stateful views on the JDK server, in-memory data,
+  plus a supplier bean edited two-way with Bean Validation; view state in memory, files or PostgreSQL),
+  `mc-sui-stateful-spring-demo` (skeleton: the stateful wiring under Spring Boot in one configuration class),
   `mc-sui-shop-node-demo` (no Java — `packaging: pom`, builds its npm side only)
 - `website/` — Docusaurus docs (live in this repo; no separate deploy)
 

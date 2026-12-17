@@ -141,13 +141,16 @@ public class TableRenderer implements FxNodeRenderer<UiTable> {
             var value = cell.getValue().getData().get(column.getDataKey());
             return new SimpleStringProperty(value == null ? "" : value.toString());
         });
-        if (column.getCellTemplate() != null) applyCellTemplate(tc, column, ctx);
+        boolean nodeCells = node.getRows().stream()
+                .anyMatch(row -> row.getCells() != null && row.getCells().containsKey(column.getDataKey()));
+        if (column.getCellTemplate() != null || nodeCells) applyCellTemplate(tc, column, ctx);
         return tc;
     }
 
     /** The trailing column of per-row buttons built from {@link UiTable#getRowActions()}. */
     /**
-     * Paints a column's cells from its {@code cellTemplate} instead of as text.
+     * Paints a column's cells from its {@code cellTemplate}, or from a node a
+     * row put into its {@code cells}, instead of as text.
      *
      * <p>A template is one node written once for the whole column, with
      * {@code {dataKey}} placeholders standing in for the row: a link whose
@@ -166,7 +169,14 @@ public class TableRenderer implements FxNodeRenderer<UiTable> {
                     setGraphic(null);
                     return;
                 }
-                var node = forRow(column.getCellTemplate(), row);
+                // A node the row put into this cell wins over value and template.
+                var own = row.getCells() == null ? null : row.getCells().get(column.getDataKey());
+                if (own == null && column.getCellTemplate() == null) {
+                    setText(item);
+                    setGraphic(null);
+                    return;
+                }
+                var node = own != null ? own : forRow(column.getCellTemplate(), row);
                 setText(null);
                 // Through the renderer, so link, action and text handlers take
                 // over and the cell behaves like the node it is.

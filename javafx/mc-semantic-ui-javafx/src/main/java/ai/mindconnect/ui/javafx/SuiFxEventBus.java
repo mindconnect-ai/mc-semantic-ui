@@ -197,6 +197,14 @@ public class SuiFxEventBus {
                 reportError(e);
             }
         });
+        // A trigger event asks the client to fire a trigger, as a click would.
+        onStreamEvent("trigger", (data, handle) -> {
+            try {
+                dispatch(mapper.readValue(data, UiTrigger.class), null, null);
+            } catch (Exception e) {
+                reportError(e);
+            }
+        });
         // The overlay is both the host and the toast/busy surface, so if the
         // renderer is already attached to one, wire it up with no extra call.
         if (renderer.host() != null) setOverlay(renderer.host());
@@ -756,9 +764,11 @@ public class SuiFxEventBus {
         root.setMaxWidth(bounds.getWidth() * DIALOG_MAX_SCREEN_FRACTION);
 
         // Whichever way it closes — the button, the window's own close box —
-        // the model's closeHref fires exactly once.
+        // the model's onClose — or else its closeHref — fires exactly once.
         stage.setOnHidden(e -> {
-            if (dialog.getCloseHref() != null) {
+            if (dialog.getOnClose() != null) {
+                dispatch(dialog.getOnClose(), dialog, renderer.context());
+            } else if (dialog.getCloseHref() != null) {
                 dispatch(UiTrigger.go(dialog.getCloseHref()), dialog, renderer.context());
             }
         });
