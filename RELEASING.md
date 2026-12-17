@@ -6,19 +6,32 @@ parent POM's `release` profile — this file is the operator's manual.
 
 ## What publishes, and what does not
 
-The published set is **every library** — core, the extensions, the JavaFX
-renderer and the visual editor:
+The published set is **every library** — core, the endpoint framework and
+its adapters, the extensions, the stateful views, the JavaFX renderers and
+the visual editor:
 
 | Module | Coordinates |
 | --- | --- |
 | Core | `ai.mindconnect:mc-semantic-ui-core` |
+| Endpoints | `ai.mindconnect:mc-semantic-ui-endpoint` |
+| Endpoints: annotation processor | `ai.mindconnect:mc-semantic-ui-endpoint-processor` |
+| Endpoints on Spring MVC | `ai.mindconnect:mc-semantic-ui-endpoint-spring` |
+| Endpoints on the JDK server | `ai.mindconnect:mc-semantic-ui-endpoint-jdk` |
+| Endpoints on Quarkus | `ai.mindconnect:mc-semantic-ui-endpoint-quarkus` |
 | JSON extension | `ai.mindconnect:mc-semantic-ui-ext-json` |
 | Markdown extension | `ai.mindconnect:mc-semantic-ui-ext-markdown` |
 | Diagram extension | `ai.mindconnect:mc-semantic-ui-ext-diagram` |
 | Chart extension | `ai.mindconnect:mc-semantic-ui-ext-chart` |
 | Kanban extension | `ai.mindconnect:mc-semantic-ui-ext-kanban` |
 | Calendar extension | `ai.mindconnect:mc-semantic-ui-ext-calendar` |
+| Stateful views | `ai.mindconnect:mc-semantic-ui-stateful` (experimental) |
+| Stateful views: Bean Validation | `ai.mindconnect:mc-semantic-ui-stateful-validation` (experimental) |
+| Stateful views: PostgreSQL store | `ai.mindconnect:mc-semantic-ui-stateful-postgres` (experimental) |
 | JavaFX renderer | `ai.mindconnect:mc-semantic-ui-javafx` (experimental) |
+| JavaFX: `iframe` | `ai.mindconnect:mc-semantic-ui-javafx-iframe` |
+| JavaFX: `markdown` | `ai.mindconnect:mc-semantic-ui-javafx-markdown` |
+| JavaFX: `json-viewer` | `ai.mindconnect:mc-semantic-ui-javafx-json` |
+| JavaFX: rich text | `ai.mindconnect:mc-semantic-ui-javafx-richtext` |
 | Visual editor | `ai.mindconnect:mc-sui-editor` |
 
 Only the apps, the demos and the aggregator root stay off Central.

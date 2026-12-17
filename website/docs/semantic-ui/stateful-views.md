@@ -34,8 +34,17 @@ an ordinary patch. A view even works without JavaScript.
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-stateful</artifactId>
+  <version>0.6.1</version>
 </dependency>
 ```
+
+The stateful modules are first published with the release that follows
+0.6.0; no earlier version has them. Beside this module an application needs
+a host — `mc-semantic-ui-endpoint-jdk` or `mc-semantic-ui-endpoint-spring` —
+and Handlebars to render the page as HTML. The
+[tutorial](./stateful-tutorial.md) starts from an empty project on the JDK
+server, [With Spring Boot](#with-spring-boot) lists what a Spring application
+adds, and [the demos](#the-demos) run both.
 
 ## A view
 
@@ -575,6 +584,7 @@ provider.
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-stateful-validation</artifactId>
+  <version>0.6.1</version>
 </dependency>
 <dependency>
   <groupId>org.hibernate.validator</groupId>
@@ -593,7 +603,7 @@ static final FormBinding<Supplier> SUPPLIER_FORM = BeanValidation.of(VALIDATOR)
 - **Whole object**: class-level and cross-property constraints on the
   written bean or built record, a violation on the field its path names,
   otherwise above the form; a bean is set back.
-- **Derived**: `@NotNull`/`@NotEmpty`/`@NotBlank`/`@Size(min ≥ 1)` mark a
+- **Derived**: `@NotNull`/`@NotEmpty`/`@NotBlank`/`@AssertTrue`/`@Size(min ≥ 1)` mark a
   field required, `@Min`/`@Max`/`@DecimalMin`/`@DecimalMax` set `min`/`max`.
 - **Order**: conversion → the field's rules → property constraints → the
   binding's cross-field rules → object constraints; a field the form already
@@ -782,6 +792,14 @@ drawn anew and unsent input is lost.
 node; a cluster passes a `PushBus` over something all nodes share. No push
 without JavaScript, and no polling fallback.
 
+A `PushBus` has two methods: `publish(topic)`, which must not wait for the
+listeners, and `subscribe(listener)`, through which every node's engine hears
+each topic published on any node. It is the third argument of the endpoint:
+
+```java
+var views = new SuiViewEndpoint(settings, store, new MyBrokerPushBus(broker), mapper);
+```
+
 To watch one message go through all of this, run the chat in the Spring demo
 (`/chat`; its README follows one message step by step).
 
@@ -801,6 +819,22 @@ are swept by the next call once the reap interval has passed; no thread is
 started. Instances are bound to the principal (or a random token in the
 session when anonymous) and invisible to anyone else.
 
+A store of your own implements seven methods over `ViewInstance` — the id,
+owner, version, last touch, the model as JSON and the last page sent:
+
+| Method | What it does |
+|---|---|
+| `load(id)` | the instance, or empty |
+| `insert(instance)` | stores a new one; an id that exists is an `IllegalStateException` |
+| `update(instance, expectedVersion)` | replaces it if the stored version is still the expected one, else `VersionConflictException` — also for an id that is not stored |
+| `touch(id, at)` | sets the last touch, nothing else |
+| `delete(id)` | removes it; nothing happens for an unknown id |
+| `expireIdle(idleBefore)` | removes what was last touched before that instant; returns how many |
+| `trimOwner(owner, keep)` | keeps an owner's `keep` most recently touched instances; returns how many went |
+
+A storage failure is a `StatefulException`, the base of every failure the
+engine reports; the host maps each to a status.
+
 ### Stores
 
 | Store | Survives a restart | Nodes | When |
@@ -808,6 +842,21 @@ session when anonymous) and invisible to anyone else.
 | `InMemoryViewStateStore` (default) | no | one | development, tests, a single node where a restart may start pages over |
 | `FileViewStateStore(Path)` | yes | one | a single node: one JSON file per instance in a directory |
 | `PostgresViewStateStore(DataSource)` | yes | many | a cluster: one table shared by every node (module `mc-semantic-ui-stateful-postgres`) |
+
+The PostgreSQL store is a module of its own; the JDBC driver and the
+connection pool are the application's:
+
+```xml
+<dependency>
+  <groupId>ai.mindconnect</groupId>
+  <artifactId>mc-semantic-ui-stateful-postgres</artifactId>
+  <version>0.6.1</version>
+</dependency>
+<dependency>
+  <groupId>org.postgresql</groupId>
+  <artifactId>postgresql</artifactId>
+</dependency>
+```
 
 ```java
 var store = new PostgresViewStateStore(dataSource);   // the application's pool and driver
@@ -842,9 +891,36 @@ the user signs in and the principal is the owner.
 
 With `mc-semantic-ui-endpoint-spring` on the classpath, every `UiEndpoints`
 bean is mounted on Spring MVC by itself — and `SuiViewEndpoint` is one. The
-rest is ordinary Spring configuration; the
+rest is ordinary Spring configuration. The dependencies:
+
+```xml
+<dependency>
+  <groupId>ai.mindconnect</groupId>
+  <artifactId>mc-semantic-ui-stateful</artifactId>
+  <version>0.6.1</version>
+</dependency>
+<dependency>
+  <groupId>ai.mindconnect</groupId>
+  <artifactId>mc-semantic-ui-endpoint-spring</artifactId>
+  <version>0.6.1</version>
+</dependency>
+<dependency>
+  <groupId>com.github.jknack</groupId>
+  <artifactId>handlebars</artifactId>
+  <version>4.3.1</version>
+</dependency>
+<dependency>
+  <groupId>org.springframework.boot</groupId>
+  <artifactId>spring-boot-starter-web</artifactId>
+</dependency>
+<!-- for Bean Validation on the forms: mc-semantic-ui-stateful-validation
+     and spring-boot-starter-validation -->
+```
+
+The
 [stateful Spring demo](https://github.com/mindconnect-ai/mc-semantic-ui/tree/main/demo/mc-sui-stateful-spring-demo)
-has all of it in one class, and a chat (`/chat`) that shows push at work:
+has the wiring in one class, and a chat (`/chat`) that shows push at work.
+This is that class without the beans of its start page and its chat:
 
 ```java
 @Configuration
@@ -963,12 +1039,45 @@ protected UiNode render(Customer customer) {
   `mindconnect.sui.ssr.enabled=true`, which gives the `SuiServerRenderer`
   bean. Without a `UiAppShell` the page is plain server-rendered HTML — the
   no-JS mode; push and the state in the client need the SPA, which the shell
-  adds.
+  adds. The script the shell names is a file of the application,
+  `src/main/resources/static/spa/spa-bootstrap.js`; the
+  [tutorial](./stateful-tutorial.md#1-a-view-and-its-model) prints it.
 - **The owner** is `HttpServletRequest#getUserPrincipal()` — set by Spring
   Security once it is there —, otherwise a random token in the `HttpSession`.
   A `UiRequestCustomizer` bean can name another user.
 - **Shutdown**: an open push stream is a running request to Spring's
   graceful shutdown, which then waits for its timeout (30 s by default).
+
+## The demos
+
+Both are in the repository and run from its root. They are on `main` from the
+first release that has the stateful modules.
+
+```bash
+# the product admin on the JDK server — http://localhost:9094
+mvn -pl demo/mc-sui-stateful-demo -am install -DskipTests   # once
+mvn -pl demo/mc-sui-stateful-demo exec:java
+mvn -pl demo/mc-sui-stateful-demo exec:java -Dexec.args="9194 client"                 # state in the client
+mvn -pl demo/mc-sui-stateful-demo exec:java -Dexec.args="9194 server file /tmp/sui-views"  # state in files
+
+# the Spring Boot skeleton — http://localhost:9095
+mvn -pl demo/mc-sui-stateful-spring-demo -am install -DskipTests   # once
+mvn -pl demo/mc-sui-stateful-spring-demo spring-boot:run
+```
+
+Each demo's README says what to look at.
+
+## Other types you will meet
+
+| Type | What it is |
+|---|---|
+| `SuiStatefulPart<M>` | what `SuiView` and `SuiComponent` share — `render`, `on`, forms, tables, dialogs, toasts, navigation. Not extended directly |
+| `UiEventHandler` | the listener behind `click(e -> …)`. It may throw: the request fails, an error toast is shown and the state stays as it was before the event |
+| `ViewContext` | what `context()` returns: the instance's id, its route and the call being answered |
+| `FormErrors` | where a message goes that only the caller can know — a name already taken. An `EditedRow` is one |
+| `RowSaveHandler` | the listener that saves the valid values of a row edited in place |
+| `StatefulException` | base of the failures the engine reports |
+| `ViewInstance`, `VersionConflictException` | what a `ViewStateStore` keeps, and what its `update` throws on a lost race |
 
 ## Where it sits
 

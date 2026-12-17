@@ -34,9 +34,24 @@ maps what you know onto this model.
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-stateful</artifactId>
+  <version>0.6.1</version>
 </dependency>
-<!-- and a host: mc-semantic-ui-endpoint-jdk, or mc-semantic-ui-endpoint-spring -->
+<!-- a host: the JDK's own server here, or mc-semantic-ui-endpoint-spring -->
+<dependency>
+  <groupId>ai.mindconnect</groupId>
+  <artifactId>mc-semantic-ui-endpoint-jdk</artifactId>
+  <version>0.6.1</version>
+</dependency>
+<!-- renders the page as HTML; optional in the core, so name it -->
+<dependency>
+  <groupId>com.github.jknack</groupId>
+  <artifactId>handlebars</artifactId>
+  <version>4.3.1</version>
+</dependency>
 ```
+
+The stateful modules are first published with the release that follows
+0.6.0; no earlier version has them.
 
 The data is a record and a repository. The repository here keeps the
 customers in memory (it is printed in full [at the end](#11-the-whole-thing));
@@ -136,15 +151,41 @@ var views = new SuiViewEndpoint()
         .register(() -> new CustomersPage(customers));
 customers.onChange(() -> views.publish(CustomersPage.CUSTOMERS));
 
+var document = new SuiHtmlDocument(new SuiServerRenderer());
+var withSpa = new SuiHtmlDocument.Options(null, "/spa/spa-bootstrap.js", null);
+
 var router = new UiRouter().add(views);
 try (var server = UiHttpServer.on(router)
         .port(9193)
-        .html(new SuiHtmlDocument(new SuiServerRenderer())::render)
+        .html(page -> document.render(page, withSpa))
         .start()) {
     System.out.println("http://localhost:" + server.port() + "/customers");
     Thread.currentThread().join();
 }
 ```
+
+`withSpa` names the script that turns the server-rendered page into the live
+client. It is a file of your application, `src/main/resources/static/spa/spa-bootstrap.js`
+— the JDK server serves `static/` from the classpath, and the client bundle
+under `/sui/` from the core's jar:
+
+```js
+import { SuiRenderer, installDefaultHandlers } from "/sui/renderer.js";
+import { SuiEventBus } from "/sui/eventbus.js";
+
+const root = document.getElementById("sui-root");
+const bus = new SuiEventBus(installDefaultHandlers(new SuiRenderer(root)), root);
+bus.setFetcher((input, init = {}) => {
+    const headers = new Headers(init.headers ?? {});
+    headers.set("Accept", "application/json");          // ask for patches, not pages
+    return fetch(input, { ...init, headers, credentials: "same-origin" });
+});
+```
+
+Leave the options out — `.html(document::render)` — and the page is plain
+HTML without JavaScript: steps 1 to 5 work the same, but editing in a row
+(step 6), push and state in the client (steps 7 and 8) and checking a field
+as the user leaves it (step 9) need the script.
 
 (The `publish` line belongs to step 7; ignore it for now.) With Spring Boot
 and `mc-semantic-ui-endpoint-spring`, a `UiEndpoints` bean is mounted by
@@ -703,7 +744,7 @@ their object yet, and the open dialogs with their models:
 
 ```json
 {"model":{"tab":"tab-list","table":{…},"customers":{…},"premium":3},
- "dialogs":{"customer":{"id":"3e34…","name":"Ada Lovelace","email":"ada@example.com","tier":"premium","creditLimit":5000}}}
+ "dialogs":{"customer-edit":{"id":"3e34…","name":"Ada Lovelace","email":"ada@example.com","tier":"premium","creditLimit":5000}}}
 ```
 
 This page's model is a tab name, a `TableState`, five customers and two
@@ -842,6 +883,7 @@ the stateful module stays free of the API:
 <dependency>
     <groupId>ai.mindconnect</groupId>
     <artifactId>mc-semantic-ui-stateful-validation</artifactId>
+    <version>0.6.1</version>
 </dependency>
 <!-- plus a provider, e.g. org.hibernate.validator:hibernate-validator -->
 ```
@@ -884,7 +926,7 @@ through `editWith(FORM)` with a bound form.
 
 ## 11. The whole thing
 
-`Customer.java` is the record from the [top](#tutorial-a-stateful-admin-page).
+`Customer.java` is the record from the [top](./stateful-tutorial.md).
 
 `CustomerFields.java`
 
@@ -1039,10 +1081,13 @@ public final class CustomersApp {
                 .register(() -> new CustomersPage(customers));
         customers.onChange(() -> views.publish(CustomersPage.CUSTOMERS));
 
+        var document = new SuiHtmlDocument(new SuiServerRenderer());
+        var withSpa = new SuiHtmlDocument.Options(null, "/spa/spa-bootstrap.js", null);
+
         var router = new UiRouter().add(views);
         try (var server = UiHttpServer.on(router)
                 .port(9193)
-                .html(new SuiHtmlDocument(new SuiServerRenderer())::render)
+                .html(page -> document.render(page, withSpa))
                 .start()) {
             System.out.println("http://localhost:" + server.port() + "/customers");
             Thread.currentThread().join();
@@ -1139,7 +1184,8 @@ public class CustomerRepository {
 </details>
 
 Imports are left out above. Everything comes from `ai.mindconnect.ui.model`,
-`ai.mindconnect.ui.stateful`, `ai.mindconnect.ui.endpoint` (`UiRouter`,
+`ai.mindconnect.ui.stateful` (with `.store` for the stores of step 8 and
+`.validation` for `BeanValidation`), `ai.mindconnect.ui.endpoint` (`UiRouter`,
 `UiEndpoints`), `ai.mindconnect.ui.endpoint.jdk` (`UiHttpServer`) and
 `ai.mindconnect.ui.ssr`, plus `java.math`, `java.util`,
 `jakarta.validation.constraints` and static imports of `CustomerFields`.
