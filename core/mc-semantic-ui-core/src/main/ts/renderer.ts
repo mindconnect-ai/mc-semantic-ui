@@ -71,6 +71,7 @@ export {
 // dispatcher like any other; the handler slot is the older way of replacing
 // how a row is drawn, and the "item" handler delegates to it.
 import { defaultRenderItem } from "./renderers/shared.js";
+import { suggestPicksUnder } from "./renderers/suggest.js";
 import type { OutlineHandler } from "./snapshot.js";
 import { renderAppShell } from "./renderers/app-shell.js";
 
@@ -1204,7 +1205,11 @@ export class SuiRenderer {
     private keepUserInput(merged: UiNode, attributes: Record<string, unknown>, target: HTMLElement): UiNode {
         const live = this.readUserInput(target);
         if (!live) return merged;
-        return withUserInput(merged, live, key => Object.prototype.hasOwnProperty.call(attributes, key)) as UiNode;
+        // A field whose picks came from the server as suggestions knows their
+        // labels only on the page: they are added to its options, or the redraw
+        // would show the ids the picks stand for.
+        return withUserInput(merged, live, key => Object.prototype.hasOwnProperty.call(attributes, key),
+            suggestPicksUnder(target)) as UiNode;
     }
 
     /** What the user has entered below {@code target}, or {@code null} when there is nothing to keep. */
@@ -1852,14 +1857,19 @@ function isNodeWithId(value: unknown, id: string): boolean {
  * written into its editable fields, except where {@code replacedByMerge} says
  * the merge itself supplies that part (checked on {@code node}'s own keys
  * only). Copy on write: nodes without a field whose value changes come back
- * as they were.
+ * as they were. {@code picks} are the suggestions the user has picked, per
+ * field id: a field with {@code suggest} gets them added to its options, since
+ * their labels are known on the page only.
  */
-function withUserInput(node: unknown, live: Record<string, unknown>, replacedByMerge: (key: string) => boolean): unknown {
+type SuggestPicks = Map<string, Array<{ value: string; label: string }>>;
+const NO_PICKS: SuggestPicks = new Map();
+function withUserInput(node: unknown, live: Record<string, unknown>, replacedByMerge: (key: string) => boolean,
+                       picks: SuggestPicks = NO_PICKS): unknown {
     if (node == null || typeof node !== "object") return node;
     if (Array.isArray(node)) {
         let changed = false;
         const out = node.map(child => {
-            const next = withUserInput(child, live, () => false);
+            const next = withUserInput(child, live, () => false, picks);
             if (next !== child) changed = true;
             return next;
         });
@@ -1871,10 +1881,16 @@ function withUserInput(node: unknown, live: Record<string, unknown>, replacedByM
         && record.fieldType !== "FILE" && Object.prototype.hasOwnProperty.call(live, record.id)
         && !replacedByMerge("value")) {
         copy = { ...record, value: live[record.id] };
+        const shown = record.suggest && !replacedByMerge("options") ? picks.get(record.id) : undefined;
+        if (shown && shown.length > 0) {
+            const known = Array.isArray(record.options) ? record.options as Array<{ value?: string }> : [];
+            const added = shown.filter(p => !known.some(o => o?.value === p.value));
+            if (added.length > 0) copy.options = [...known, ...added];
+        }
     }
     for (const [key, value] of Object.entries(record)) {
         if (value == null || typeof value !== "object" || replacedByMerge(key)) continue;
-        const next = withUserInput(value, live, () => false);
+        const next = withUserInput(value, live, () => false, picks);
         if (next !== value) (copy ??= { ...record })[key] = next;
     }
     return copy ?? node;
