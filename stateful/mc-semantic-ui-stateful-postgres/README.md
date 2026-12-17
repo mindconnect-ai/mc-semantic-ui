@@ -1,5 +1,8 @@
 # mc-semantic-ui-stateful-postgres
 
+> **Experimental.** The API, the wire format and the stored view state may
+> change in any release.
+
 A `ViewStateStore` for [stateful views](../mc-semantic-ui-stateful/README.md)
 in one PostgreSQL table: every node of a cluster on the same table serves
 every instance, and the instances survive a restart.

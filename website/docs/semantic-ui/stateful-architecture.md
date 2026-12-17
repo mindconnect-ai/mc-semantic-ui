@@ -5,6 +5,14 @@ sidebar_position: 13
 
 # How stateful views work
 
+:::warning Experimental
+
+Stateful views are new and experimental. The API, the wire format and the
+stored view state may change in any release, without a migration path. Try
+them, and expect to adapt your code when you upgrade.
+
+:::
+
 This page describes the machinery under [Stateful views](./stateful-views.md):
 which parts exist, what each one keeps, and what happens on the way from a
 click to a patch. To build a page, start with the

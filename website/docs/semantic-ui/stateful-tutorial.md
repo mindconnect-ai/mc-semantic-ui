@@ -5,6 +5,14 @@ sidebar_position: 13
 
 # Tutorial: a stateful admin page
 
+:::warning Experimental
+
+Stateful views are new and experimental. The API, the wire format and the
+stored view state may change in any release, without a migration path. Try
+them, and expect to adapt your code when you upgrade.
+
+:::
+
 This tutorial builds one small admin page for **customers** with the
 stateful add-on, step by step: a list, a form with validation, a dialog, a
 reusable form component, a sortable table with editing in the row, tabs,

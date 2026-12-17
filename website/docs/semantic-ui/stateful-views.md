@@ -5,6 +5,14 @@ sidebar_position: 12
 
 # Stateful views (server-side state, Vaadin-style)
 
+:::warning Experimental
+
+Stateful views are new and experimental. The API, the wire format and the
+stored view state may change in any release, without a migration path. Try
+them, and expect to adapt your code when you upgrade.
+
+:::
+
 Everything else in semantic-ui is stateless: a controller returns a `UiPage`
 or a `UiPatch`, and the next request starts from nothing. **Stateful views**
 add a second way to program the same UI, in the add-on module

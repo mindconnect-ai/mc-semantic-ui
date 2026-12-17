@@ -1,5 +1,8 @@
 # mc-semantic-ui-stateful-validation
 
+> **Experimental.** The API, the wire format and the stored view state may
+> change in any release.
+
 Bean Validation (`jakarta.validation`) for the forms and editable tables of
 [`mc-semantic-ui-stateful`](../mc-semantic-ui-stateful/README.md), modelled
 on Vaadin's `BeanValidationBinder`. The constraints you already put on a bean

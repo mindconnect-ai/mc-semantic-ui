@@ -5,6 +5,14 @@ sidebar_position: 14
 
 # Components: wiring parent and child
 
+:::warning Experimental
+
+Stateful views are new and experimental. The API, the wire format and the
+stored view state may change in any release, without a migration path. Try
+them, and expect to adapt your code when you upgrade.
+
+:::
+
 A **component** is a part of a page with its own listeners: an editor, a
 card, a counter. You write it as a `SuiComponent<M>`, where `M` is the part
 of the page's model it shows, and a view (or another component) mounts it.

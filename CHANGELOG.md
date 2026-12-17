@@ -59,7 +59,8 @@ fresh empty one, so nothing has to be moved by hand at release time.
   `UiAppShell` beans are served with nothing else to wire. `UiVertxMount`
   does the same by hand, and on a plain Vert.x server.
 
-- **Server-side stateful views**, in the new add-on `mc-semantic-ui-stateful`.
+- **Server-side stateful views (experimental)**, in the new add-on
+  `mc-semantic-ui-stateful`. The API may still change in any release.
   A page class has a model — a plain object holding what the page shows, the
   application's own objects included — and a `render(model)`; Java listeners
   bound while rendering — `on(UiAction.primary("+1")).click(e -> model.count++)`

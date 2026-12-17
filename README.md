@@ -97,7 +97,7 @@ is a sweet spot, and where it explicitly isn't.
 | `ext/mc-semantic-ui-ext-chart`        | Chart extension (bar / line / area / pie / donut, SVG)                     |
 | `ext/mc-semantic-ui-ext-kanban`       | Kanban extension (lanes of cards, dragged between them; SSR too)          |
 | `ext/mc-semantic-ui-ext-calendar`     | Calendar extension (month / week / day views of events; SSR too)          |
-| `stateful/mc-semantic-ui-stateful`    | Server-side stateful views: Java listeners on nodes, state kept between requests, only the diff on the wire ([README](stateful/mc-semantic-ui-stateful/README.md)) |
+| `stateful/mc-semantic-ui-stateful`    | **Experimental.** Server-side stateful views: Java listeners on nodes, state kept between requests, only the diff on the wire ([README](stateful/mc-semantic-ui-stateful/README.md)) |
 | `stateful/mc-semantic-ui-stateful-postgres` | A `ViewStateStore` in one PostgreSQL table over plain JDBC, so a cluster of nodes shares the stateful views ([README](stateful/mc-semantic-ui-stateful-postgres/README.md)) |
 | `stateful/mc-semantic-ui-stateful-validation` | Bean Validation for the stateful forms and editable tables ([README](stateful/mc-semantic-ui-stateful-validation/README.md)) |
 | `editor/mc-sui-editor`                | Embeddable visual editor (Tree + Property panel + Live preview)            |
@@ -283,7 +283,7 @@ address nodes by `id`. The SPA renderer applies it via `applyPatch(...)`
 — ideal for chatty interactions and streaming (e.g. appending chat
 tokens) without re-shipping the full tree.
 
-### Stateful views — listeners in Java, only the diff on the wire
+### Stateful views (experimental) — listeners in Java, only the diff on the wire
 
 The add-on `mc-semantic-ui-stateful` adds a second way to program the same
 UI. A page class holds a model — a plain object with what the page shows —

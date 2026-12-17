@@ -5,6 +5,14 @@ sidebar_position: 14
 
 # Stateful views compared with Vaadin Flow and Swing
 
+:::warning Experimental
+
+Stateful views are new and experimental. The API, the wire format and the
+stored view state may change in any release, without a migration path. Try
+them, and expect to adapt your code when you upgrade.
+
+:::
+
 [How it compares](./how-it-compares.md) sets semantic-ui as a whole against
 HTMX, Inertia and JSON UI formats. This page is narrower. It is for someone
 who knows **Vaadin Flow** or **Swing** and wants to see how

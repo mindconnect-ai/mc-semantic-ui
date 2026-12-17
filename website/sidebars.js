@@ -125,7 +125,7 @@ const sidebars = {
         },
         {
           type: 'category',
-          label: 'Stateful views',
+          label: 'Stateful views (experimental)',
           items: [
             {type: 'doc', id: 'semantic-ui/stateful-views', label: 'Overview and reference'},
             {type: 'doc', id: 'semantic-ui/stateful-tutorial', label: 'Tutorial'},

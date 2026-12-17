@@ -1,5 +1,8 @@
 # mc-semantic-ui-stateful
 
+> **Experimental.** The API, the wire format and the stored view state may
+> change in any release.
+
 Server-side **stateful views** for semantic-ui. You write a view class with a
 model — a plain object holding what the page shows — and plain Java
 listeners; the framework keeps the model between requests, renders again
