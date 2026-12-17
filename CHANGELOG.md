@@ -21,6 +21,8 @@ fresh empty one, so nothing has to be moved by hand at release time.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-13
+
 ### Breaking in 0.6.0
 
 - **Endpoints: a trailing slash makes no difference.** `UiRoute` drops a

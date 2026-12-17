@@ -380,7 +380,7 @@ Long-form comparison matrix lives in [`doc/concept.md`](doc/concept.md).
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-core</artifactId>
-  <version>0.5.1</version>
+  <version>0.6.0</version>
 </dependency>
 ```
 
