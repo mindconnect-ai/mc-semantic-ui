@@ -21,38 +21,6 @@ fresh empty one, so nothing has to be moved by hand at release time.
 
 ## [Unreleased]
 
-## [0.6.0] - 2026-12-13
-
-### Breaking in 0.6.0
-
-- **Endpoints: a trailing slash makes no difference.** `UiRoute` drops a
-  trailing slash from its path (`/` stays), and a call to `/agents/` reaches
-  the route `/agents` in the router, on Spring and on the JDK server. A
-  router that handled `/x` and `/x/` as two routes now refuses the second.
-- **Endpoints: three more kinds of `UiResponse`.** `Done`, `Json` and
-  `WithHeaders` (see Added): a `switch` over a response without a `default`
-  needs three more branches.
-- **Endpoints: `UiSession` has an abstract `put(key, value)`.** An own
-  `UiSession` implements it.
-- **Endpoints: fewer ways to build an answer.** `new UiResponse.NotFound()`
-  and the four-argument `new UiResponse.File(...)` are gone; use
-  `UiResponse.notFound()` and `UiResponse.file(...)`, or the full record
-  constructor.
-- **Endpoints: `UiResponse.WithHeaders` has four components.** Beside the
-  headers it carries the cookies, and `caching` is a `UiResponse.Caching`
-  (duration, and whether it is for everyone) instead of a `cacheFor` `Duration`.
-- **Endpoints: a refusal carries a content type.** `NotFound`, `Forbidden`,
-  `Unauthorized`, `Invalid`, `TooLarge`, `Unavailable` and `Failed` are
-  `(message, contentType)`; the one-argument constructors stay, a record
-  pattern with one component (or none, for `Unauthorized`) does not. Each has
-  the factories `x()`, `x(message)` and `x(message, contentType)`.
-- **Endpoints: `UiSession` has an abstract `get(key)`**, which reads a value
-  without creating it or the session. An own `UiSession` implements it.
-- **Endpoints: an upload above the limit is the router's to answer.** On a
-  route of the router it no longer ends in Spring's error handling: the route
-  is called, through the filters and `onError` mappings, and answers `413`
-  unless a mapping says otherwise.
-
 ### Added
 
 - **Suggestions while typing: `UiField.suggest(UiTrigger)`.** A `TEXT` or
@@ -73,7 +41,6 @@ fresh empty one, so nothing has to be moved by hand at release time.
   the jar on the classpath, the `UiEndpoints`, `@UiEndpoint`, `UiFilter` and
   `UiAppShell` beans are served with nothing else to wire. `UiVertxMount`
   does the same by hand, and on a plain Vert.x server.
-
 - **Server-side stateful views (experimental)**, in the new add-on
   `mc-semantic-ui-stateful`. The API may still change in any release.
   A page class has a model — a plain object holding what the page shows, the
@@ -189,55 +156,6 @@ fresh empty one, so nothing has to be moved by hand at release time.
   request a trigger on the page fires to its own origin; an answer carrying
   one replaces its value, the next page replaces the set. While a page carries
   any, its triggers go out one after the other. Not in the JavaFX client.
-- **Endpoints: `UiResponse.done()` and `UiResponse.json(value)`.** The
-  first answers a call that has nothing to show (`204` on the web), the second
-  writes a list, a record or a single `UiNode` as bare JSON, without a page or
-  patch around it. Both are new cases of the sealed `UiResponse`: a `switch`
-  over it without a `default` needs two more branches.
-- **Endpoints: response headers and `cacheFor`.** Any `UiResponse` takes
-  `withHeader(name, value)` and `cacheFor(duration)` (`Cache-Control: private,
-  max-age=…` on the web); both wrap it in the new `UiResponse.WithHeaders`.
-  Only the caller of `router.dispatch` sees the wrapper: a filter gets the
-  answer without it, so `instanceof UiResponse.Page` still finds every page,
-  and the router puts the headers back around what the filter returns.
-- **Endpoints: request headers.** `UiRequest.header(name)` reads a header of
-  the call, by a name in any case; an annotated endpoint asks for one with
-  `@UiRequestHeader("If-None-Match") String` or `Optional<String>`. Both
-  adapters pass every header on; a transport without headers gives none.
-- **Endpoints: `UiSession.put(key, value)`** replaces a value in the session
-  (a null value removes it), instead of `remove` followed by `get(key, () -> value)`.
-- **Endpoints: an upload above the limit reaches the router.** The adapter
-  calls the route with a request whose body is marked too large; reading it
-  throws `UiRequest.TooLargeException`, answered as `UiResponse.tooLarge(...)`
-  or whatever `router.onError` maps it to (a toast, say). On Spring a new
-  `HandlerExceptionResolver` bean does this for the multipart limit, which
-  Spring hits before a route is chosen; resolved lazily, or with no
-  `MultipartResolver` and the container's own limit, the route sees the same
-  request. The JDK server gets `maxBodySize(bytes)`.
-
-- **Endpoints: one address per screen, with the application's shell.** A
-  `UiAppShell` (`router.shell(...)`, or a bean on Spring) answers a browser
-  that loads the address of a page with the application's own SPA shell, and
-  the SPA's JSON fetch of the same address gets the page: no second address
-  for the data, no forward, no servlet filter. Only a `GET` answered with a
-  page is replaced; files, JSON, streams and refusals go out as they are. On
-  Spring it covers the pages of annotated controllers too.
-- **Endpoints: the host the caller addressed.** `UiRequest.host()` is the
-  name without a port, behind a proxy the outside one: on Spring the server
-  name, which follows `server.forward-headers-strategy`; on the JDK server the
-  `Host` header. For per-host branding.
-- **Endpoints: cookies.** `withCookie(UiResponse.Cookie)` and
-  `withCookie(name, value, maxAge)` set one on any answer (path, max age,
-  `HttpOnly`, `Secure` — also set by Spring over HTTPS —, `SameSite`);
-  `UiRequest.cookie(name)` and `@UiCookie("name")` read one.
-- **Endpoints: a document of its own, and refusals with one.**
-  `UiResponse.html(html)` answers HTML that is not a page of the framework, and
-  `forbidden(message, contentType)` / `notFound(message, contentType)` refuse
-  with a page of the application's own instead of plain text.
-- **Endpoints: `cacheForEveryone(duration)`** lets a shared cache keep an
-  answer too (`Cache-Control: public, …`); `cacheFor` stays private.
-- **Endpoints: `UiRequest.prefersHtml()`** says whether the caller would rather
-  have a page as HTML than as JSON, by the weights of `Accept`.
 - **An upload sends form values along with the files.** An `UPLOAD` trigger
   that names a payload node — `UiTrigger.upload(method, url, payloadNodeId)`,
   or `route.triggerFrom(nodeId)` on an upload route — sends that node's values
@@ -269,6 +187,92 @@ fresh empty one, so nothing has to be moved by hand at release time.
 - **Server-sorted table headers work without JavaScript.** With a
   `sortTrigger`, the SSR header was a `<button type="button">` that did
   nothing until the SPA loaded; it is now a link (GET) or a one-button form.
+
+## [0.6.0] - 2026-12-13
+
+### Breaking in 0.6.0
+
+- **Endpoints: a trailing slash makes no difference.** `UiRoute` drops a
+  trailing slash from its path (`/` stays), and a call to `/agents/` reaches
+  the route `/agents` in the router, on Spring and on the JDK server. A
+  router that handled `/x` and `/x/` as two routes now refuses the second.
+- **Endpoints: three more kinds of `UiResponse`.** `Done`, `Json` and
+  `WithHeaders` (see Added): a `switch` over a response without a `default`
+  needs three more branches.
+- **Endpoints: `UiSession` has an abstract `put(key, value)`.** An own
+  `UiSession` implements it.
+- **Endpoints: fewer ways to build an answer.** `new UiResponse.NotFound()`
+  and the four-argument `new UiResponse.File(...)` are gone; use
+  `UiResponse.notFound()` and `UiResponse.file(...)`, or the full record
+  constructor.
+- **Endpoints: `UiResponse.WithHeaders` has four components.** Beside the
+  headers it carries the cookies, and `caching` is a `UiResponse.Caching`
+  (duration, and whether it is for everyone) instead of a `cacheFor` `Duration`.
+- **Endpoints: a refusal carries a content type.** `NotFound`, `Forbidden`,
+  `Unauthorized`, `Invalid`, `TooLarge`, `Unavailable` and `Failed` are
+  `(message, contentType)`; the one-argument constructors stay, a record
+  pattern with one component (or none, for `Unauthorized`) does not. Each has
+  the factories `x()`, `x(message)` and `x(message, contentType)`.
+- **Endpoints: `UiSession` has an abstract `get(key)`**, which reads a value
+  without creating it or the session. An own `UiSession` implements it.
+- **Endpoints: an upload above the limit is the router's to answer.** On a
+  route of the router it no longer ends in Spring's error handling: the route
+  is called, through the filters and `onError` mappings, and answers `413`
+  unless a mapping says otherwise.
+
+### Added
+
+- **Endpoints: `UiResponse.done()` and `UiResponse.json(value)`.** The
+  first answers a call that has nothing to show (`204` on the web), the second
+  writes a list, a record or a single `UiNode` as bare JSON, without a page or
+  patch around it. Both are new cases of the sealed `UiResponse`: a `switch`
+  over it without a `default` needs two more branches.
+- **Endpoints: response headers and `cacheFor`.** Any `UiResponse` takes
+  `withHeader(name, value)` and `cacheFor(duration)` (`Cache-Control: private,
+  max-age=…` on the web); both wrap it in the new `UiResponse.WithHeaders`.
+  Only the caller of `router.dispatch` sees the wrapper: a filter gets the
+  answer without it, so `instanceof UiResponse.Page` still finds every page,
+  and the router puts the headers back around what the filter returns.
+- **Endpoints: request headers.** `UiRequest.header(name)` reads a header of
+  the call, by a name in any case; an annotated endpoint asks for one with
+  `@UiRequestHeader("If-None-Match") String` or `Optional<String>`. Both
+  adapters pass every header on; a transport without headers gives none.
+- **Endpoints: `UiSession.put(key, value)`** replaces a value in the session
+  (a null value removes it), instead of `remove` followed by `get(key, () -> value)`.
+- **Endpoints: an upload above the limit reaches the router.** The adapter
+  calls the route with a request whose body is marked too large; reading it
+  throws `UiRequest.TooLargeException`, answered as `UiResponse.tooLarge(...)`
+  or whatever `router.onError` maps it to (a toast, say). On Spring a new
+  `HandlerExceptionResolver` bean does this for the multipart limit, which
+  Spring hits before a route is chosen; resolved lazily, or with no
+  `MultipartResolver` and the container's own limit, the route sees the same
+  request. The JDK server gets `maxBodySize(bytes)`.
+- **Endpoints: one address per screen, with the application's shell.** A
+  `UiAppShell` (`router.shell(...)`, or a bean on Spring) answers a browser
+  that loads the address of a page with the application's own SPA shell, and
+  the SPA's JSON fetch of the same address gets the page: no second address
+  for the data, no forward, no servlet filter. Only a `GET` answered with a
+  page is replaced; files, JSON, streams and refusals go out as they are. On
+  Spring it covers the pages of annotated controllers too.
+- **Endpoints: the host the caller addressed.** `UiRequest.host()` is the
+  name without a port, behind a proxy the outside one: on Spring the server
+  name, which follows `server.forward-headers-strategy`; on the JDK server the
+  `Host` header. For per-host branding.
+- **Endpoints: cookies.** `withCookie(UiResponse.Cookie)` and
+  `withCookie(name, value, maxAge)` set one on any answer (path, max age,
+  `HttpOnly`, `Secure` — also set by Spring over HTTPS —, `SameSite`);
+  `UiRequest.cookie(name)` and `@UiCookie("name")` read one.
+- **Endpoints: a document of its own, and refusals with one.**
+  `UiResponse.html(html)` answers HTML that is not a page of the framework, and
+  `forbidden(message, contentType)` / `notFound(message, contentType)` refuse
+  with a page of the application's own instead of plain text.
+- **Endpoints: `cacheForEveryone(duration)`** lets a shared cache keep an
+  answer too (`Cache-Control: public, …`); `cacheFor` stays private.
+- **Endpoints: `UiRequest.prefersHtml()`** says whether the caller would rather
+  have a page as HTML than as JSON, by the weights of `Accept`.
+
+### Fixed
+
 - **A resumed stream sends one `lastSeq`.** The browser and JavaFX clients
   appended `lastSeq=0` to a resume URL that already carried one
   (`?lastSeq=5&lastSeq=0`). The URL now carries exactly one: the last event
