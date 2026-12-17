@@ -116,9 +116,22 @@ const sidebars = {
           items: [
             'semantic-ui/quickstart-spring-boot',
             'semantic-ui/server-side-rendering',
+            'semantic-ui/endpoints',
+            'semantic-ui/endpoint-annotations',
             'semantic-ui/building-an-app',
             'semantic-ui/shop-demo',
             'semantic-ui/file-explorer-demo',
+          ],
+        },
+        {
+          type: 'category',
+          label: 'Stateful views (experimental)',
+          items: [
+            {type: 'doc', id: 'semantic-ui/stateful-views', label: 'Overview and reference'},
+            {type: 'doc', id: 'semantic-ui/stateful-tutorial', label: 'Tutorial'},
+            {type: 'doc', id: 'semantic-ui/stateful-components', label: 'Components: wiring parent and child'},
+            {type: 'doc', id: 'semantic-ui/stateful-architecture', label: 'How it works'},
+            {type: 'doc', id: 'semantic-ui/stateful-compared', label: 'Compared with Vaadin and Swing'},
           ],
         },
         {

@@ -1,0 +1,81 @@
+@startuml stateful-event
+' An event on a stateful view, end to end. Rendered to stateful-event.svg next to this file.
+title An event, end to end
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+autonumber
+
+participant "Browser\n(event bus)" as B
+participant "SuiViewEndpoint" as E
+participant "SuiViewEngine" as G
+participant "ViewStateHolder" as H
+participant "SuiView\n(render / listener)" as V
+participant "TreeDiff" as D
+
+B -> B : wait for the answer to the previous trigger\n(sequentialTriggers)
+B -> E : POST /sui/s/{instance}/{node}/{event}\nform values (+ Sui-View-State header)
+activate E
+E -> G : event(reference, node, event, row, payload, owner)
+activate G
+G -> G : lock the reference (this JVM)
+G -> H : load(reference, owner)
+activate H
+alt state on the server
+  H -> H : store.load(instance id)\ncheck owner and idle timeout
+else state in the client
+  H -> H : verify the packet's signature\ncheck owner tag and age
+end
+H --> G : instance (state JSON: model + kept form input\n+ open dialogs, version)
+deactivate H
+G -> V : new view from the factory (collaborators only),\nmodel, kept form input, open dialogs read from JSON
+G -> V : beforeRender, render #1 (model as loaded):\ncreates the components, binds the listeners,\ndeclares the dialogs
+activate V
+V --> G : tree, listener table;\nids completed on the JSON (parent~n, duplicates fail)
+deactivate V
+G -> H : pageShown(instance)
+activate H
+alt state on the server
+  H --> G : the page stored with the instance
+else state in the client
+  H --> G : render #1, if its hash equals the packet's;\nelse none
+end
+deactivate H
+G -> V : listener(UiEvent)\n(a topic's event: its on(TOPIC, ...) listeners)
+activate V
+V -> V : changes the model, loads the data it needs;\ncomponent events run the parent's listeners;\nopenDialog / closeDialog, toast(...), navigate(...)
+deactivate V
+G -> V : beforeRender, render #2 (changed model)
+activate V
+V --> G : new tree, declared dialogs, topics;\nopen dialogs rendered with their models,\nundeclared ones closed
+deactivate V
+G -> H : keep(instance, expected version)
+activate H
+alt state on the server
+  H -> H : store.update: compare-and-set on the version
+  note right of H
+    VersionConflictException:
+    the engine applies the event once more
+    to the fresh state; a second conflict
+    is a "please reload" toast
+  end note
+else state in the client
+  H -> H : seal a new packet\n(model + forms + dialogs, version, page hash; 4096-byte cap)
+end
+deactivate H
+G -> G : old page + the values the listener read\n(what the screen shows)
+G -> D : diff(old page, new page)
+activate D
+D --> G : patch, or "send the page"
+deactivate D
+note over G, D
+  The whole page instead of a patch when the patch would be
+  over 60 % of the page, when there is no old page (client:
+  the data moved on), when the page listens to a topic for the
+  first time; a navigate(...) answers with the target page.
+end note
+G --> E : PatchResponse | PageResponse
+deactivate G
+E --> B : 200 UiPatch | UiPage\n(+ Sui-View-State)
+deactivate E
+B -> B : apply MERGE / APPEND / REMOVE / REPLACE,\nshow toasts, keep the returned header
+@enduml

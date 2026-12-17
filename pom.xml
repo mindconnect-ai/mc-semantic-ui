@@ -7,7 +7,7 @@
     <parent>
         <groupId>ai.mindconnect</groupId>
         <artifactId>mc-semantic-ui-parent</artifactId>
-        <version>0.4.5-SNAPSHOT</version>
+        <version>${revision}${sha1}${changelist}</version>
         <relativePath>parents/mc-semantic-ui-parent/pom.xml</relativePath>
     </parent>
 
@@ -31,12 +31,23 @@
         <module>javafx/mc-semantic-ui-javafx-richtext</module>
         <module>javafx/mc-semantic-ui-javafx-markdown</module>
         <module>javafx/mc-semantic-ui-javafx-json</module>
+        <!-- UI endpoints written once: the neutral core, then one adapter per host. -->
+        <module>endpoint/mc-semantic-ui-endpoint</module>
+        <module>endpoint/mc-semantic-ui-endpoint-processor</module>
+        <module>endpoint/mc-semantic-ui-endpoint-spring</module>
+        <module>endpoint/mc-semantic-ui-endpoint-jdk</module>
+        <module>endpoint/mc-semantic-ui-endpoint-quarkus</module>
         <module>ext/mc-semantic-ui-ext-json</module>
         <module>ext/mc-semantic-ui-ext-markdown</module>
         <module>ext/mc-semantic-ui-ext-diagram</module>
         <module>ext/mc-semantic-ui-ext-chart</module>
         <module>ext/mc-semantic-ui-ext-kanban</module>
         <module>ext/mc-semantic-ui-ext-calendar</module>
+        <!-- Server-side stateful views: a programming model, not a node type,
+             so it has its own folder like javafx/. -->
+        <module>stateful/mc-semantic-ui-stateful</module>
+        <module>stateful/mc-semantic-ui-stateful-validation</module>
+        <module>stateful/mc-semantic-ui-stateful-postgres</module>
         <module>editor/mc-sui-editor</module>
         <!-- standalone-app assembles the editor SPA under target/dist; the
              Spring showcase (mc-sui-editor-app) reuses that dist, so it must
@@ -49,6 +60,9 @@
         <module>demo/mc-sui-shop-client-demo</module>
         <module>demo/mc-sui-file-explorer-demo</module>
         <module>demo/mc-sui-merge-demo</module>
+        <module>demo/mc-sui-quarkus-demo</module>
+        <module>demo/mc-sui-stateful-demo</module>
+        <module>demo/mc-sui-stateful-spring-demo</module>
         <!-- No Java; in the reactor so a broken Node demo fails the build. -->
         <module>demo/mc-sui-shop-node-demo</module>
     </modules>

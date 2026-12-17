@@ -61,7 +61,8 @@ export class El {
         p.children = p.children.filter(c => c !== this);
         this.parentElement = null;
     }
-    addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); }
+    /** A browser ignores the same listener added twice; so does this. */
+    addEventListener(type, fn) { const l = (this.listeners[type] ??= []); if (!l.includes(fn)) l.push(fn); }
     removeEventListener() { }
     /** Calls the listeners on this element and, for a bubbling event, on its ancestors. */
     dispatchEvent(event) {

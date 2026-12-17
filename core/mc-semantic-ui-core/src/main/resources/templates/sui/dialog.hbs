@@ -7,14 +7,18 @@
 
   The data-sui-dialog-close marker on the × and the backdrop is what the event
   bus intercepts to REMOVE this dialog; in pure SSR the anchor's closeHref
-  navigates back to the opener page instead.
+  navigates back to the opener page instead. With onClose the bus fires that
+  trigger instead of removing the overlay, and without JS the × is a form
+  posting to it.
 --}}
-<div class="sui-dialog-host"{{{events this}}}{{#if id}} id="{{id}}"{{/if}} data-close-href="{{closeHref}}">
+<div class="sui-dialog-host"{{{events this}}}{{#if id}} id="{{id}}"{{/if}} data-close-href="{{closeHref}}"{{#if onClose}} data-close-trigger='{{{trigger onClose}}}'{{/if}}>
   <div class="sui-dialog-backdrop" data-sui-dialog-close></div>
   <div class="sui-dialog{{#if cssClass}} {{cssClass}}{{/if}}" role="dialog" aria-modal="true"{{#if title}} aria-label="{{title}}"{{/if}}>
     <div class="sui-dialog-header">
       {{#if title}}<h2 class="sui-dialog-title">{{title}}</h2>{{else}}<span></span>{{/if}}
-      {{#if closeHref}}
+      {{#if onClose}}
+        <form class="sui-dialog-close-form" method="post" action="{{onClose.url}}"><button type="submit" class="sui-dialog-close" data-sui-dialog-close aria-label="Close">&times;</button></form>
+      {{else if closeHref}}
         <a class="sui-dialog-close" data-sui-dialog-close href="{{closeHref}}" aria-label="Close">&times;</a>
       {{else}}
         <button type="button" class="sui-dialog-close" data-sui-dialog-close aria-label="Close">&times;</button>

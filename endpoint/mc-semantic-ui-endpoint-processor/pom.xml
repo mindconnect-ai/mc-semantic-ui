@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+    <modelVersion>4.0.0</modelVersion>
+
+    <parent>
+        <groupId>ai.mindconnect</groupId>
+        <artifactId>mc-semantic-ui-parent</artifactId>
+        <version>${revision}${sha1}${changelist}</version>
+        <relativePath>../../parents/mc-semantic-ui-parent/pom.xml</relativePath>
+    </parent>
+
+    <artifactId>mc-semantic-ui-endpoint-processor</artifactId>
+    <packaging>jar</packaging>
+    <name>Semantic UI :: Endpoint :: Annotation processor</name>
+    <!-- Set explicitly: Maven would otherwise append the module path to the
+         parent's url, and flatten-maven-plugin ignores the
+         child.project.url.inherit.append.path=false that suppresses it —
+         the published pom would carry a 404. -->
+    <url>https://github.com/mindconnect-ai/mc-semantic-ui</url>
+
+    <!-- Opt in to Maven Central publishing; see the parent's release profile. -->
+    <properties>
+        <sui.publish.skip>false</sui.publish.skip>
+    </properties>
+    <description>
+        Reads @UiEndpoint classes at compile time and writes, next to each, a
+        class with its routes as constants, a typed trigger method per route
+        and the router registration. Compile-time only; it has no
+        dependencies and nothing of it is needed at run time.
+    </description>
+
+    <dependencies>
+        <!-- Only the tests need the framework: they compile annotated classes
+             and run what the processor wrote. The processor itself knows the
+             annotations by name. -->
+        <dependency>
+            <groupId>ai.mindconnect</groupId>
+            <artifactId>mc-semantic-ui-endpoint</artifactId>
+            <scope>test</scope>
+        </dependency>
+        <dependency>
+            <groupId>org.junit.jupiter</groupId>
+            <artifactId>junit-jupiter</artifactId>
+            <scope>test</scope>
+        </dependency>
+    </dependencies>
+
+    <build>
+        <plugins>
+            <plugin>
+                <groupId>org.apache.maven.plugins</groupId>
+                <artifactId>maven-compiler-plugin</artifactId>
+                <configuration>
+                    <!-- A processor must not run on its own sources. -->
+                    <proc>none</proc>
+                </configuration>
+            </plugin>
+        </plugins>
+    </build>
+</project>

@@ -186,6 +186,13 @@ export interface StreamHandle {
      * replays only the events that arrived in between. 0 = no events seen.
      */
     lastSeq: number;
+    /**
+     * When anything last arrived on this stream ({@code Date.now()}),
+     * heartbeat comments included. An open stream that stays silent for
+     * longer than the bus's stale limit is taken for dead and marked
+     * {@code errored}; see {@link SuiEventBus#setStreamStaleAfter}.
+     */
+    lastActivityAt: number;
     /** Cancels the underlying fetch reader. */
     abort: () => void;
 }
@@ -317,6 +324,13 @@ export class SuiEventBus {
     /** DOM id of the toast element that shows the "Agent running…" indicator. */
     /** How long a finished stream stays listed before it is dropped. */
     private static readonly STREAM_REAP_DELAY_MS = 5000;
+    /** How often the watchdog looks for streams that went silent. */
+    private static readonly STREAM_WATCHDOG_INTERVAL_MS = 10_000;
+    /** Silence after which an open stream counts as lost; 0 = never. */
+    private streamStaleAfterMs = 60_000;
+    private streamWatchdog: ReturnType<typeof setInterval> | null = null;
+    private lastWatchdogTick = 0;
+    private watchdogGraceUntil = 0;
 
     private readonly streamStateListeners: StreamStateListener[] = [];
     /** Pending removals of finished streams, keyed by channel. */
@@ -333,6 +347,31 @@ export class SuiEventBus {
     private csrfOptions: CsrfOptions | false = {};
     private fetcher: typeof fetch = withCsrf(this.rawFetcher, this.csrfOptions);
     private loadingPolicy: LoadingPolicy = "auto";
+    /** The current page's {@link UiPage#requestHeaders}, as the latest answers left them; null when it has none. */
+    private requestHeaders: Record<string, string> | null = null;
+    /** The current page's {@link UiPage#sequentialTriggers}. */
+    private sequentialTriggers = false;
+    /** Where triggers wait for the one before them while the page is sequential or carries request headers. */
+    private triggerQueue: Promise<void> = Promise.resolve();
+    /**
+     * The fetcher behaviours get: {@link #fetcher} plus the page's request
+     * headers on requests to this origin, whose answers may replace them.
+     */
+    private readonly triggerFetch: typeof fetch = async (input, init) => {
+        const carried = this.requestHeaders;
+        if (!carried || !isSameOrigin(input)) return this.fetcher(input, init);
+        const headers = new Headers(init?.headers);
+        for (const [name, value] of Object.entries(carried)) headers.set(name, value);
+        const res = await this.fetcher(input, { ...init, headers });
+        // Only into the set the request went out with: a new page may have replaced it meanwhile.
+        if (this.requestHeaders === carried) {
+            for (const name of Object.keys(carried)) {
+                const answered = res.headers?.get?.(name);
+                if (answered != null) carried[name] = answered;
+            }
+        }
+        return res;
+    };
     /** How this bus names itself; see {@link #id}. */
     private myId: string;
     private historyEnabled = true;
@@ -348,6 +387,8 @@ export class SuiEventBus {
         this.ensureDialogHost();
         this.registerDefaultBehaviors();
         this.seedModelsFromDocument();
+        this.seedRequestHeadersFromDocument();
+        this.seedActiveStreamsFromDocument();
         // A MERGE re-renders its target from the model; this is how it learns
         // what the user has entered since, so the re-render keeps it. Optional
         // call: a bus may be handed a renderer stand-in without the method.
@@ -371,6 +412,16 @@ export class SuiEventBus {
         this.onStreamEvent("patch", (data) => {
             try { this.renderer.applyPatch(JSON.parse(data)); }
             catch (err) { console.error("SuiEventBus: patch parse error", err, data); }
+        });
+        // A trigger event is the server asking the page to fire a trigger, as
+        // a click would: through dispatch, so the page's request headers, its
+        // trigger queue and the answer's handling all apply. Awaited, so the
+        // triggers of one stream go out one after the other.
+        this.onStreamEvent(TRIGGER_EVENT, async (data) => {
+            let trigger: UiTrigger;
+            try { trigger = JSON.parse(data); }
+            catch (err) { console.error("SuiEventBus: trigger parse error", err, data); return; }
+            await this.dispatch(trigger);
         });
     }
 
@@ -506,6 +557,21 @@ export class SuiEventBus {
      */
     setLoadingPolicy(policy: LoadingPolicy): this {
         this.loadingPolicy = policy;
+        return this;
+    }
+
+    /**
+     * How long an open stream may stay silent — no event, no heartbeat
+     * comment — before the bus takes it for dead: it closes the connection,
+     * marks the stream {@code errored} and tells the stream-state listeners.
+     * A connection that hangs without ending (a phone that locked its screen,
+     * a proxy that dropped the socket) otherwise leaves the page deaf without
+     * anyone noticing. Default 60 s, comfortably above a server heartbeat of
+     * 20–30 s; {@code 0} switches the check off.
+     */
+    setStreamStaleAfter(ms: number): this {
+        this.streamStaleAfterMs = Math.max(0, ms);
+        this.updateStreamWatchdog();
         return this;
     }
 
@@ -767,6 +833,9 @@ export class SuiEventBus {
      */
     applyPage(page: UiPage | null | undefined, fallbackHref?: string): void {
         if (page && page.node) this.renderer.mount(page.node);
+        // A new page brings its own request headers, or none.
+        this.requestHeaders = nonEmptyHeaders(page?.requestHeaders);
+        this.sequentialTriggers = page?.sequentialTriggers === true;
         // A full page render is a fresh screen: drop the previous page's open
         // dialogs and paint this page's own (page.dialogs) into the host. Each
         // dialog is a UiDialog node (a fixed-position .sui-dialog-host overlay
@@ -790,9 +859,10 @@ export class SuiEventBus {
      * For every server-listed active stream whose channelId we don't already
      * have a live {@link StreamHandle} for, open a GET to the server's resume
      * URL and feed the resulting SSE stream through the same
-     * {@link #consumeSse} path as a fresh POST stream. {@code lastSeq} is sent
-     * as 0 — the client had no prior knowledge of this stream, so the server
-     * replays whatever it still has in its ring buffer.
+     * {@link #consumeSse} path as a fresh POST stream. {@code lastSeq} is the
+     * last event id a finished handle for the channel saw, otherwise the value
+     * the resume URL came with, otherwise 0 — the server replays whatever it
+     * still has in its ring buffer after it.
      *
      * <p>A handle that has reached {@code completed} or {@code errored} does
      * not count as "already have": its connection is over, and it only sits in
@@ -811,11 +881,13 @@ export class SuiEventBus {
         for (const entry of entries) {
             if (!entry?.channelId || !entry.resumeUrl) continue;
             const existing = this.streams.get(entry.channelId);
+            let lastSeq = 0;
             if (existing) {
                 if (existing.state !== "completed" && existing.state !== "errored") continue;
+                lastSeq = existing.lastSeq;
                 this.discardStream(existing);
             }
-            void this.openReconnectStream(entry).catch(err => {
+            void this.openReconnectStream(entry, lastSeq).catch(err => {
                 console.warn(`SuiEventBus: reconnect ${entry.channelId} failed`, err);
             });
         }
@@ -824,9 +896,13 @@ export class SuiEventBus {
     /**
      * GET-side counterpart to {@link #streamBehavior}. Same lifecycle (handle
      * in the registry, pageAttached reconcile, dispatchStreamEvent) but
-     * issues a GET with {@code lastSeq=0} instead of a POST with a payload.
+     * issues a GET carrying exactly one {@code lastSeq} instead of a POST with
+     * a payload: the given last event id when there is one, otherwise the one
+     * the resume URL came with.
      */
-    private async openReconnectStream(entry: NonNullable<UiPage["activeStreams"]>[number]): Promise<void> {
+    private async openReconnectStream(entry: NonNullable<UiPage["activeStreams"]>[number],
+                                      knownLastSeq: number): Promise<void> {
+        const url = withLastSeq(entry.resumeUrl, knownLastSeq);
         const abortController = new AbortController();
         const handle: StreamHandle = {
             channelId: entry.channelId,
@@ -840,7 +916,8 @@ export class SuiEventBus {
             state: "idle",
             bufferedEvents: [],
             pageAttached: true,          // opened because the page named it
-            lastSeq: 0,
+            lastSeq: url.lastSeq,
+            lastActivityAt: Date.now(),
             abort: () => abortController.abort(),
         };
         // Registered before the request goes out, not once the response is
@@ -851,25 +928,23 @@ export class SuiEventBus {
         this.streams.set(entry.channelId, handle);
         this.notifyStreamState();
 
-        const url = entry.resumeUrl.includes("?")
-            ? `${entry.resumeUrl}&lastSeq=0`
-            : `${entry.resumeUrl}?lastSeq=0`;
         let res: Response;
         try {
-            res = await this.fetcher(url, {
+            res = await this.fetcher(url.href, {
                 method: "GET",
                 headers: { "Accept": "text/event-stream" },
                 signal: abortController.signal,
             });
         } catch (err) {
-            this.discardStream(handle);
-            this.notifyStreamState();
+            // Reported, not dropped: the page names this stream and now has
+            // none. The reaper clears the slot; the next applyPage reopens it.
+            this.loseStream(handle);
+            if (isAbort(err)) return;   // closed on purpose, or by the watchdog
             throw err;
         }
         if (!res.ok || !res.body) {
             console.warn(`SuiEventBus: reconnect ${entry.channelId} got`, res.status);
-            this.discardStream(handle);
-            this.notifyStreamState();
+            this.loseStream(handle);
             return;
         }
 
@@ -942,7 +1017,10 @@ export class SuiEventBus {
      * started, which no page lists, still lands in its target whenever that
      * target is on screen.
      */
-    private canReceive(handle: StreamHandle): boolean {
+    private canReceive(handle: StreamHandle, eventName: string): boolean {
+        // A trigger and the done after it land in no element: they are the bus's own business.
+        // Kept waiting for a target a push channel never has, a done would hold up every event after it.
+        if (eventName === TRIGGER_EVENT || eventName === "done") return true;
         return this.findStreamTarget(handle.channelId) != null;
     }
 
@@ -957,7 +1035,7 @@ export class SuiEventBus {
         if (this.flushing.has(handle)) return;
         this.flushing.add(handle);
         try {
-            while (handle.bufferedEvents.length > 0 && this.canReceive(handle)) {
+            while (handle.bufferedEvents.length > 0 && this.canReceive(handle, handle.bufferedEvents[0].event)) {
                 const next = handle.bufferedEvents[0];
                 if (!await this.deliver(next.event, next.data, this.syntheticReplayContext(handle))) return;
                 handle.bufferedEvents.shift();
@@ -1024,6 +1102,7 @@ export class SuiEventBus {
      * block the reconnect meant to replace it.
      */
     private notifyStreamState(): void {
+        this.updateStreamWatchdog();
         for (const handle of this.streams.values()) {
             if (handle.state === "completed" || handle.state === "errored") {
                 this.scheduleReap(handle);
@@ -1036,6 +1115,61 @@ export class SuiEventBus {
             } catch (err) {
                 // A broken listener must never break the stream machinery.
                 console.error("SuiEventBus: stream-state listener failed", err);
+            }
+        }
+    }
+
+    private isOpen(handle: StreamHandle): boolean {
+        return handle.state === "idle" || handle.state === "running";
+    }
+
+    /**
+     * Marks a stream that ended without anyone closing it as {@code errored}
+     * and tells the listeners — unless it has left the registry or a
+     * successor holds its slot, which means it was closed on purpose. It
+     * stays listed until the reaper takes it, so the application sees the
+     * page lose its stream instead of the stream silently vanishing.
+     */
+    private loseStream(handle: StreamHandle): void {
+        if (this.streams.get(handle.channelId) !== handle || !this.isOpen(handle)) return;
+        handle.state = "errored";
+        try { handle.abort(); } catch { /* already gone */ }
+        this.notifyStreamState();
+    }
+
+    /** Runs the watchdog while an open stream exists, and only then. */
+    private updateStreamWatchdog(): void {
+        const wanted = this.streamStaleAfterMs > 0
+            && Array.from(this.streams.values()).some(h => this.isOpen(h));
+        if (wanted && this.streamWatchdog === null) {
+            this.lastWatchdogTick = Date.now();
+            this.streamWatchdog = setInterval(() => this.checkStaleStreams(),
+                SuiEventBus.STREAM_WATCHDOG_INTERVAL_MS);
+            // Node only: the check alone must not keep a process alive.
+            (this.streamWatchdog as { unref?: () => void }).unref?.();
+        } else if (!wanted && this.streamWatchdog !== null) {
+            clearInterval(this.streamWatchdog);
+            this.streamWatchdog = null;
+        }
+    }
+
+    /**
+     * Takes every open stream that has been silent past the stale limit for
+     * dead. A tick that comes far too late means the page itself was frozen
+     * (a locked phone, a suspended tab): its streams had no chance to read
+     * what may be waiting for them, so the verdict waits one more tick.
+     */
+    private checkStaleStreams(): void {
+        const now = Date.now();
+        if (now - this.lastWatchdogTick > 3 * SuiEventBus.STREAM_WATCHDOG_INTERVAL_MS) {
+            this.watchdogGraceUntil = now + SuiEventBus.STREAM_WATCHDOG_INTERVAL_MS;
+        }
+        this.lastWatchdogTick = now;
+        if (now < this.watchdogGraceUntil) return;
+        for (const handle of Array.from(this.streams.values())) {
+            if (this.isOpen(handle) && now - handle.lastActivityAt >= this.streamStaleAfterMs) {
+                console.warn(`SuiEventBus: stream ${handle.channelId} silent for ${now - handle.lastActivityAt} ms, taken for lost`);
+                this.loseStream(handle);
             }
         }
     }
@@ -1108,6 +1242,42 @@ export class SuiEventBus {
         }
     }
 
+    /**
+     * Picks up the request headers a server-rendered page carries in
+     * `<script type="application/json" id="sui-request-headers">` — the
+     * values a page fetched by the bus brings in its {@code requestHeaders}.
+     */
+    private seedRequestHeadersFromDocument(): void {
+        this.sequentialTriggers = document.getElementById("sui-root")?.hasAttribute?.("data-sui-sequential-triggers") === true;
+        const json = document.getElementById("sui-request-headers")?.textContent;
+        if (!json) return;
+        try {
+            this.requestHeaders = nonEmptyHeaders(JSON.parse(json));
+        } catch (err) {
+            console.warn("SuiEventBus: could not read the page's request headers", err);
+        }
+    }
+
+    /**
+     * Opens the streams a server-rendered page names in
+     * `<script type="application/json" id="sui-active-streams">` — what
+     * {@link #applyPage} does for a page the bus fetched. On the next
+     * microtask, so a fetcher the application sets right after constructing
+     * the bus is the one the streams go out with.
+     */
+    private seedActiveStreamsFromDocument(): void {
+        const json = document.getElementById("sui-active-streams")?.textContent;
+        if (!json) return;
+        let entries: NonNullable<UiPage["activeStreams"]>;
+        try {
+            entries = JSON.parse(json);
+        } catch (err) {
+            console.warn("SuiEventBus: could not read the page's active streams", err);
+            return;
+        }
+        if (Array.isArray(entries) && entries.length > 0) queueMicrotask(() => this.reconnectMissingStreams(entries));
+    }
+
     private ensureDialogHost(): HTMLElement {
         let host = document.getElementById("sui-dialogs");
         if (!host) {
@@ -1129,6 +1299,10 @@ export class SuiEventBus {
         host.setAttribute?.("data-sui-live", "");
         // inScope() consults this so events from within dialogs are handled.
         this.dialogListenerHost = host;
+        // And the enhancers cover it, like the root: a host made anew after
+        // the observer started is watched from now on (observing a target
+        // twice only renews its options).
+        this.autoObserver?.observe(host, { childList: true, subtree: true });
         return host;
     }
 
@@ -1144,14 +1318,60 @@ export class SuiEventBus {
         host.innerHTML = html;
     }
 
-    /** Closes the dialog that {@code el} sits inside (its × / backdrop). */
+    /**
+     * Closes the dialog that {@code el} sits inside (its ×, backdrop, Escape).
+     * A dialog with an {@code onClose} trigger is not removed here: the
+     * trigger fires and the answer removes it — or keeps it, if the server
+     * says so —, so the screen never disagrees with whoever owns the dialog.
+     */
     private closeDialogAround(el: HTMLElement): void {
-        const host = el.closest(".sui-dialog-host");
+        const host = el.closest<HTMLElement>(".sui-dialog-host");
         if (!host) return;
+        const onClose = this.parseTriggerAttr(host, "data-close-trigger");
+        if (onClose) {
+            void this.dispatch(onClose, host);
+            return;
+        }
         // Through the renderer, not host.remove(): closing by backdrop click
         // and closing because the server sent a REMOVE are the same event to
         // the person watching, so they get the same animation.
         this.renderer.removeAnimated(host);
+    }
+
+    /**
+     * The topmost open dialog, for an Escape pressed with the focus outside
+     * every dialog — unless the key is meant for what the focus is in: an
+     * open menu, an open drawer's panel.
+     */
+    private escapableDialog(target: HTMLElement | null): HTMLElement | null {
+        if (document.querySelector?.("details.sui-menu-button[open]")) return null;
+        if (target?.closest?.(".sui-drawer--open .sui-drawer-panel, .sui-menu")) return null;
+        const hosts = this.dialogListenerHost?.querySelectorAll?.<HTMLElement>(".sui-dialog-host");
+        return hosts && hosts.length > 0 ? hosts[hosts.length - 1] : null;
+    }
+
+    /** Dialogs that were open at the last look, by id, so a re-render of one does not take the focus again. */
+    private dialogsOpen = new Set<string>();
+
+    /**
+     * Moves the focus into a dialog that has just opened — its first field,
+     * else the dialog box —, as a modal is expected to: Escape and typing
+     * then reach it. A dialog that was open already keeps its focus as it is,
+     * so a patch to it never makes the caret jump.
+     */
+    private focusOpenedDialogs(): void {
+        const hosts = Array.from(this.dialogListenerHost?.querySelectorAll?.<HTMLElement>(".sui-dialog-host") ?? []);
+        const isNew = (h: HTMLElement) => h.id ? !this.dialogsOpen.has(h.id) : !h.hasAttribute("data-sui-seen");
+        const opened = hosts.filter(isNew);
+        hosts.forEach(h => { if (!h.id) h.setAttribute("data-sui-seen", ""); });
+        this.dialogsOpen = new Set(hosts.map(h => h.id).filter(Boolean));
+        const top = opened[opened.length - 1];
+        if (!top || top.contains(document.activeElement)) return;
+        const field = Array.from(top.querySelectorAll<HTMLElement>(".sui-dialog-body input, .sui-dialog-body select, .sui-dialog-body textarea, .sui-dialog-body [contenteditable]"))
+            .find(el => el.getAttribute("type") !== "hidden" && !el.hasAttribute("disabled"));
+        const box = top.querySelector<HTMLElement>(".sui-dialog");
+        if (!field && box && !box.hasAttribute("tabindex")) box.setAttribute("tabindex", "-1");
+        (field ?? box)?.focus({ preventScroll: true });
     }
 
     // ── Automatic progressive enhancement ─────────────────────────────────────
@@ -1164,6 +1384,12 @@ export class SuiEventBus {
     // changes — after a mount, a patch, an SSR hydrate, anything. They're all
     // idempotent, so re-running is cheap and safe. The standalone functions stay
     // exported for apps that render without a bus.
+    //
+    // The dialog host is watched and enhanced the same way: it sits outside the
+    // root, and a RICHTEXT field in a dialog that nobody wires posts the HTML it
+    // was served, whatever was typed. Two buses on one page share that host and
+    // both enhance it, as both listen on it; the enhancers being idempotent,
+    // the second pass finds nothing left to do.
 
     private autoObserver: MutationObserver | null = null;
     private enhanceScheduled = false;
@@ -1176,7 +1402,15 @@ export class SuiEventBus {
     }
 
     private observeForEnhance(): void {
-        this.autoObserver?.observe(this.root, { childList: true, subtree: true });
+        for (const target of this.enhanceTargets()) {
+            this.autoObserver?.observe(target, { childList: true, subtree: true });
+        }
+    }
+
+    /** The root, and the dialog host unless the root already contains it. */
+    private enhanceTargets(): HTMLElement[] {
+        const host = this.dialogListenerHost;
+        return host && !this.root.contains?.(host) ? [this.root, host] : [this.root];
     }
 
     private scheduleEnhance(): void {
@@ -1193,40 +1427,47 @@ export class SuiEventBus {
         else setTimeout(run, 0);
     }
 
-    /** Runs the idempotent post-render enhancers over the bus's root. */
+    /** Runs the idempotent post-render enhancers over the bus's root and its dialog host. */
     private enhance(): void {
-        try { restoreMenuState(this.root); } catch { /* ignore */ }
-        // Rail fly-outs and tooltips: reachable by pointer, keyboard and touch,
-        // and not clipped by a scrolling rail.
-        try { wireRailFlyouts(this.root); } catch { /* ignore */ }
-        // A plugin's node that arrived before its renderer (server-rendered,
-        // or drawn before installAll finished) becomes the real thing.
-        try { this.renderer.upgradePlaceholders?.(this.root); } catch { /* ignore */ }
-        // One call covers every container marked data-sui-overflow="menu":
-        // tab bars, header extras, application toolbars.
-        try { wireOverflow(this.root); } catch { /* ignore */ }
-        try { wireMenuButtons(this.root); } catch { /* ignore */ }
-        // Suggestions while typing (UiField.suggest): document listeners, set
-        // up once; each pass hands over this bus's fetch for its fields.
-        try { wireSuggest(this.root, () => this.fetcher); } catch { /* ignore */ }
+        for (const target of this.enhanceTargets()) this.enhanceWithin(target);
+        try { this.focusOpenedDialogs(); } catch { /* ignore */ }
         // Drawers: handle, minimize, close, Escape, resize — and the user's
         // changes reported to the server through onStateChange / onClose.
+        // Document-wide, so once.
         try {
             wireDrawers(
                 (drawer, state, closed) => this.drawerChanged(drawer, state, closed),
                 (group, drawer) => this.stackChanged(group, drawer));
         } catch { /* ignore */ }
-        // Live feeds marked .sui-autoscroll stick to their newest entry and
-        // surface a jump-to-latest arrow when the user scrolls up.
-        try { wireAutoScroll(this.root); } catch { /* ignore */ }
-        // RICHTEXT fields: toolbar, paste hygiene, and the hidden input that
-        // carries the HTML — plus a server value that a patch just changed.
-        try { wireRichText(this.root); } catch { /* ignore */ }
         // The DOM changed: a stream event that waited for its target may
         // have one now.
         for (const handle of this.streams.values()) {
             if (handle.bufferedEvents.length > 0) void this.flushBuffered(handle);
         }
+    }
+
+    /** The enhancers that work on one container. */
+    private enhanceWithin(target: HTMLElement): void {
+        try { restoreMenuState(target); } catch { /* ignore */ }
+        // Rail fly-outs and tooltips: reachable by pointer, keyboard and touch,
+        // and not clipped by a scrolling rail.
+        try { wireRailFlyouts(target); } catch { /* ignore */ }
+        // A plugin's node that arrived before its renderer (server-rendered,
+        // or drawn before installAll finished) becomes the real thing.
+        try { this.renderer.upgradePlaceholders?.(target); } catch { /* ignore */ }
+        // One call covers every container marked data-sui-overflow="menu":
+        // tab bars, header extras, application toolbars.
+        try { wireOverflow(target); } catch { /* ignore */ }
+        try { wireMenuButtons(target); } catch { /* ignore */ }
+        // Live feeds marked .sui-autoscroll stick to their newest entry and
+        // surface a jump-to-latest arrow when the user scrolls up.
+        try { wireAutoScroll(target); } catch { /* ignore */ }
+        // RICHTEXT fields: toolbar, paste hygiene, and the hidden input that
+        // carries the HTML — plus a server value that a patch just changed.
+        try { wireRichText(target); } catch { /* ignore */ }
+        // Suggestions while typing (UiField.suggest): document listeners, set
+        // up once; each pass hands over this bus's fetch for its fields.
+        try { wireSuggest(target, () => this.fetcher); } catch { /* ignore */ }
     }
 
     /** Applies a {@link UiPatch} via the renderer. Convenience wrapper. */
@@ -1294,7 +1535,7 @@ export class SuiEventBus {
     private async safeFetch(url: string, init: RequestInit | undefined,
                             ctx: BehaviorContext | null): Promise<Response | null> {
         try {
-            return await this.fetcher(url, this.withJsonAccept(init));
+            return await (ctx?.fetch ?? this.fetcher)(url, this.withJsonAccept(init));
         } catch (cause) {
             void this.reportError({ kind: "network", response: null, cause, url, ctx });
             return null;
@@ -1370,15 +1611,31 @@ export class SuiEventBus {
      * Fires a trigger imperatively, as if a user had clicked an element
      * carrying it. The loading indicator is shown around the dispatch
      * according to {@link #setLoadingPolicy}.
+     *
+     * <p>While the page carries {@link UiPage#requestHeaders}, a trigger waits
+     * for the one before it: the answer to the first may replace a value the
+     * second has to send. So it does on a page marked
+     * {@link UiPage#sequentialTriggers}: answers that build on each other —
+     * patches against the page the previous answer left — must be applied in
+     * the order they were given, and two requests side by side may come back
+     * in either order.
      */
-    async dispatch(trigger: UiTrigger, sourceElement?: HTMLElement, files?: File[]): Promise<void> {
+    dispatch(trigger: UiTrigger, sourceElement?: HTMLElement, files?: File[]): Promise<void> {
+        if (!this.requestHeaders && !this.sequentialTriggers) return this.fire(trigger, sourceElement, files);
+        const turn = this.triggerQueue.then(() => this.fire(trigger, sourceElement, files));
+        this.triggerQueue = turn.catch(() => undefined);
+        return turn;
+    }
+
+    /** {@link #dispatch}, now. */
+    private async fire(trigger: UiTrigger, sourceElement?: HTMLElement, files?: File[]): Promise<void> {
         const ctx: BehaviorContext = {
             trigger,
             payload: trigger.payload ? this.collectPayload(trigger.payload) : null,
             sourceElement: sourceElement ?? this.root,
             url: this.rewriter(trigger.url ?? ""),
             method: (trigger.method ?? "GET").toUpperCase(),
-            fetch: this.fetcher,
+            fetch: this.triggerFetch,
             bus: this,
             files,
         };
@@ -1682,6 +1939,18 @@ export class SuiEventBus {
     }
 
     private handleKeydown(e: KeyboardEvent): void {
+        // Escape closes a dialog, the way its × does: the one the focus is
+        // in, else the topmost open one — unless something took the key
+        // first (an open menu, a drawer the focus is in).
+        if (e.key === "Escape" && !e.defaultPrevented) {
+            const target = e.target as HTMLElement | null;
+            const host = target?.closest?.<HTMLElement>(".sui-dialog-host") ?? this.escapableDialog(target);
+            if (host) {
+                e.preventDefault();
+                this.closeDialogAround(host);
+            }
+            return;
+        }
         if (e.key !== "Enter" || e.shiftKey || e.isComposing) return;
         const target = e.target as HTMLElement | null;
         if (!(target instanceof HTMLTextAreaElement)) return;
@@ -2139,6 +2408,12 @@ export class SuiEventBus {
      * source element's {@code data-sui-upload-name} (or its {@code name}),
      * falling back to {@code "files"}. Fired by a {@code UiUpload} drop zone
      * or a {@code FILE} field's change.
+     *
+     * <p>A trigger that names a {@code payload} node sends that node's values
+     * along as form fields beside the files, written the way a GET writes
+     * them into the query string ({@link flatPairs}): a checkbox is
+     * {@code true}/{@code false}, a list one field per entry, an empty value
+     * no field at all. Without a payload the request is the files alone.
      */
     private async uploadBehavior(ctx: BehaviorContext): Promise<void> {
         const files = ctx.files ?? [];
@@ -2149,6 +2424,11 @@ export class SuiEventBus {
             || "files";
         const form = new FormData();
         for (const file of files) form.append(name, file, file.name);
+        // The file input may sit inside the payload node: its own value is a
+        // fake path, and the name belongs to the files.
+        for (const [key, value] of flatPairs(ctx.payload ?? {})) {
+            if (key !== name) form.append(key, value);
+        }
         // Don't set Content-Type — the browser adds the multipart boundary.
         const method = ctx.method === "GET" ? "POST" : ctx.method;
         const res = await this.safeFetch(ctx.url, { method, body: form }, ctx);
@@ -2301,6 +2581,7 @@ export class SuiEventBus {
             bufferedEvents: [],
             pageAttached: true,          // started from the page that is showing
             lastSeq: 0,
+            lastActivityAt: Date.now(),
             abort: () => abortController.abort(),
         };
         // A page that shows a session stream already holds a GET connection
@@ -2336,6 +2617,8 @@ export class SuiEventBus {
             while (true) {
                 const { done, value } = await reader.read();
                 if (done) break;
+                // Anything counts as a sign of life, a heartbeat comment too.
+                handle.lastActivityAt = Date.now();
                 buf += decoder.decode(value, { stream: true });
                 const events = buf.split(/\r?\n\r?\n/);
                 buf = events.pop() ?? "";
@@ -2383,13 +2666,13 @@ export class SuiEventBus {
             // Mark the stream completed if it wasn't already errored; status
             // toast picks this up on its next update.
             if (handle.state === "running") handle.state = "completed";
-            // An idle stream that ends carries nothing to report. Drop it, or
-            // its registry entry would block the reconnect that replaces it.
-            // Only its own entry, though: the stream may have ended because a
-            // successor took the slot and aborted it.
-            if (handle.state === "idle" && this.streams.get(handle.channelId) === handle) {
-                this.streams.delete(handle.channelId);
-            }
+            // An idle stream that ends while it still holds its slot was not
+            // closed on purpose — discardStream and a successor both take the
+            // slot first — so the page has lost it: report it as errored
+            // rather than drop it, or the page would go deaf unnoticed. The
+            // entry does not block a reconnect: reconnectMissingStreams
+            // replaces errored handles, and the reaper clears it meanwhile.
+            this.loseStream(handle);
             this.notifyStreamState();
         }
     }
@@ -2405,9 +2688,9 @@ export class SuiEventBus {
     private async dispatchStreamEvent(eventName: string, data: string,
                                       ctx: BehaviorContext,
                                       handle: StreamHandle): Promise<void> {
-        if (this.canReceive(handle)) await this.flushBuffered(handle);
+        if (handle.bufferedEvents.length > 0) await this.flushBuffered(handle);
         // Not deliverable, or older events still waiting: queue, keep order.
-        if (!this.canReceive(handle) || handle.bufferedEvents.length > 0) {
+        if (!this.canReceive(handle, eventName) || handle.bufferedEvents.length > 0) {
             handle.bufferedEvents.push({ event: eventName, data });
             return;
         }
@@ -2457,6 +2740,31 @@ function applyResponseItem(body: unknown, fallbackHref: string | undefined, bus:
 
 // ── Helpers ─────────────────────────────────────────────────────────────────
 
+/**
+ * The stream event whose data is a {@link UiTrigger} the bus fires through
+ * {@link SuiEventBus#dispatch}: "fetch what changed" from a server that
+ * only knows that something did. Needs no target element.
+ */
+export const TRIGGER_EVENT = "trigger";
+
+/** A copy of {@code headers} when it names any, else null. */
+function nonEmptyHeaders(headers: Record<string, string> | null | undefined): Record<string, string> | null {
+    return headers && typeof headers === "object" && Object.keys(headers).length > 0 ? { ...headers } : null;
+}
+
+/** Whether a request goes to this page's own origin; a relative url does, wherever the bus runs. */
+function isSameOrigin(input: RequestInfo | URL): boolean {
+    const href = typeof input === "string" ? input : input instanceof URL ? input.href : input.url;
+    try {
+        const base = typeof location === "undefined" ? undefined : location.href;
+        const target = new URL(href, base);
+        return base !== undefined && target.origin === new URL(base).origin;
+    } catch {
+        // No base to resolve against: only a relative url fails to parse.
+        return typeof location === "undefined";
+    }
+}
+
 function readInputValue(
     input: HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement,
     type?: string,
@@ -2485,6 +2793,25 @@ function readInputValue(
  * identifiers — backslash-escaping double quotes is enough in practice and
  * keeps this file dependency-free.
  */
+/**
+ * The resume URL with exactly one {@code lastSeq}: the known last event id when
+ * there is one, otherwise the value the URL came with, otherwise 0. The URL
+ * stays as relative as it was given.
+ */
+export function withLastSeq(resumeUrl: string, knownLastSeq: number): { href: string; lastSeq: number } {
+    const hashAt = resumeUrl.indexOf("#");
+    const hash = hashAt >= 0 ? resumeUrl.slice(hashAt) : "";
+    const beforeHash = hashAt >= 0 ? resumeUrl.slice(0, hashAt) : resumeUrl;
+    const queryAt = beforeHash.indexOf("?");
+    const path = queryAt >= 0 ? beforeHash.slice(0, queryAt) : beforeHash;
+    const params = new URLSearchParams(queryAt >= 0 ? beforeHash.slice(queryAt + 1) : "");
+    const given = Number.parseInt(params.get("lastSeq") ?? "", 10);
+    const lastSeq = knownLastSeq > 0 ? knownLastSeq : (Number.isFinite(given) && given > 0 ? given : 0);
+    params.delete("lastSeq");
+    params.append("lastSeq", String(lastSeq));
+    return { href: `${path}?${params.toString()}${hash}`, lastSeq };
+}
+
 /** True for the rejection a fetch reader produces when its controller aborts. */
 function isAbort(err: unknown): boolean {
     return typeof err === "object" && err !== null && (err as { name?: string }).name === "AbortError";
@@ -2554,6 +2881,29 @@ function cssEscape(value: string): string {
 }
 
 /**
+ * A payload as name/text pairs — how it travels where there is no JSON: in a
+ * query string ({@link appendQuery}) and beside the files of an upload.
+ * {@code null}/{@code undefined} values are dropped, an array is one pair per
+ * entry, an object is JSON-stringified.
+ */
+function flatPairs(payload: Record<string, unknown>): [string, string][] {
+    const pairs: [string, string][] = [];
+    for (const [k, v] of Object.entries(payload)) {
+        if (v == null) continue;
+        if (Array.isArray(v)) {
+            for (const item of v) {
+                if (item != null) pairs.push([k, String(item)]);
+            }
+        } else if (typeof v === "object") {
+            pairs.push([k, JSON.stringify(v)]);
+        } else {
+            pairs.push([k, String(v)]);
+        }
+    }
+    return pairs;
+}
+
+/**
  * Folds a flat key/value payload into the given URL's query string. Used by
  * GET-bound actions (search forms, paging links) so the resolved URL is the
  * one the user sees in the address bar — reload-safe and bookmarkable.
@@ -2568,18 +2918,7 @@ function cssEscape(value: string): string {
  */
 function appendQuery(url: string, payload: Record<string, unknown>): string {
     const params = new URLSearchParams();
-    for (const [k, v] of Object.entries(payload)) {
-        if (v == null) continue;
-        if (Array.isArray(v)) {
-            for (const item of v) {
-                if (item != null) params.append(k, String(item));
-            }
-        } else if (typeof v === "object") {
-            params.append(k, JSON.stringify(v));
-        } else {
-            params.append(k, String(v));
-        }
-    }
+    for (const [k, v] of flatPairs(payload)) params.append(k, v);
     const qs = params.toString();
     if (!qs) return url;
     const sep = url.includes("?") ? "&" : "?";

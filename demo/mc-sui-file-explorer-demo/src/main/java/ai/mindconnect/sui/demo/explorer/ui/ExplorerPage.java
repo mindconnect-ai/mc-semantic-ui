@@ -1,5 +1,6 @@
 package ai.mindconnect.sui.demo.explorer.ui;
 
+import ai.mindconnect.sui.demo.explorer.FileExplorerRoutes;
 import ai.mindconnect.sui.demo.explorer.FileStorageService;
 import ai.mindconnect.sui.demo.explorer.FileStorageService.Entry;
 import ai.mindconnect.ui.model.UiAction;
@@ -13,8 +14,6 @@ import ai.mindconnect.ui.model.UiText;
 import ai.mindconnect.ui.model.UiTrigger;
 import ai.mindconnect.ui.model.UiUpload;
 
-import java.net.URLEncoder;
-import java.nio.charset.StandardCharsets;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
@@ -88,7 +87,7 @@ public class ExplorerPage {
                 .field(UiField.hidden("path", path))
                 .field(name)
                 .action(UiAction.primary("create", "Create folder")
-                        .dispatch("POST", "/files/mkdir", "mkdir-form"));
+                        .onClick(FileExplorerRoutes.mkdir("mkdir-form")));
     }
 
     // ── entry list ────────────────────────────────────────────────────────────
@@ -112,13 +111,13 @@ public class ExplorerPage {
                 item.onClick(UiTrigger.go(listUrl(rel)));
             } else {
                 // Clicking a file downloads it (blob + save dialog via the bus).
-                item.onClick(UiTrigger.download("/files/download?path=" + enc(rel)));
+                item.onClick(FileExplorerRoutes.download(rel));
                 item.action(UiAction.secondary("dl-" + e.name(), "Download")
-                        .onClick(UiTrigger.download("/files/download?path=" + enc(rel))));
+                        .onClick(FileExplorerRoutes.download(rel)));
             }
             item.action(UiAction.danger("del-" + e.name(), "Delete")
                     .confirm("Delete “" + e.name() + "”?")
-                    .dispatch("POST", "/files/delete?path=" + enc(rel)));
+                    .onClick(FileExplorerRoutes.delete(rel)));
             list.item(item);
         }
         return list;
@@ -133,18 +132,15 @@ public class ExplorerPage {
                 .dropText("Drag files here or")
                 .buttonLabel("Choose files…")
                 .hint("Files are stored in the current folder on the server.")
-                .uploadTo("/files/upload?path=" + enc(path));
+                .onUpload(FileExplorerRoutes.upload(path == null ? "" : path));
     }
 
     // ── helpers ────────────────────────────────────────────────────────────────
 
     private static String listUrl(String rel) {
-        return "/files?path=" + enc(rel);
+        return FileExplorerRoutes.LIST.to().query("path", rel == null ? "" : rel).url();
     }
 
-    private static String enc(String s) {
-        return URLEncoder.encode(s == null ? "" : s, StandardCharsets.UTF_8);
-    }
 
     private static String describe(Entry e) {
         String when = TIME.format(Instant.ofEpochMilli(e.modifiedEpochMs()));

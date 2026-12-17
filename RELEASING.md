@@ -244,11 +244,17 @@ remembers.
 
 ## Cutting a release
 
-1. **Set the release version** (drop `-SNAPSHOT`) across every module:
+1. **Set the release version** (drop `-SNAPSHOT`). Every pom declares its
+   version as `${revision}${sha1}${changelist}` and the parent pom defines
+   those once, so this changes two lines in
+   `parents/mc-semantic-ui-parent/pom.xml` and nothing else:
 
    ```bash
-   mvn versions:set -DnewVersion=0.1.0 -DgenerateBackupPoms=false
+   ./set-version.sh 0.1.0
    ```
+
+   Do this on `main`, in a checkout without a branch suffix (no
+   `.mvn/maven.config`, see [Versions on a branch](#versions-on-a-branch)).
 
    `core/mc-semantic-ui-core/package.json` carries the same version by hand —
    it is the npm side of the same client, and the two must agree. Nothing
@@ -283,11 +289,33 @@ remembers.
    ```bash
    git commit -am "release 0.1.0"
    git tag v0.1.0
-   mvn versions:set -DnewVersion=0.2.0-SNAPSHOT -DgenerateBackupPoms=false
+   ./set-version.sh 0.2.0-SNAPSHOT
    npm --prefix core/mc-semantic-ui-core version 0.2.0-SNAPSHOT --no-git-tag-version
    git commit -am "back to snapshot 0.2.0-SNAPSHOT"
    git push && git push --tags
    ```
+
+## Versions on a branch
+
+Snapshots are installed into the one `~/.m2` of the machine. So that two
+checkouts on different branches do not overwrite each other's
+`0.x.y-SNAPSHOT` there, a branch builds under its own version:
+
+```bash
+./after-branch-creation.sh      # once, after creating or checking out a branch
+```
+
+It writes `-Dsha1=-<branch>` (with `revision` and `changelist`) into the
+git-ignored `.mvn/maven.config`. From then on every `mvn` call in that checkout
+builds and installs `0.x.y-<branch>-SNAPSHOT`: `feature/endpoint-processor`
+becomes `0.4.6-feature-endpoint-processor-SNAPSHOT`. Another project can pin
+exactly that version and knows which state it was built against. `main` gets
+no suffix, and the poms are the same on every branch, so nothing has to be
+undone before a merge. Re-run the script after pulling a version bump.
+
+Each build writes a copy of the pom with the placeholders filled in
+(`.flattened-pom.xml`, git-ignored); that copy is what gets installed and
+published. The npm packages keep their hand-set version without a suffix.
 
 ## A dry run before the real thing
 

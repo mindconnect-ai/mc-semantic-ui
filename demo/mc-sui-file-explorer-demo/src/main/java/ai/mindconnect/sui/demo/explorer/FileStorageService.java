@@ -5,10 +5,10 @@ import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Service;
 import org.springframework.util.StringUtils;
-import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.server.ResponseStatusException;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -87,17 +87,17 @@ public class FileStorageService {
     }
 
     /** Saves one uploaded file into {@code relativeDir}, returning the stored name. */
-    public String store(String relativeDir, MultipartFile file) {
+    public String store(String relativeDir, String fileName, InputStream content) {
         Path dir = resolve(relativeDir);
         if (!Files.isDirectory(dir)) {
             throw new ResponseStatusException(BAD_REQUEST, "Not a directory: " + relativeDir);
         }
-        String name = safeName(file.getOriginalFilename());
+        String name = safeName(fileName);
         // Resolve through the sandbox check again to be safe against a
         // filename that somehow still carries separators.
         Path target = resolve(join(relativeDir, name));
         try {
-            Files.copy(file.getInputStream(), target, StandardCopyOption.REPLACE_EXISTING);
+            Files.copy(content, target, StandardCopyOption.REPLACE_EXISTING);
         } catch (IOException e) {
             throw new UncheckedIOException(e);
         }

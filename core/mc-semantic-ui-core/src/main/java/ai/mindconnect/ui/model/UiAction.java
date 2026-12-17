@@ -81,6 +81,20 @@ public class UiAction extends UiNode {
     private boolean loading;
 
     // ── factories ──────────────────────────────────────────────────────────
+    // The one-argument forms leave the id to whoever binds the button — a
+    // stateful view names it after its label.
+
+    public static UiAction primary(String label) {
+        return primary(null, label);
+    }
+
+    public static UiAction secondary(String label) {
+        return secondary(null, label);
+    }
+
+    public static UiAction danger(String label) {
+        return danger(null, label);
+    }
 
     public static UiAction primary(String id, String label) {
         return build(id, label, Style.PRIMARY, Appearance.BUTTON);

@@ -197,6 +197,14 @@ public class SuiFxEventBus {
                 reportError(e);
             }
         });
+        // A trigger event asks the client to fire a trigger, as a click would.
+        onStreamEvent("trigger", (data, handle) -> {
+            try {
+                dispatch(mapper.readValue(data, UiTrigger.class), null, null);
+            } catch (Exception e) {
+                reportError(e);
+            }
+        });
         // The overlay is both the host and the toast/busy surface, so if the
         // renderer is already attached to one, wire it up with no extra call.
         if (renderer.host() != null) setOverlay(renderer.host());
@@ -756,9 +764,11 @@ public class SuiFxEventBus {
         root.setMaxWidth(bounds.getWidth() * DIALOG_MAX_SCREEN_FRACTION);
 
         // Whichever way it closes — the button, the window's own close box —
-        // the model's closeHref fires exactly once.
+        // the model's onClose — or else its closeHref — fires exactly once.
         stage.setOnHidden(e -> {
-            if (dialog.getCloseHref() != null) {
+            if (dialog.getOnClose() != null) {
+                dispatch(dialog.getOnClose(), dialog, renderer.context());
+            } else if (dialog.getCloseHref() != null) {
                 dispatch(UiTrigger.go(dialog.getCloseHref()), dialog, renderer.context());
             }
         });
@@ -1015,20 +1025,29 @@ public class SuiFxEventBus {
     /**
      * Re-attaches to the streams a page says are still running and this bus is
      * not already reading — after a restart, or in a second window. The server
-     * replays from its ring buffer, so {@code lastSeq=0} asks for everything it
-     * still has.
+     * replays from its ring buffer after the url's own {@code lastSeq}, or
+     * everything it still has when the url names none.
      *
      * <p>Quiet on failure: a resume url that 404s means the stream finished
      * between the page being rendered and this call, and the next page will
      * simply not list it.
      */
+    /** The resume url with exactly one {@code lastSeq}: its own when it carries one, otherwise 0. */
+    static String withLastSeq(String resumeUrl) {
+        var query = resumeUrl.indexOf('?') < 0 ? "" : resumeUrl.substring(resumeUrl.indexOf('?') + 1);
+        for (var pair : query.split("&")) {
+            if (pair.startsWith("lastSeq=")) return resumeUrl;
+        }
+        return resumeUrl + (query.isEmpty() && !resumeUrl.endsWith("?") ? "?" : "&") + "lastSeq=0";
+    }
+
     public void reconnectMissingStreams(List<UiPage.ActiveStream> entries) {
         if (entries == null) return;
         for (var entry : entries) {
             if (entry.getChannelId() == null || entry.getResumeUrl() == null) continue;
             if (streams.containsKey(entry.getChannelId())) continue;
 
-            var url = entry.getResumeUrl() + (entry.getResumeUrl().contains("?") ? "&" : "?") + "lastSeq=0";
+            var url = withLastSeq(entry.getResumeUrl());
             var request = HttpRequest.newBuilder(URI.create(renderer.resolve(url)))
                     .header("Accept", "text/event-stream")
                     .GET()
@@ -1139,6 +1158,13 @@ public class SuiFxEventBus {
      * <p>The multipart field name follows the web renderer: the upload's
      * {@code name}, falling back to its id, and to {@code "files"} for
      * anything else.
+     *
+     * <p>A trigger that names a payload node sends that node's values along as
+     * form fields beside the files, as the web renderer does: a boolean is
+     * {@code true}/{@code false}, a list one field per entry, an empty value
+     * no field at all. Only a named payload counts — the enclosing form that
+     * other behaviours fall back to is not sent, so an upload zone inside a
+     * form posts its files alone, as it always has.
      */
     private CompletionStage<?> uploadBehavior(FxTriggerContext ctx) {
         if (ctx.files().isEmpty()) return null;
@@ -1151,7 +1177,11 @@ public class SuiFxEventBus {
 
         byte[] body;
         try {
-            body = multipart(ctx.files(), fieldName(ctx.source()), boundary);
+            var fieldName = fieldName(ctx.source());
+            var fields = ctx.trigger().getPayload() == null
+                    ? List.<Map.Entry<String, String>>of()
+                    : formFields(ctx.payload(), fieldName);
+            body = multipart(ctx.files(), fieldName, fields, boundary);
         } catch (IOException e) {
             return CompletableFuture.failedFuture(e);
         }
@@ -1178,8 +1208,29 @@ public class SuiFxEventBus {
         return "files";
     }
 
+    /**
+     * A payload as name/text pairs, the way the web renderer writes it beside
+     * the files: null and empty values are dropped, a collection is one pair
+     * per entry, anything nested is JSON. A value named like the files' own
+     * field is left out — that name belongs to the files.
+     */
+    private List<Map.Entry<String, String>> formFields(Map<String, Object> payload, String fileField) {
+        var pairs = new ArrayList<Map.Entry<String, String>>();
+        payload.forEach((name, value) -> {
+            if (name.equals(fileField)) return;
+            var entries = value instanceof Collection<?> all ? all : java.util.Collections.singletonList(value);
+            for (Object entry : entries) {
+                if (entry == null || "".equals(entry)) continue;
+                pairs.add(Map.entry(name, entry instanceof Map<?, ?> || entry instanceof Collection<?>
+                        ? mapper.valueToTree(entry).toString() : String.valueOf(entry)));
+            }
+        });
+        return pairs;
+    }
+
     /** Assembles a {@code multipart/form-data} body by hand — HttpClient has none. */
-    private static byte[] multipart(List<File> files, String fieldName, String boundary)
+    private static byte[] multipart(List<File> files, String fieldName,
+                                    List<Map.Entry<String, String>> fields, String boundary)
             throws IOException {
 
         var out = new ByteArrayOutputStream();
@@ -1193,6 +1244,11 @@ public class SuiFxEventBus {
                     + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
             out.write(Files.readAllBytes(file.toPath()));
             out.write("\r\n".getBytes(StandardCharsets.UTF_8));
+        }
+        for (var field : fields) {
+            out.write(("--" + boundary + "\r\n"
+                    + "Content-Disposition: form-data; name=\"" + field.getKey() + "\"\r\n\r\n"
+                    + field.getValue() + "\r\n").getBytes(StandardCharsets.UTF_8));
         }
         out.write(("--" + boundary + "--\r\n").getBytes(StandardCharsets.UTF_8));
         return out.toByteArray();

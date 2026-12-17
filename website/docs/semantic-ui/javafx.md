@@ -22,7 +22,7 @@ was web-shaped to begin with; the browser was simply the first renderer.
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-javafx</artifactId>
-  <version>0.4.4</version>
+  <version>0.5.1</version>
 </dependency>
 ```
 
@@ -132,12 +132,12 @@ the client replaces exactly that panel. The demo does this over a real socket.
 
 ## What is supported
 
-24 node types render today, with no module beyond the renderer itself:
+25 node types render today, with no module beyond the renderer itself:
 
 | | |
 |---|---|
 | Frame | `UiAppShell`, `UiHeader` |
-| Layout | `UiStack`, `UiSection` (tabs), `UiScrollPane`, `UiFieldGroup`, `UiDrawer` |
+| Layout | `UiStack`, `UiSection` (tabs), `UiScrollPane`, `UiFieldGroup`, `UiDrawer`, `UiDrawerGroup` |
 | Data | `UiTable` (sorting, row actions, pagination), `UiTree`, `UiDetail`, `UiList` |
 | Input | `UiForm`, `UiField` (text, textarea, rich text, number, boolean, date, select, multiselect, file), `UiUpload` |
 | Action | `UiAction`, `UiActionMenu` (`UiAction.menu`), `UiLink`, `UiMenu`, `UiMenuButton` |
@@ -244,7 +244,7 @@ One node type, one module:
 <dependency>
     <groupId>ai.mindconnect</groupId>
     <artifactId>mc-semantic-ui-javafx-iframe</artifactId>
-<version>0.4.4</version>
+<version>0.5.1</version>
 </dependency>
 ```
 
@@ -300,6 +300,20 @@ state the user chose unless it sets one. The handle is a button, and
 Minimized handles at one edge line up. Sizes take `px`, `%` (of the area),
 `vh`/`vw` (of the window) and `em`/`rem` (16px).
 
+A `UiDrawerGroup` stands where a lone drawer would — in the layout for
+`PUSH`, floating in the same layer for `OVERLAY` — as one strip with the
+group's size, and lays its drawers out inside it: the group's edge and scope
+are written over a drawer's own, and a drawer's `resizable` is ignored in
+favour of the strip's grip. `share()` gives the open drawers equal parts along
+the edge; a minimized one drops to its handle and the others take its room.
+`stack()` shows the front drawer and only the header bars of the others;
+pressing a bar brings that drawer forward, opening one from its handle puts it
+in front, and minimizing the front one leaves the next open one there.
+`onActiveChange` fires with `{id}` filled in when the user switches. A patch
+that replaces the group keeps the drawers' states and, without `active`, who
+is in front; a patch that replaces one drawer of the group paints it again as
+an item of the strip.
+
 ### Rich text, in its own artifact
 
 The renderer paints a `RICHTEXT` field as a text area holding the HTML (read
@@ -333,7 +347,7 @@ own artifact so an app pays only for what it shows.
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-javafx-markdown</artifactId>
-  <version>0.4.4</version>
+  <version>0.5.1</version>
 </dependency>
 ```
 
@@ -359,7 +373,7 @@ selection and its own scrollbars, deaf to the palette around it.
 <dependency>
   <groupId>ai.mindconnect</groupId>
   <artifactId>mc-semantic-ui-javafx-json</artifactId>
-  <version>0.4.4</version>
+  <version>0.5.1</version>
 </dependency>
 ```
 

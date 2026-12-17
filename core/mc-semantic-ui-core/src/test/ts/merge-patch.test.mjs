@@ -277,7 +277,8 @@ describe("MERGE", () => {
         const wrapper = fakeElement();
         wrapper.getAttribute = (name) =>
             name === "data-node" ? JSON.stringify(table) : null;
-        const row = fakeElement();
+        wrapper.setAttribute = () => { };
+        const row = { ...fakeElement(), children: [] };
         row.closest = (selector) =>
             selector === '[data-sui="table"][data-node]' ? wrapper : null;
         globalThis.document = { getElementById: () => row };
@@ -289,8 +290,8 @@ describe("MERGE", () => {
         // by design. The <tr> was replaced by a definition list and the cells
         // went with it.
         assert.doesNotMatch(row.outerHTML, /<dl/);
-        assert.match(wrapper.outerHTML, /<table/);
-        assert.match(wrapper.outerHTML, /Ada/);
+        assert.match(row.outerHTML, /^<tr id="row-42">/);
+        assert.match(row.outerHTML, /Ada/);
     });
 
     test("a patch outside a real browser applies without animating", () => {
