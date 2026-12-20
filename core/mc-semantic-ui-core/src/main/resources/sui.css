@@ -1567,6 +1567,13 @@ details.sui-section--collapsible > summary.sui-section-summary:hover { backgroun
 .sui-suggest-option[aria-selected="true"] { background: var(--sui-color-surface-alt); color: var(--sui-color-text-strong); }
 .sui-suggest-label, .sui-suggest-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .sui-suggest-detail { font-size: 12px; color: var(--sui-color-text-muted); }
+/* The heading over the entries of one group in a field's own list
+   (UiField.suggest(trigger, suggestions)): "Commands", "Skills". */
+.sui-suggest-group {
+    padding: 8px 10px 4px; font-size: var(--sui-text-xs, 11px); font-weight: 600;
+    letter-spacing: .04em; text-transform: uppercase; color: var(--sui-color-text-subtle);
+    white-space: nowrap; user-select: none;
+}
 
 /* A MULTISELECT with suggestions: the chips and the search box share one
    field-looking box, which takes the focus ring when the box inside has it. */

@@ -1,4 +1,4 @@
-import type { UiField } from "../model.js";
+import type { UiField, UiSuggestion } from "../model.js";
 import type { OutlineHandler, SnapshotField } from "../snapshot.js";
 import { describeAction } from "./action.js";
 import { escapeHtml, encodeTrigger, type SuiRenderer } from "../renderer.js";
@@ -228,19 +228,57 @@ export function suggestMode(f: UiField): "text" | "one" | "many" | null {
 }
 
 /**
+ * The entries a field offers behind its {@code suggestTrigger} — twin of
+ * {@code UiField#getSuggestionEntries}: those with a value, for an editable
+ * TEXT or TEXTAREA (or a field without a type) with a trigger; none otherwise.
+ */
+export function suggestionEntries(f: UiField): UiSuggestion[] {
+    if (f.editable !== true || typeof f.suggestTrigger !== "string" || f.suggestTrigger === ""
+        || !Array.isArray(f.suggestions)) return [];
+    if (f.fieldType != null && f.fieldType !== "TEXT" && f.fieldType !== "TEXTAREA") return [];
+    return f.suggestions.filter(s => s != null && typeof s.value === "string" && s.value !== "");
+}
+
+/**
+ * Suggestion entries as a single-quoted attribute payload: a JSON array of
+ * {@code {value, label?, description?, group?}} in that key order, a label
+ * that only repeats the value and empty texts left out, {@code &} and
+ * {@code '} HTML-escaped. Twin of {@code encodeSuggestions} in
+ * SuiHandlebarsHelpers, byte for byte.
+ */
+export function encodeSuggestions(entries: UiSuggestion[]): string {
+    const list = entries.map(s => {
+        const entry: UiSuggestion = { value: s.value };
+        if (s.label != null && s.label !== "" && s.label !== s.value) entry.label = s.label;
+        if (s.description != null && s.description !== "") entry.description = s.description;
+        if (s.group != null && s.group !== "") entry.group = s.group;
+        return entry;
+    });
+    return JSON.stringify(list).replace(/&/g, "&amp;").replace(/'/g, "&#39;");
+}
+
+/**
  * The attributes that hand a typing control to the suggestion enhancer
- * (renderers/suggest.ts). Twin of the {@code suggestAttrs} SSR helper,
+ * (renderers/suggest.ts): the url to ask, the trigger and entries of a list
+ * of commands, or both. Twin of the {@code suggestAttrs} SSR helper,
  * attribute for attribute; nothing when the field takes no suggestions.
  */
 export function suggestAttrs(f: UiField): string {
     const mode = suggestMode(f);
-    if (!mode) return "";
-    let out = ` autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false"`
-        + ` data-sui-suggest="${escapeHtml(f.suggest!.url!)}"`;
-    if (mode === "text" && f.suggestSeparator) out += ` data-sui-suggest-separator="${escapeHtml(f.suggestSeparator)}"`;
-    if (f.suggestMinChars != null) out += ` data-sui-suggest-min="${Number(f.suggestMinChars)}"`;
-    if (f.suggestDebounceMs != null) out += ` data-sui-suggest-debounce="${Number(f.suggestDebounceMs)}"`;
-    if (mode !== "text") out += ` data-sui-suggest-mode="${mode}"`;
+    const entries = suggestionEntries(f);
+    if (!mode && entries.length === 0) return "";
+    let out = ` autocomplete="off" role="combobox" aria-autocomplete="list" aria-expanded="false"`;
+    if (mode) {
+        out += ` data-sui-suggest="${escapeHtml(f.suggest!.url!)}"`;
+        if (mode === "text" && f.suggestSeparator) out += ` data-sui-suggest-separator="${escapeHtml(f.suggestSeparator)}"`;
+        if (f.suggestMinChars != null) out += ` data-sui-suggest-min="${Number(f.suggestMinChars)}"`;
+        if (f.suggestDebounceMs != null) out += ` data-sui-suggest-debounce="${Number(f.suggestDebounceMs)}"`;
+        if (mode !== "text") out += ` data-sui-suggest-mode="${mode}"`;
+    }
+    if (entries.length > 0) {
+        out += ` data-sui-suggest-trigger="${escapeHtml(f.suggestTrigger)}"`
+            + ` data-sui-suggestions='${encodeSuggestions(entries)}'`;
+    }
     return out;
 }
 

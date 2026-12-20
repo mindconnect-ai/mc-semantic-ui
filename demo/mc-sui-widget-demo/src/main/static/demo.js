@@ -474,11 +474,38 @@ function formsTab() {
 // The server answers GET /contacts/suggest?q=an with:
 // [{ "value": "anna@example.com", "label": "Anna Muster <anna@example.com>", "detail": "Sales" }]`;
 
+    // A list of commands behind a trigger (UiField.suggest(trigger, suggestions)):
+    // the entries are part of the field, the browser filters them.
+    const commandForm = {
+        type: "form", id: "demo-commands", title: "Chat",
+        fields: [
+            { type: "field", id: "c-message", label: "Message", fieldType: "TEXTAREA", editable: true, value: "",
+              hint: "Type / for commands", suggestTrigger: "/",
+              suggestions: [
+                  { value: "/compact", description: "Shorten the conversation so far", group: "Commands" },
+                  { value: "/fork", description: "Continue in a child session", group: "Commands" },
+                  { value: "/cd", label: "/cd <directory>", description: "Change the working directory", group: "Commands" },
+                  { value: "/review", description: "Review the open changes", group: "Skills" },
+                  { value: "/changelog", description: "Write the changelog entry", group: "Skills" },
+              ] },
+        ],
+    };
+    const commandJava =
+`UiForm.of("demo-commands", "Chat")
+    .field(UiField.textarea("c-message", "Message", "").asEditable().hint("Type / for commands")
+        .suggest("/", List.of(
+            UiSuggestion.of("/compact", "Shorten the conversation so far").group("Commands"),
+            UiSuggestion.of("/fork", "Continue in a child session").group("Commands"),
+            UiSuggestion.of("/cd", "Change the working directory").label("/cd <directory>").group("Commands"),
+            UiSuggestion.of("/review", "Review the open changes").group("Skills"),
+            UiSuggestion.of("/changelog", "Write the changelog entry").group("Skills"))));`;
+
     return stack("tab-forms", [
         text("forms-intro", "The form loads with every field flagged. Save re-flags them all, Cancel clears them — no backend involved: each button carries an inline PATCH trigger that the bus applies client-side. That's why it works unchanged in an exported CodePen."),
         specimen("sp-form",   "Form — field types, action styles, links", form, formJava),
         specimen("sp-detail", "Detail — a read-only definition list", detail, detailJava),
         specimen("sp-suggest", "Field — suggestions while typing (recipients, a searchable select, chips)", suggestForm, suggestJava),
+        specimen("sp-commands", "Field — a command list behind \"/\" (filtered in the browser)", commandForm, commandJava),
     ], { gap: 16 });
 }
 

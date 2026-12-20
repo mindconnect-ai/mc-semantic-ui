@@ -361,12 +361,14 @@ public final class SuiHandlebarsHelpers {
         // {{{suggestAttrs this}}} → the attributes that hand a field's typing
         // control to the browser's suggestion enhancer (renderers/suggest.ts):
         // combobox semantics, the url, and the separator, minimum and debounce
-        // when the model sets them; nothing when the field takes no
-        // suggestions (UiField#getSuggestMode). Twin of suggestAttrs() in
-        // renderers/field.ts, attribute for attribute.
+        // when the model sets them, and the trigger with its entries for a
+        // list of commands; nothing when the field takes no suggestions
+        // (UiField#getSuggestMode, UiField#getSuggestionEntries). Twin of
+        // suggestAttrs() in renderers/field.ts, attribute for attribute.
         hb.registerHelper("suggestAttrs", (ctx, opts) ->
-                ctx instanceof ai.mindconnect.ui.model.UiField f && f.getSuggestMode() != null
-                        ? new com.github.jknack.handlebars.Handlebars.SafeString(suggestAttrs(f)) : "");
+                ctx instanceof ai.mindconnect.ui.model.UiField f
+                        && (f.getSuggestMode() != null || !f.getSuggestionEntries().isEmpty())
+                        ? new com.github.jknack.handlebars.Handlebars.SafeString(suggestAttrs(f, mapper)) : "");
 
         // {{{richtext value}}} / {{richtext value}} → a RICHTEXT value reduced to
         // what the editor itself produces (RichTextSanitizer). A plain string:
@@ -826,17 +828,49 @@ public final class SuiHandlebarsHelpers {
 
     /** Truthiness for the {@code or} helper: non-null, non-false, non-empty. */
     /** A field's choices as template maps; value and label never null (see the `choices` helper). */
-    private static String suggestAttrs(ai.mindconnect.ui.model.UiField f) {
+    private static String suggestAttrs(ai.mindconnect.ui.model.UiField f, ObjectMapper mapper) {
         var b = new StringBuilder(" autocomplete=\"off\" role=\"combobox\" aria-autocomplete=\"list\" aria-expanded=\"false\"");
-        b.append(" data-sui-suggest=\"").append(com.github.jknack.handlebars.Handlebars.Utils.escapeExpression(f.getSuggest().getUrl())).append('"');
-        String sep = f.getSuggestSeparator();
-        if ("text".equals(f.getSuggestMode()) && sep != null && !sep.isEmpty()) {
-            b.append(" data-sui-suggest-separator=\"").append(com.github.jknack.handlebars.Handlebars.Utils.escapeExpression(sep)).append('"');
+        String mode = f.getSuggestMode();
+        if (mode != null) {
+            b.append(" data-sui-suggest=\"").append(com.github.jknack.handlebars.Handlebars.Utils.escapeExpression(f.getSuggest().getUrl())).append('"');
+            String sep = f.getSuggestSeparator();
+            if ("text".equals(mode) && sep != null && !sep.isEmpty()) {
+                b.append(" data-sui-suggest-separator=\"").append(com.github.jknack.handlebars.Handlebars.Utils.escapeExpression(sep)).append('"');
+            }
+            if (f.getSuggestMinChars() != null) b.append(" data-sui-suggest-min=\"").append(f.getSuggestMinChars()).append('"');
+            if (f.getSuggestDebounceMs() != null) b.append(" data-sui-suggest-debounce=\"").append(f.getSuggestDebounceMs()).append('"');
+            if (!"text".equals(mode)) b.append(" data-sui-suggest-mode=\"").append(mode).append('"');
         }
-        if (f.getSuggestMinChars() != null) b.append(" data-sui-suggest-min=\"").append(f.getSuggestMinChars()).append('"');
-        if (f.getSuggestDebounceMs() != null) b.append(" data-sui-suggest-debounce=\"").append(f.getSuggestDebounceMs()).append('"');
-        if (!"text".equals(f.getSuggestMode())) b.append(" data-sui-suggest-mode=\"").append(f.getSuggestMode()).append('"');
+        var entries = f.getSuggestionEntries();
+        if (!entries.isEmpty()) {
+            b.append(" data-sui-suggest-trigger=\"").append(com.github.jknack.handlebars.Handlebars.Utils.escapeExpression(f.getSuggestTrigger())).append('"');
+            b.append(" data-sui-suggestions='").append(encodeSuggestions(entries, mapper)).append('\'');
+        }
         return b.toString();
+    }
+
+    /**
+     * A field's suggestion entries as a single-quoted attribute payload: a
+     * JSON array of {@code {value, label?, description?, group?}} in that key
+     * order, a label that only repeats the value and empty texts left out,
+     * {@code &} and {@code '} HTML-escaped. Twin of {@code encodeSuggestions}
+     * in renderers/field.ts, byte for byte.
+     */
+    static String encodeSuggestions(java.util.List<ai.mindconnect.ui.model.UiSuggestion> entries, ObjectMapper mapper) {
+        var list = new java.util.ArrayList<java.util.Map<String, String>>(entries.size());
+        for (var s : entries) {
+            var entry = new java.util.LinkedHashMap<String, String>();
+            entry.put("value", s.getValue());
+            if (s.getLabel() != null && !s.getLabel().isEmpty() && !s.getLabel().equals(s.getValue())) entry.put("label", s.getLabel());
+            if (s.getDescription() != null && !s.getDescription().isEmpty()) entry.put("description", s.getDescription());
+            if (s.getGroup() != null && !s.getGroup().isEmpty()) entry.put("group", s.getGroup());
+            list.add(entry);
+        }
+        try {
+            return mapper.writeValueAsString(list).replace("&", "&amp;").replace("'", "&#39;");
+        } catch (Exception e) {
+            return "[]";
+        }
     }
 
     private static java.util.List<java.util.Map<String, Object>> choiceMaps(ai.mindconnect.ui.model.UiField f) {

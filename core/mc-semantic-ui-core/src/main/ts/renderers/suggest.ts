@@ -31,6 +31,16 @@ import { escapeHtml } from "../renderer.js";
  * {@code onChange} trigger, {@code submitOnChange} and every harvest of the
  * form see the new value. The request is a plain fetch: the field is not
  * marked busy and the loading indicator stays away.
+ *
+ * <p>A field may also carry its own list, for a trigger character
+ * ({@code data-sui-suggest-trigger="/"} and {@code data-sui-suggestions} —
+ * {@code UiField.suggest(trigger, suggestions)}): while the text starts with
+ * the trigger and the caret is in that first word ({@link commandQuery}), the
+ * entries that fit ({@link filterSuggestions}) are offered in the same
+ * listbox, with nothing asked of the server. A pick writes the entry over the
+ * first word, a space after it ({@link replaceCommand}), and sends
+ * {@code input} only — a command is the start of a message, not a finished
+ * value.
  */
 
 /** One suggestion, as the server answers it. */
@@ -38,9 +48,11 @@ export interface Suggestion {
     value: string;
     label: string;
     detail?: string;
+    /** The heading the entry stands under, for a field's own list. */
+    group?: string;
 }
 
-/** How many suggestions the list shows at most. */
+/** How many suggestions the server's answer shows at most. */
 export const MAX_SUGGESTIONS = 8;
 
 /** The token under the caret: where it starts and ends in the value, and its text, trimmed. */
@@ -115,6 +127,74 @@ export function parseSuggestions(json: unknown): Suggestion[] {
         if (typeof e.detail === "string" && e.detail !== "") s.detail = e.detail;
         out.push(s);
         if (out.length === MAX_SUGGESTIONS) break;
+    }
+    return out;
+}
+
+/**
+ * What was typed after {@code trigger}, when the field's own list is due: the
+ * text starts with the trigger and no whitespace stands between it and the
+ * caret. Null when it is not — the list is closed then.
+ */
+export function commandQuery(value: string, caret: number, trigger: string): string | null {
+    if (!trigger || !value.startsWith(trigger)) return null;
+    const at = Math.max(0, Math.min(caret, value.length));
+    if (at < trigger.length || /\s/.test(value.slice(0, at))) return null;
+    const end = value.search(/\s/);
+    return value.slice(trigger.length, end < 0 ? value.length : end);
+}
+
+/**
+ * The entries of a field's own list that fit {@code query}, ignoring case and
+ * the trigger the values start with: first those whose value or label starts
+ * with it, then those that merely contain it — each in the order given. Then
+ * the entries of one group are brought together, the groups in the order
+ * their best entry has, so every heading appears once.
+ */
+export function filterSuggestions(items: Suggestion[], query: string, trigger: string): Suggestion[] {
+    const q = query.toLowerCase();
+    const bare = (text: string) => (text.startsWith(trigger) ? text.slice(trigger.length) : text).toLowerCase();
+    const starts: Suggestion[] = [], contains: Suggestion[] = [];
+    for (const item of items) {
+        const value = bare(item.value), label = bare(item.label);
+        if (value.startsWith(q) || label.startsWith(q)) starts.push(item);
+        else if (value.includes(q) || label.includes(q)) contains.push(item);
+    }
+    const ranked = [...starts, ...contains];
+    const groups: string[] = [];
+    for (const item of ranked) if (!groups.includes(item.group ?? "")) groups.push(item.group ?? "");
+    return groups.flatMap(group => ranked.filter(item => (item.group ?? "") === group));
+}
+
+/**
+ * The value with its first word replaced by {@code replacement} and one space
+ * after it, and where the caret goes: behind that space. What followed the
+ * first word stays.
+ */
+export function replaceCommand(value: string, replacement: string): { value: string; caret: number } {
+    const end = value.search(/\s/);
+    const rest = end < 0 ? "" : value.slice(end).replace(/^\s+/, "");
+    return { value: `${replacement} ${rest}`, caret: replacement.length + 1 };
+}
+
+/**
+ * A field's own list as its {@code data-sui-suggestions} attribute carries it:
+ * a JSON array of {@code {value, label?, description?, group?}}. Entries
+ * without a value are dropped; anything unreadable is no list.
+ */
+export function parseSuggestionList(json: string | null): Suggestion[] {
+    let parsed: unknown;
+    try { parsed = JSON.parse(json ?? ""); } catch { return []; }
+    if (!Array.isArray(parsed)) return [];
+    const out: Suggestion[] = [];
+    for (const entry of parsed) {
+        if (entry == null || typeof entry !== "object") continue;
+        const e = entry as { value?: unknown; label?: unknown; description?: unknown; group?: unknown };
+        if (typeof e.value !== "string" || e.value === "") continue;
+        const s: Suggestion = { value: e.value, label: typeof e.label === "string" && e.label !== "" ? e.label : e.value };
+        if (typeof e.description === "string" && e.description !== "") s.detail = e.description;
+        if (typeof e.group === "string" && e.group !== "") s.group = e.group;
+        out.push(s);
     }
     return out;
 }
@@ -244,6 +324,11 @@ interface FieldState {
     items: Suggestion[];
     active: number;
     list: HTMLElement | null;
+    /** The open list is the field's own (behind its trigger), not the server's answer. */
+    own: boolean;
+    /** The field's own list as last read, and the attribute text it was read from. */
+    ownSource: string | null;
+    ownItems: Suggestion[];
 }
 
 const states = new WeakMap<Control, FieldState>();
@@ -286,7 +371,8 @@ export function wireSuggest(root: ParentNode = document, fetcher?: () => typeof 
 
 function isSuggestControl(el: unknown): el is Control {
     return !!el && typeof (el as Element).getAttribute === "function"
-        && (el as Element).getAttribute("data-sui-suggest") != null;
+        && ((el as Element).getAttribute("data-sui-suggest") != null
+            || (el as Element).getAttribute("data-sui-suggest-trigger") != null);
 }
 
 function modeOf(control: Control): Mode {
@@ -304,7 +390,8 @@ function stateOf(control: Control): FieldState {
         return control.getAttribute(attr) != null && Number.isFinite(n) && n >= 0 ? n : fallback;
     };
     const state: FieldState = {
-        url, items: [], active: -1, list: null,
+        url, items: [], active: -1, list: null, own: false,
+        ownSource: known?.ownSource ?? null, ownItems: known?.ownItems ?? [],
         session: new SuggestSession({
             url,
             minChars: number("data-sui-suggest-min", 1),
@@ -333,13 +420,41 @@ function currentToken(control: Control): string {
     return tokenAt(control.value, caret, control.getAttribute("data-sui-suggest-separator")).text;
 }
 
+/**
+ * The entries of the field's own list that fit what stands behind its
+ * trigger, or null when that list is not due (no trigger, or the text and
+ * caret are elsewhere).
+ */
+function ownMatches(control: Control, state: FieldState): Suggestion[] | null {
+    const trigger = control.getAttribute("data-sui-suggest-trigger");
+    if (!trigger) return null;
+    const caret = typeof control.selectionStart === "number" ? control.selectionStart : control.value.length;
+    const query = commandQuery(control.value, caret, trigger);
+    if (query == null) return null;
+    const source = control.getAttribute("data-sui-suggestions");
+    if (source !== state.ownSource) {
+        state.ownSource = source;
+        state.ownItems = parseSuggestionList(source);
+    }
+    return filterSuggestions(state.ownItems, query, trigger);
+}
+
 function onInput(e: Event): void {
     const control = e.target;
     if (!isSuggestControl(control) || emitting || e.isTrusted === false) return;
-    stateOf(control).session.update(currentToken(control));
+    const state = stateOf(control);
+    const own = ownMatches(control, state);
+    if (own) {
+        state.session.cancel();
+        showResults(control, state, own, true);
+        return;
+    }
+    if (open?.control === control && state.own) close();
+    if (state.url === "") return;
+    state.session.update(currentToken(control));
 }
 
-function showResults(control: Control, state: FieldState, items: Suggestion[]): void {
+function showResults(control: Control, state: FieldState, items: Suggestion[], own = false): void {
     // Typed away, tabbed away, or drawn again in the meantime: nothing to show.
     if (!control.isConnected || (typeof document !== "undefined" && document.activeElement !== control)) return;
     // A chip field does not offer what it already holds.
@@ -350,10 +465,13 @@ function showResults(control: Control, state: FieldState, items: Suggestion[]): 
     if (items.length === 0) { if (open?.control === control) close(); return; }
     if (open && open.control !== control) close();
     state.items = items;
+    state.own = own;
     // Nothing is taken unless chosen where the field holds free text: a typed
     // address that is not among the suggestions must survive Enter and Tab.
-    // A SELECT or a chip field holds only picks, so the first is offered.
-    const preselect = modeOf(control) === "text" ? -1 : 0;
+    // A SELECT or a chip field holds only picks, so the first is offered —
+    // and so is the first of the field's own list, which opened because the
+    // user asked for it with the trigger.
+    const preselect = modeOf(control) === "text" && !own ? -1 : 0;
     const list = state.list ?? document.createElement("ul");
     state.list = list;
     const listId = `${control.id || "sui-suggest"}__suggest`;
@@ -362,6 +480,13 @@ function showResults(control: Control, state: FieldState, items: Suggestion[]): 
     list.setAttribute("role", "listbox");
     list.innerHTML = "";
     items.forEach((item, i) => {
+        if (item.group && item.group !== items[i - 1]?.group) {
+            const heading = document.createElement("li");
+            heading.className = "sui-suggest-group";
+            heading.setAttribute("role", "presentation");
+            heading.textContent = item.group;
+            list.appendChild(heading);
+        }
         const li = document.createElement("li");
         li.id = `${listId}__${i}`;
         li.className = "sui-suggest-option";
@@ -395,7 +520,8 @@ function place(control: Control, list: HTMLElement): void {
 
 function highlight(control: Control, state: FieldState, index: number): void {
     state.active = index;
-    const options = state.list ? Array.from(state.list.children) as HTMLElement[] : [];
+    const options = state.list
+        ? (Array.from(state.list.children) as HTMLElement[]).filter(o => o.getAttribute("role") === "option") : [];
     options.forEach((o, i) => o.setAttribute("aria-selected", String(i === index)));
     const current = options[index];
     if (current) {
@@ -416,6 +542,7 @@ function close(): void {
     state.list = null;
     state.items = [];
     state.active = -1;
+    state.own = false;
     control.setAttribute("aria-expanded", "false");
     control.removeAttribute("aria-activedescendant");
 }
@@ -441,7 +568,7 @@ function onKeydown(e: KeyboardEvent): void {
     // The list's key and nobody else's: not the form's Enter, not the dialog's Escape.
     e.preventDefault();
     e.stopPropagation();
-    if (r.action === "accept") acceptSuggestion(control, state.items[r.active]);
+    if (r.action === "accept") accept(control, state, state.items[r.active]);
     else if (r.action === "close") close();
     else highlight(control, state, r.active);
 }
@@ -482,7 +609,27 @@ function onMouseDown(e: MouseEvent): void {
     if (!option || !open.state.list.contains(option)) return;
     e.preventDefault();
     const item = open.state.items[Number(option.getAttribute("data-index"))];
-    if (item) acceptSuggestion(open.control, item);
+    if (item) accept(open.control, open.state, item);
+}
+
+/** Takes an entry of the open list: as a command when the list is the field's own, as a suggestion otherwise. */
+function accept(control: Control, state: FieldState, item: Suggestion | undefined): void {
+    if (state.own) acceptCommand(control, item);
+    else acceptSuggestion(control, item);
+}
+
+/**
+ * Takes an entry of the field's own list: over the first word, a space after
+ * it, the caret behind that; closes the list and sends the field's input.
+ * Exported for tests.
+ */
+export function acceptCommand(control: Control, item: Suggestion | undefined): void {
+    if (!item) return;
+    if (open?.control === control) close();
+    const next = replaceCommand(control.value, item.value);
+    control.value = next.value;
+    control.setSelectionRange?.(next.caret, next.caret);
+    emit(control, "input");
 }
 
 function onClick(e: MouseEvent): void {

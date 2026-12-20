@@ -36,6 +36,17 @@ fresh empty one, so nothing has to be moved by hand at release time.
   field, no loading indicator — and the latest one wins. `suggestMinChars`
   (default 1) and `suggestDebounceMs` (default 200) tune it. The JavaFX
   client shows such a field without suggestions.
+- **A command list behind a trigger character:
+  `UiField.suggest("/", List<UiSuggestion>)`.** A `TEXT` or `TEXTAREA` whose
+  text starts with the trigger offers the entries it was given — `value`,
+  `label`, `description`, `group` — while the caret is in that first word:
+  filtered in the browser as the user types (what starts with the typed text
+  first, then what contains it), under group headings, with nothing asked of
+  the server. Arrows move, Enter and Tab pick, Escape closes; a pick writes
+  the value and a space over the first word and sends `input`. While the list
+  is open Enter picks and does not submit a `submitOnEnter` field. The list
+  opens upwards when there is no room below. Combines with
+  `suggest(UiTrigger)` on the same field.
 - **Endpoints on Quarkus.** The new module `mc-semantic-ui-endpoint-quarkus`
   mounts a `UiRouter` on the Vert.x Web router of a Quarkus application: with
   the jar on the classpath, the `UiEndpoints`, `@UiEndpoint`, `UiFilter` and

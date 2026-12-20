@@ -197,6 +197,19 @@ public class UiField extends UiNode {
     /** How long typing has to pause before suggestions are asked for, in milliseconds. Null means 200. */
     private Integer suggestDebounceMs;
 
+    /**
+     * TEXT / TEXTAREA: the character that opens the {@link #suggestions} list
+     * when the text starts with it — {@code "/"} for commands. See
+     * {@link #suggest(String, List)}.
+     */
+    private String suggestTrigger;
+    /**
+     * The entries offered behind {@link #suggestTrigger}. They travel with the
+     * field and are filtered in the browser as the user types — no request
+     * while typing, unlike {@link #suggest}.
+     */
+    private List<UiSuggestion> suggestions;
+
     /** A CSS length: a number and a unit, nothing else can reach the style attribute. */
     public static final java.util.regex.Pattern CSS_LENGTH =
             java.util.regex.Pattern.compile("\\d{1,5}(?:\\.\\d{1,3})?(?:px|rem|em|vh|dvh|svh|lvh|%)");
@@ -357,6 +370,41 @@ public class UiField extends UiNode {
     public UiField suggest(UiTrigger trigger) {
         this.suggest = trigger;
         return this;
+    }
+
+    /**
+     * A list of commands behind a trigger character, as a chat composer has
+     * it: while the text starts with {@code trigger} and the caret is still in
+     * that first word, the field offers {@code suggestions} in a list —
+     * filtered by what was typed after the trigger (first the entries whose
+     * value or label starts with it, then those that contain it). Arrows move,
+     * Enter and Tab pick, Escape closes; a pick replaces the first word with
+     * the entry's value and a space. While the list is open Enter picks and
+     * does not submit ({@link #submitOnEnter()}).
+     *
+     * <p>For an editable {@link FieldType#TEXT} or {@link FieldType#TEXTAREA}.
+     * The entries are part of the field, so nothing is asked of the server
+     * while typing; it combines with {@link #suggest(UiTrigger)}, which then
+     * answers for any text that does not start with the trigger. Needs the
+     * browser bundle.
+     */
+    public UiField suggest(String trigger, List<UiSuggestion> suggestions) {
+        this.suggestTrigger = trigger;
+        this.suggestions = suggestions;
+        return this;
+    }
+
+    /**
+     * The entries the field offers behind its {@link #suggestTrigger} — the
+     * rule every renderer shares ({@code suggestionEntries} in
+     * renderers/field.ts): those with a value, for an editable TEXT or
+     * TEXTAREA with a trigger; empty otherwise.
+     */
+    @com.fasterxml.jackson.annotation.JsonIgnore
+    public List<UiSuggestion> getSuggestionEntries() {
+        if (!editable || suggestTrigger == null || suggestTrigger.isEmpty() || suggestions == null) return List.of();
+        if (fieldType != null && fieldType != FieldType.TEXT && fieldType != FieldType.TEXTAREA) return List.of();
+        return suggestions.stream().filter(s -> s != null && s.getValue() != null && !s.getValue().isEmpty()).toList();
     }
 
     /** Entries in the value are separated by {@code separator} ({@code ","} for recipients). See {@link #suggestSeparator}. */

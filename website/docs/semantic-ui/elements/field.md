@@ -60,6 +60,8 @@ which reports the new value without submitting anything.*
 | `suggestSeparator` | `String` | `TEXT` / `TEXTAREA` with `suggest`: what separates entries (`","` for recipients). Unset: the whole value is one entry. |
 | `suggestMinChars` | `int` | Characters the entry needs before suggestions are asked for. Default `1`. |
 | `suggestDebounceMs` | `int` | Pause after the last keystroke before they are asked for, in milliseconds. Default `200`. |
+| `suggestTrigger` | `String` | `TEXT` / `TEXTAREA`: the character that opens the field's own list (`"/"`). Set with `suggest(trigger, suggestions)`; see [a command list](#a-command-list-behind-a-trigger). |
+| `suggestions` | `List<UiSuggestion>` | The entries of that list: `value`, and optionally `label`, `description`, `group`. |
 | `cssClass` | `String` | Extra CSS class on the field wrapper. |
 
 ### Field types
@@ -228,6 +230,57 @@ scrolling container cuts it. An expanded choice (radios, checkboxes) and a read-
 a text field and a SELECT or MULTISELECT keeps its current value. **JavaFX**
 shows the field without suggestions: a SELECT or MULTISELECT offers the
 `options` it was given.
+
+### A command list behind a trigger
+
+A chat composer offers its commands when the message starts with `/`. The
+entries travel with the field, so nothing is asked of the server while the
+user types:
+
+```java
+UiField.textarea("message", "Message", "").asEditable().submitOnEnter()
+    .suggest("/", List.of(
+        UiSuggestion.of("/compact", "Shorten the conversation so far").group("Commands"),
+        UiSuggestion.of("/fork", "Continue in a child session").group("Commands"),
+        UiSuggestion.of("/review", "Review the open changes").group("Skills")));
+```
+
+```json
+{ "type": "field", "id": "message", "fieldType": "TEXTAREA", "editable": true, "submitOnEnter": true,
+  "suggestTrigger": "/",
+  "suggestions": [
+    { "value": "/compact", "description": "Shorten the conversation so far", "group": "Commands" },
+    { "value": "/fork", "description": "Continue in a child session", "group": "Commands" },
+    { "value": "/review", "description": "Review the open changes", "group": "Skills" }
+  ] }
+```
+
+A `UiSuggestion` has a `value` — what a pick writes, trigger included — a
+`label` the list shows (the value when unset), a `description` as a second
+line, and a `group`: entries of one group stand together under its name.
+
+The list is open while the text starts with the trigger and no whitespace
+stands between it and the caret, and it shows the entries that fit what was
+typed after the trigger, ignoring case: first those whose value or label
+starts with it, then those that contain it. When nothing fits there is no
+list. The first entry is marked; the arrow keys move the mark and wrap, Enter
+or Tab takes the marked entry, a click takes one too, Escape closes the list
+and leaves the text, and so does leaving the field. A pick replaces the first
+word with the entry's value and a space, puts the caret behind it and sends
+the field's `input` — not `change`: a command is the start of a message, so
+`submitOnChange` and `onChange` wait until the user is done, as with typing.
+
+While the list is open, Enter belongs to it: a `submitOnEnter` textarea does
+not submit, and a dialog does not close on Escape. With the list closed both
+keys do what they always did.
+
+The list is the one `suggest(UiTrigger)` uses — the same listbox, combobox
+semantics and classes (`sui-suggest-list`, `sui-suggest-option`, and
+`sui-suggest-group` for a heading) — placed under the field, or above it when
+there is no room below, as at the bottom of a chat. Both can be set on one
+field: the list answers behind the trigger, the server for any other text.
+For an editable `TEXT` or `TEXTAREA`; it needs the browser bundle, and
+**JavaFX** shows the field without it.
 
 ### Rich text
 

@@ -464,6 +464,7 @@ public final class NodeRegistry {
                         PropertyMeta.of("suggestSeparator", PropertyKind.STRING),
                         PropertyMeta.of("suggestMinChars", PropertyKind.NUMBER),
                         PropertyMeta.of("suggestDebounceMs", PropertyKind.NUMBER),
+                        PropertyMeta.of("suggestTrigger", PropertyKind.STRING),
                         PropertyMeta.of("min", PropertyKind.STRING),
                         PropertyMeta.of("max", PropertyKind.STRING),
                         PropertyMeta.of("step", PropertyKind.STRING),

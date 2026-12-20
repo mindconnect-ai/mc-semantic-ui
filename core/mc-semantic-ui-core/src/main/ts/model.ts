@@ -82,6 +82,19 @@ export interface UiNodeBase {
 
 // ── Leaf shapes (not top-level nodes) ───────────────────────────────────────
 
+/**
+ * One entry of the list a field offers behind its `suggestTrigger`: `value`
+ * is what a pick writes into the field ("/compress"), `label` what the list
+ * shows (the value when absent), `description` a second line, `group` the
+ * heading it stands under.
+ */
+export interface UiSuggestion {
+    value: string;
+    label?: string;
+    description?: string;
+    group?: string;
+}
+
 export interface UiField {
     type: "field";
     cssClass?: string;
@@ -145,6 +158,13 @@ export interface UiField {
     suggestMinChars?: number;
     /** Pause after typing before they are asked for, in ms; absent = 200. */
     suggestDebounceMs?: number;
+    /**
+     * TEXT / TEXTAREA: the character that opens the `suggestions` list while
+     * the text starts with it and the caret is in that first word ("/").
+     */
+    suggestTrigger?: string;
+    /** The entries offered behind `suggestTrigger`, filtered in the browser as the user types. */
+    suggestions?: UiSuggestion[];
     /**
      * Only meaningful for {@code TEXTAREA}: when true, pressing Enter
      * inside the textarea submits the surrounding form; Shift+Enter
