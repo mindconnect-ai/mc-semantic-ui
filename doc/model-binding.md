@@ -56,15 +56,14 @@ identical markup" holds without touching a single template.
     "children": [
       { "type": "text", "id": "greeting", "bind": { "text": "/customer/name" } },
       { "type": "stack", "id": "lines",
-        "each": "/lines", "key": "id",
-        "template": {
+        "each": { "children": { "path": "/lines", "key": "id", "template": {
           "type": "stack", "id": "line", "direction": "HORIZONTAL",
           "children": [
             { "type": "text",  "id": "article", "bind": { "text": "article" } },
             { "type": "field", "id": "qty",     "bind": { "value": "qty" } },
             { "type": "text",  "id": "sum",     "bind": { "text": "sum" } }
           ]
-        } },
+        } } } },
       { "type": "text",   "id": "total",  "bind": { "text": "/total" } },
       { "type": "action", "id": "submit", "label": "Order",
         "bind": { "enabled": "/canSubmit" } }
@@ -94,15 +93,23 @@ item — the one deviation from the RFC, taken from A2UI.
 
 ### `each` — repetition
 
-A container with `each` + `template` is resolved to one copy of the
-template per array element. Inside the copy, relative paths resolve
-against the element (`qty` → `/lines/0/qty`); absolute paths still reach
-the root.
+`each` is the counterpart of `bind` for child lists: **the node's own
+list property → `{ path, key, template }`**. The property is filled with
+one copy of the template per array element — a stack's `children`, a
+table's `rows`, a list's `items`, a kanban's lanes. Naming the property
+keeps the resolver free of per-type knowledge, as `bind` is.
+
+Inside a copy, relative paths resolve against the element
+(`qty` → `/lines/0/qty`); the empty path `""` is the element itself;
+absolute paths still reach the root.
 
 `key` names the element field that identifies it. Ids in a copy get the
 suffix the table's `cellTemplate` already uses — `qty__k7`, `sum__k7` —
 so an element keeps its DOM nodes when the array is reordered or one is
 inserted before it. Without `key` the index is the suffix.
+
+The template's own root follows the same rule (`line__k7`) unless it
+binds `id` itself — which a table row does, see below.
 
 ### What is deliberately missing
 
@@ -118,6 +125,73 @@ inserted before it. Without `key` the index is the suffix.
   If local logic proves necessary, the way in is A2UI's: a small set of
   *named* functions (`required`, `not`, `and`) referenced by name —
   never code on the wire.
+
+## Tables and lists
+
+Both are `each` on their own list property; neither needs anything new.
+
+### Table
+
+A row already carries its values as `data`, and a column already picks
+one by `dataKey`. So a row binds **once**, to the element as a whole:
+
+```json
+{ "type": "table", "id": "products",
+  "columns": [
+    { "type": "column", "id": "c-name",  "label": "Name",  "dataKey": "name" },
+    { "type": "column", "id": "c-price", "label": "Price", "dataKey": "price",
+      "cellTemplate": { "type": "field", "id": "price", "fieldType": "CURRENCY",
+                        "editable": true, "bind": { "value": "price" } } }
+  ],
+  "each": { "rows": { "path": "/products", "key": "id",
+    "template": { "type": "row", "bind": { "id": "id", "data": "" } } } },
+  "bind": { "selectedRowId": "/ui/selected",
+            "sortColumn": "/ui/sort/column", "sortDirection": "/ui/sort/direction",
+            "pagination": "/ui/page" } }
+```
+
+- **`"data": ""`** binds the row's data map to the array element. A
+  change anywhere in the element (`/products/3/name`) is one `MERGE` of
+  that row's `data`; the row is redrawn, the table is not.
+- **`"id": "id"`** makes the row id the element's key rather than
+  `row__k7`, so `selectedRowId`, row actions and the `{id}` substitution
+  in triggers mean what they mean today.
+- **Editable cells** are a column's `cellTemplate` with a relative
+  binding. The template is cloned per row as it is now; its bindings
+  resolve in that row's scope, so the field writes `/products/3/price`.
+- **Table state is bindable like any attribute.** `selectedRowId` is
+  two-way: clicking a row writes `/ui/selected`. Sort and pagination
+  bound to the model let a watcher (browser) or a handler (server) load
+  the next page by writing `/products` and `/ui/page`.
+- **Rows come and go as array upserts.** `/products/8` appended is an
+  `APPEND` into the table's rows — one of the places `TreeDiff` already
+  knows the client appends correctly.
+
+The model holds the rows the table shows, not the whole database table:
+paging and "load more" stay requests, they just answer with data.
+
+### List
+
+```json
+{ "type": "list", "id": "customers",
+  "each": { "items": { "path": "/customers", "key": "id",
+    "template": { "type": "item", "id": "c",
+                  "bind": { "label": "name", "description": "city" },
+                  "onClick": { "behavior": "INVOKE", "handler": "customer.open", "url": "{id}" } } } } }
+```
+
+A list item has no `data` map, so its attributes are bound one by one.
+String fields of a template may use `{key}` placeholders for the element,
+as `cellTemplate` does — that is how the trigger above learns which item
+was clicked.
+
+### Master and detail
+
+A detail pane wants "the element whose id is `/ui/selected`". A path
+cannot say that: pointers address by index, and a lookup by key would be
+a second path language. Instead the selection is copied — a watcher on
+`/ui/selected` (browser) or the handler (server) writes the chosen
+element to `/ui/current`, and the pane binds to `/ui/current/...`.
 
 ## Protocol
 
@@ -315,11 +389,11 @@ bus.applyPage({
     root: { type: "stack", id: "order", children: [
         { type: "field", id: "name", label: "Name", bind: { value: "/name" } },
         { type: "text",  id: "greeting", bind: { text: "/name" } },
-        { type: "stack", id: "lines", each: "/lines", key: "id",
+        { type: "stack", id: "lines", each: { children: { path: "/lines", key: "id",
           template: { type: "stack", id: "line", direction: "HORIZONTAL", children: [
               { type: "text",  id: "article", bind: { text: "article" } },
               { type: "field", id: "qty", bind: { value: "qty" } },
-              { type: "text",  id: "sum", bind: { text: "sum" } } ] } },
+              { type: "text",  id: "sum", bind: { text: "sum" } } ] } } } },
         { type: "text",   id: "total", bind: { text: "/total" } },
         { type: "field",  id: "accepted", label: "Terms accepted", bind: { value: "/accepted" } },
         { type: "action", id: "submit", label: "Order", bind: { enabled: "/accepted" },
