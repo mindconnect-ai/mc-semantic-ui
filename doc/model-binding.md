@@ -272,6 +272,88 @@ return UiPatch.of()
         .model("/total", order.total());
 ```
 
+## Who owns what
+
+Binding is a feature of the **core**, not of the stateful module:
+
+| Layer | Contributes |
+|---|---|
+| core, TypeScript | resolver, model store, dependency index, two-way writes — all of binding in the browser |
+| core, Java | the same resolver for SSR and JavaFX; `UiPage.model`, `UiPatch.model` |
+| stateful | one convenience: the model diff around a handler, so a view never states an upsert |
+
+A model value can therefore change from three places, and the client
+treats all three alike: the user (two-way), a server response (upserts),
+and the application's own JavaScript.
+
+## A purely browser-based application
+
+The bus already runs without a backend: a trigger with
+`behavior: "INVOKE"` calls a function registered with
+`registerClientHandler`, which returns a `UiPage` or `UiPatch`
+(see `demo/mc-sui-shop-client-demo`). Binding adds the model to that
+picture as a small store on the bus:
+
+```ts
+bus.model.get("/lines")            // read, plain JSON
+bus.model.set("/total", 54.6)      // write — the same path an upsert takes
+bus.model.watch("/lines", fn)      // called after any write at or below the path
+```
+
+The order page from above, with no server at all:
+
+```js
+bus.applyPage({
+    model: { name: "", accepted: false, total: 44.70, lines: [
+        { id: "k7", article: "Bolt", qty: 2, price: 9.90, sum: 19.80 },
+        { id: "m2", article: "Nut",  qty: 5, price: 4.98, sum: 24.90 } ] },
+    root: { type: "stack", id: "order", children: [
+        { type: "field", id: "name", label: "Name", bind: { value: "/name" } },
+        { type: "text",  id: "greeting", bind: { text: "/name" } },
+        { type: "stack", id: "lines", each: "/lines", key: "id",
+          template: { type: "row", id: "line", children: [
+              { type: "text",  id: "article", bind: { text: "article" } },
+              { type: "field", id: "qty", bind: { value: "qty" } },
+              { type: "text",  id: "sum", bind: { text: "sum" } } ] } },
+        { type: "text",   id: "total", bind: { text: "/total" } },
+        { type: "field",  id: "accepted", label: "Terms accepted", bind: { value: "/accepted" } },
+        { type: "action", id: "submit", label: "Order", bind: { enabled: "/accepted" },
+          onClick: { behavior: "INVOKE", handler: "order.submit" } } ] }
+});
+
+// Derived values: ordinary JavaScript, run whenever a line changes.
+bus.model.watch("/lines", (model) => {
+    const lines = model.get("/lines");
+    lines.forEach((l, i) => model.set(`/lines/${i}/sum`, l.qty * l.price));
+    model.set("/total", lines.reduce((t, l) => t + l.qty * l.price, 0));
+});
+
+bus.registerClientHandler("order.submit", async (ctx) => {
+    await fetch("/api/orders", { method: "POST", body: JSON.stringify(ctx.model.get("/")) });
+    return { toasts: [{ level: "success", text: "Ordered." }] };
+});
+```
+
+What this shows:
+
+- **No trigger on the quantity field.** Typing writes `/lines/0/qty`;
+  the watcher recomputes; `sum__k7` and `total` follow. The application
+  never names a node id and never builds a patch.
+- **A watcher is the browser application's computed value.** It is
+  JavaScript in the page, not something in the tree, so the rule against
+  an expression language is untouched: nothing has to be evaluated twice
+  in two languages. A `set` that does not change the value notifies
+  nobody, which is what ends the loop of a watcher writing below its own
+  path.
+- **The model is the application's data.** Talking to a REST API is
+  `model.get("/")` out and `model.set("/", json)` in; there is no form
+  to read back and no tree to rebuild.
+- **Dirty tracking is idle.** It only matters when a trigger goes to a
+  semantic-ui server; a handler here reads the model directly.
+
+The same page can later move behind a server — drop the watcher, give
+the field an `onChange` trigger — without the tree changing.
+
 ## The server side of rendering
 
 - **Resolver, twice.** One in Java, one in TypeScript, both in the core;
