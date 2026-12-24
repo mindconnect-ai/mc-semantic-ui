@@ -200,7 +200,13 @@ Two additions to what exists:
 - `UiPage` gets `model` next to `root`.
 - `UiPatch` gets `model`: a list of **upserts**, `{ "path": …, "value": … }`.
   A missing `value` removes the key. `patches` (structure) and `model`
-  (data) can travel in one response; structure is applied first.
+  (data) can travel in one response. The **model is applied first**: a
+  node that arrives in the same response is then resolved against the new
+  values and drawn once, instead of drawn empty and merged.
+- A node inside `patches` is a *template* node — it may carry `bind` and
+  `each`. The client resolves it against the current model before
+  rendering, drops the index entries of whatever it replaces and adds
+  its own.
 
 Upsert-at-a-path rather than JSON Patch (RFC 6902): one operation instead
 of six, nothing whose meaning depends on the order of the operations
