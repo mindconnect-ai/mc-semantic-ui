@@ -348,11 +348,61 @@ What this shows:
 - **The model is the application's data.** Talking to a REST API is
   `model.get("/")` out and `model.set("/", json)` in; there is no form
   to read back and no tree to rebuild.
-- **Dirty tracking is idle.** It only matters when a trigger goes to a
-  semantic-ui server; a handler here reads the model directly.
-
 The same page can later move behind a server — drop the watcher, give
 the field an `onChange` trigger — without the tree changing.
+
+### UI in the browser, model from a REST backend
+
+The middle case: the tree is a literal in the page (or a static JSON
+file), and the data comes from an ordinary REST API that knows nothing
+of semantic-ui. The backend sends and receives plain resources; binding
+is the only glue.
+
+Keep what the server owns and what the page owns apart in the model, so
+loading one never wipes the other:
+
+```js
+bus.applyPage({
+    model: { data: {}, ui: { loading: true, errors: {} } },
+    root:  { /* bindings to /data/... and /ui/... */ }
+});
+
+const url = "/api/orders/42";
+
+// Load: the page is on screen already; the values arrive.
+bus.model.set("/data", await (await fetch(url)).json());
+bus.model.set("/ui/loading", false);
+
+// Save: send what the user changed, take back what the server made of it.
+bus.registerClientHandler("order.save", async (ctx) => {
+    const res = await fetch(url, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/merge-patch+json" },
+        body: JSON.stringify(ctx.model.changes("/data").asMergePatch())
+    });
+    if (res.status === 422) { ctx.model.set("/ui/errors", await res.json()); return; }
+    ctx.model.set("/data", await res.json());
+    ctx.model.set("/ui/errors", {});
+    ctx.model.commit("/data");            // forget the dirty paths
+});
+```
+
+- **Dirty tracking earns its keep here.** `changes()` is the write log
+  from the two-way bindings; as a JSON Merge Patch (RFC 7396) it is what
+  a REST `PATCH` expects. A backend that only takes `PUT` gets
+  `model.get("/data")` instead.
+- **This is the one place the browser compares model values.** A REST
+  backend answers with the whole resource, not with upserts. `set` on a
+  subtree walks the paths *bound* below it and merges only those whose
+  value differs — so after a save, the recomputed `sum` and `total`
+  update and nothing else is touched. It is a comparison per bound path,
+  not a general diff of two documents, and an array whose elements
+  changed goes the keyed way described under "An array changes".
+- **Computed values can sit on either side.** Let the server compute and
+  return them (save on `change`, as above), or compute them in a watcher
+  for instant feedback and let the server's answer overwrite them.
+- **Errors and loading state are model too.** A field's `error` bound to
+  `/ui/errors/name`, a spinner's `display` bound to `/ui/loading`.
 
 ## The server side of rendering
 
