@@ -58,7 +58,7 @@ identical markup" holds without touching a single template.
       { "type": "stack", "id": "lines",
         "each": "/lines", "key": "id",
         "template": {
-          "type": "row", "id": "line",
+          "type": "stack", "id": "line", "direction": "HORIZONTAL",
           "children": [
             { "type": "text",  "id": "article", "bind": { "text": "article" } },
             { "type": "field", "id": "qty",     "bind": { "value": "qty" } },
@@ -106,7 +106,12 @@ inserted before it. Without `key` the index is the suffix.
 
 ### What is deliberately missing
 
-- **No `if`.** Binding `display` to a boolean path hides and shows.
+- **No `if`.** Hiding and showing is a binding. `display` itself is not a
+  boolean (`"HIDDEN"`, `"BLANK"` or absent), so `bind` knows one
+  pseudo-attribute, `visible`: a truthy value leaves `display` absent, a
+  falsy one sets `"HIDDEN"`. A path may be negated with a leading `!` —
+  `"visible": "!/ui/loading"` — the single operator in the design, and
+  one that cannot be implemented two different ways.
 - **No expression language.** `sum` and `total` above are model values
   the server computes. Anything evaluated client-side would have to be
   implemented identically in TypeScript and Java and kept that way.
@@ -311,7 +316,7 @@ bus.applyPage({
         { type: "field", id: "name", label: "Name", bind: { value: "/name" } },
         { type: "text",  id: "greeting", bind: { text: "/name" } },
         { type: "stack", id: "lines", each: "/lines", key: "id",
-          template: { type: "row", id: "line", children: [
+          template: { type: "stack", id: "line", direction: "HORIZONTAL", children: [
               { type: "text",  id: "article", bind: { text: "article" } },
               { type: "field", id: "qty", bind: { value: "qty" } },
               { type: "text",  id: "sum", bind: { text: "sum" } } ] } },
@@ -401,8 +406,8 @@ bus.registerClientHandler("order.save", async (ctx) => {
 - **Computed values can sit on either side.** Let the server compute and
   return them (save on `change`, as above), or compute them in a watcher
   for instant feedback and let the server's answer overwrite them.
-- **Errors and loading state are model too.** A field's `error` bound to
-  `/ui/errors/name`, a spinner's `display` bound to `/ui/loading`.
+- **Errors and loading state are model too.** A field's `validationError` bound to
+  `/ui/errors/name`, a spinner's `visible` bound to `/ui/loading`.
 
 ## The server side of rendering
 
@@ -445,7 +450,7 @@ The model is readable and writable in the browser.
   server replaces the array. Proposal: re-anchor by `key`, drop what
   cannot be found.
 - **Validation messages.** Probably part of the model
-  (`/$errors/lines/0/qty`) with the field's `error` attribute bound to
+  (`/$errors/lines/0/qty`) with the field's `validationError` attribute bound to
   it — to be checked against `FormBinding`'s kept-input behaviour.
 - **Stateful authoring API.** How a view declares a binding without
   writing path strings — likely from the `FormField` names and
