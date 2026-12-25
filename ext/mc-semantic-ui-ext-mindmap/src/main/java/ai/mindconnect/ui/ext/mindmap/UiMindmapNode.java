@@ -44,6 +44,12 @@ public class UiMindmapNode extends UiNode {
      * the map share them out.
      */
     private Side side;
+    /**
+     * What opens this node's details. A node that has it carries a "…"
+     * button, and a right click on the node does the same — so that a plain
+     * click can select a node, as an editor needs it to.
+     */
+    private UiTrigger onDetails;
 
     public enum Side {
         LEFT, RIGHT
@@ -114,6 +120,11 @@ public class UiMindmapNode extends UiNode {
 
     public UiMindmapNode locked(boolean locked) {
         this.locked = locked;
+        return this;
+    }
+
+    public UiMindmapNode onDetails(UiTrigger trigger) {
+        this.onDetails = trigger;
         return this;
     }
 

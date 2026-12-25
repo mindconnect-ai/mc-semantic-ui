@@ -28,7 +28,7 @@ model, in Jackson, in the browser renderer and in SSR at once.
 | Layout | everything to the right of the top node, or `balanced()`: **the top node in the middle, its branches to both sides** |
 | Folding | the toggle on a node that has children hides them and shows them again; it says how many there are |
 | Dragging | a node with everything under it: **onto** another node (it becomes that node's last child), onto the **upper or lower edge** of one (before or after it), onto the **map itself** (to the top) — HTML5 drag and drop, mouse and pen |
-| The server hears | `onMove`, a trigger whose URL may carry `{node}`, `{from}`, `{to}`, `{index}` and `{side}`; and, if wanted, `onToggle` with `{node}` and `{collapsed}` |
+| The server hears | `onMove`, a trigger whose URL may carry `{node}`, `{from}`, `{to}`, `{index}` and `{side}`; if wanted, `onToggle` with `{node}` and `{collapsed}`; `onAdd` and `onRename` for a map that is typed into |
 | What a node can say | `title`, `description`, `badge`, `tags`, a `color` along its edge; `collapsed` to start folded, `locked` to stay where it is |
 | Works without JavaScript | **yes** as a picture — the layout and the lines are CSS, rendered server-side; folding and dragging need the browser bundle |
 
@@ -174,6 +174,47 @@ URL may carry `{node}` and `{collapsed}` (`true` or `false`), and renders
 
 A node dropped into a folded branch opens it: it would vanish otherwise.
 
+## Typing nodes in
+
+A map with `onAdd` is an editor. A click picks a node — the map then has the
+keyboard — and:
+
+| Key | |
+|---|---|
+| **Tab** | a new node under the picked one |
+| **Enter** | a new node after it; on a node at the top, under it |
+| **F2**, double click | the title becomes a field (needs `onRename`) |
+| arrows | up and down among siblings and on to the neighbouring branch; away from the middle into a branch, towards it to the parent |
+| menu key, right click | the node's details (needs `onDetails` on the node) |
+
+A new node is a field: Enter keeps what was typed, Tab keeps it and opens the
+next one under it, Escape drops it, and so does leaving it empty. The map then
+fires `onAdd`, whose URL may carry `{title}`, `{to}` (the parent's id, empty
+for the top), `{index}` and `{side}`, counted as for a move:
+
+```java
+UiMindmap.of("features", root)
+        .onAdd(UiTrigger.api("POST", "/features/add?to={to}&index={index}&title={title}"))
+        .onRename(UiTrigger.api("POST", "/features/rename/{node}?title={title}"));
+```
+
+The server answers with the map as it now is. The node that was typed has an
+id only the server knows, so the map finds it again by its place and title and
+picks it — Enter is then the next sibling, without a hand leaving the keyboard.
+A node the server refused is simply not in the answer, and the node it was
+typed from is picked again.
+
+Since a click picks a node, what opens one is not `onClick` in an editor but
+`onDetails`: a node that has it shows a "…" button (on hover, and while it is
+picked), and a right click on the node does the same.
+
+```java
+UiMindmapNode.of("cart", "Cart").onDetails(UiTrigger.api("GET", "/features/cart"));
+```
+
+The page hears `sui-mindmap-add`, `sui-mindmap-rename` and
+`sui-mindmap-details` as events as well, with or without an event bus.
+
 ## Styling
 
 The layout is CSS alone — a branch is a flex row of the node and the column of
@@ -192,7 +233,7 @@ alike.
 
 ## Not yet
 
-The keyboard folds a branch (the toggle is a button) but does not move one;
+The keyboard adds, renames and walks, but does not move a branch or delete a node;
 touch dragging depends on the browser's own support for HTML5 drag and drop.
 The map scrolls; it does not zoom. A balanced map shares children out by
 count, not by how tall their branches are.

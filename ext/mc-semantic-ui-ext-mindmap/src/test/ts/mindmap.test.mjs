@@ -90,6 +90,25 @@ describe("mindmap renderer", () => {
         assert.deepEqual(t, { url: "/m/fold/a%2Fb?collapsed=true", method: "POST" });
     });
 
+    test("the add trigger carries what was typed and where", () => {
+        const t = ext.addTrigger({ url: "/m/add?to={to}&index={index}&side={side}&title={title}", method: "POST" },
+            { title: "Pay & go?", to: "cart", index: 1, side: "left" });
+        assert.deepEqual(t, { url: "/m/add?to=cart&index=1&side=left&title=Pay%20%26%20go%3F", method: "POST" });
+    });
+
+    test("the rename trigger carries the node and its new title", () => {
+        const t = ext.renameTrigger({ url: "/m/rename/{node}?title={title}", method: "POST" }, { node: "a/b", title: "Neu #1" });
+        assert.deepEqual(t, { url: "/m/rename/a%2Fb?title=Neu%20%231", method: "POST" });
+    });
+
+    test("a node with details carries a button for them, and only such a node", () => {
+        const html = ext.renderMindmapNode({ type: "mindmap-node", id: "a", title: "A", onDetails: { url: "/a", method: "GET" } }, renderer);
+        assert.match(html, /data-details-trigger='\{"url":"\/a","method":"GET"\}'/);
+        assert.match(html, /<button class="sui-mindmap-more" type="button" aria-label="Details">…<\/button>/);
+        assert.doesNotMatch(html, /data-sui-on-click/);
+        assert.doesNotMatch(ext.renderMindmapNode({ type: "mindmap-node", id: "b", title: "B" }, renderer), /sui-mindmap-more|details/);
+    });
+
     test("the upper quarter of a node is before it, the lower after, the middle into it", () => {
         assert.equal(ext.dropPlace(2, 40), "before");
         assert.equal(ext.dropPlace(9.9, 40), "before");

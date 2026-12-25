@@ -25,7 +25,12 @@
               "id": "a1",
               "title": "Blog post"
             }
-          ]
+          ],
+          "onDetails": {
+            "url": "/features/a",
+            "method": "GET",
+            "behavior": "APPLY_RESPONSE"
+          }
         },
         {
           "type": "mindmap-node",
@@ -57,7 +62,12 @@
           "title": "Extras",
           "side": "RIGHT"
         }
-      ]
+      ],
+      "onDetails": {
+        "url": "/features/launch",
+        "method": "GET",
+        "behavior": "APPLY_RESPONSE"
+      }
     },
     {
       "type": "mindmap-node",
@@ -65,5 +75,15 @@
       "title": "Alone",
       "collapsed": true
     }
-  ]
+  ],
+  "onAdd": {
+    "url": "/features/add?to={to}&index={index}&side={side}&title={title}",
+    "method": "POST",
+    "behavior": "APPLY_RESPONSE"
+  },
+  "onRename": {
+    "url": "/features/rename/{node}?title={title}",
+    "method": "POST",
+    "behavior": "APPLY_RESPONSE"
+  }
 }

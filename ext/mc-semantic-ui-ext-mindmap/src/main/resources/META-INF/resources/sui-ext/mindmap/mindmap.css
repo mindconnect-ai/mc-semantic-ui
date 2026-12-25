@@ -30,6 +30,9 @@
     padding-block: 5px; padding-inline: var(--sui-mindmap-gap) 0;
 }
 .sui-mindmap-roots > .sui-mindmap-item { padding-inline-start: 0; }
+/* As wide as the map is, never squeezed into the frame: a squeezed branch
+   spills out of its side — on the left, to where no scrolling reaches. */
+.sui-mindmap-roots { width: max-content; min-width: 100%; box-sizing: border-box; }
 
 /* The stub from the spine to a node … */
 .sui-mindmap-branch:not(.sui-mindmap-roots) > .sui-mindmap-item::before {
@@ -111,7 +114,8 @@
    reversed, and since every distance above is a logical one — inline-start,
    not left — the rows, the lines and the toggles all turn round by
    themselves. Only what is read turns back. */
-.sui-mindmap.is-balanced > .sui-mindmap-roots { align-items: center; }
+/* "safe": a map wider than its frame starts at the frame's edge, where scrolling reaches all of it. */
+.sui-mindmap.is-balanced > .sui-mindmap-roots { align-items: safe center; }
 .sui-mindmap-item > .sui-mindmap-branch.is-left {
     order: -1; direction: rtl;
     margin-inline-start: calc(var(--sui-mindmap-gap) / 2 - 10px);
@@ -139,3 +143,38 @@
 .sui-mindmap-item.is-drop-before > .sui-mindmap-node { box-shadow: 0 -3px 0 0 var(--sui-color-primary, #2563eb); }
 .sui-mindmap-item.is-drop-after > .sui-mindmap-node { box-shadow: 0 3px 0 0 var(--sui-color-primary, #2563eb); }
 .sui-mindmap.is-drop-top { outline: 2px dashed var(--sui-color-primary, #2563eb); outline-offset: -2px; }
+
+/* ── Editing: the picked node, the "…" for its details, a title being typed ── */
+.sui-mindmap:focus { outline: none; }
+.sui-mindmap-item.is-selected > .sui-mindmap-node {
+    border-color: var(--sui-color-text-muted, #64748b);
+}
+.sui-mindmap:focus .sui-mindmap-item.is-selected > .sui-mindmap-node,
+.sui-mindmap:focus-within .sui-mindmap-item.is-selected > .sui-mindmap-node {
+    outline: 2px solid var(--sui-color-primary, #2563eb); outline-offset: 1px;
+}
+.sui-mindmap-more {
+    flex: 0 0 auto; align-self: center; margin: 0; padding: 0 5px; height: 18px;
+    font: inherit; font-size: 13px; line-height: 14px; font-weight: 600;
+    color: var(--sui-color-text-muted, #64748b); background: transparent;
+    border: 0; border-radius: var(--sui-radius-sm, 4px); cursor: pointer;
+    opacity: 0;
+}
+.sui-mindmap-node:hover > .sui-mindmap-node-head > .sui-mindmap-more,
+.sui-mindmap-item.is-selected > .sui-mindmap-node > .sui-mindmap-node-head > .sui-mindmap-more,
+.sui-mindmap-more:focus-visible { opacity: 1; }
+.sui-mindmap-more:hover {
+    color: var(--sui-color-text-strong, #0f172a); background: var(--sui-color-border-soft, #e2e8f0);
+}
+/* No pointer to hover with: the button is always there. */
+@media (hover: none) { .sui-mindmap-more { opacity: 1; } }
+.sui-mindmap-input {
+    flex: 1; min-width: 120px; width: 100%; box-sizing: border-box; margin: 0; padding: 0;
+    font: inherit; font-size: var(--sui-text-md, 14px); color: var(--sui-color-text-strong, #0f172a);
+    background: transparent; border: 0; outline: none;
+    user-select: text; -webkit-user-select: text;
+}
+.sui-mindmap-item.is-new > .sui-mindmap-node {
+    outline: 2px solid var(--sui-color-primary, #2563eb); outline-offset: 1px;
+}
+.sui-mindmap-item.is-pending > .sui-mindmap-node { opacity: .6; }

@@ -77,6 +77,19 @@ public class UiMindmap extends UiNode {
      * fold for the life of the tab without it.
      */
     private UiTrigger onToggle;
+    /**
+     * Fired when a node typed into the map is confirmed — Tab adds one under
+     * the selected node, Enter one after it. The URL's {@code {title}},
+     * {@code {to}} (the parent's id, empty for the top), {@code {index}} and
+     * {@code {side}} are filled in. Without it nothing can be added.
+     */
+    private UiTrigger onAdd;
+    /**
+     * Fired when a node's title was changed in place (F2 or a double click):
+     * {@code {node}} and {@code {title}} are filled in. Without it titles are
+     * not edited in the map.
+     */
+    private UiTrigger onRename;
     /** When true nothing can be dragged; branches still fold. */
     private boolean readOnly;
     /**
@@ -151,6 +164,16 @@ public class UiMindmap extends UiNode {
 
     public UiMindmap onToggle(UiTrigger trigger) {
         this.onToggle = trigger;
+        return this;
+    }
+
+    public UiMindmap onAdd(UiTrigger trigger) {
+        this.onAdd = trigger;
+        return this;
+    }
+
+    public UiMindmap onRename(UiTrigger trigger) {
+        this.onRename = trigger;
         return this;
     }
 

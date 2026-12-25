@@ -31,7 +31,11 @@ fresh empty one, so nothing has to be moved by hand at release time.
   top; the map's `onMove` trigger tells the server with `{node}`, `{from}`,
   `{to}`, `{index}` and `{side}`. `balanced()` puts the top node in the middle
   with branches to both sides. Renders server-side too: layout and lines are
-  CSS.
+  CSS. With `onAdd` the map is an editor: a click picks a node, Tab types a
+  new one under it and Enter one after it (`{title}`, `{to}`, `{index}`,
+  `{side}`), the arrows walk the tree; with `onRename` F2 or a double click
+  changes a title in place (`{node}`, `{title}`). A node's `onDetails` is a
+  "…" button on it and a right click.
 
 ## [0.7.0] - 2026-12-17
 
