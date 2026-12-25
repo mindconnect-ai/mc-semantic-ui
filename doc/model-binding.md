@@ -21,6 +21,8 @@ Model binding separates the two: the tree says *where* a value is shown,
 a JSON model holds the value, and from then on mostly the model travels.
 The idea is the one behind SAP UI5's `JSONModel` and A2UI's
 `updateDataModel`; this document fits it to what semantic-ui already has.
+From UI5 come the binding context, messages addressed by path, pending
+changes and sorting and filtering on the list binding.
 
 Goals, in order: **local reactivity** without a round trip, **less
 traffic**, and no loss of what exists — SSR without JavaScript, identical
@@ -88,8 +90,9 @@ the point — a changed model value *is* a merge of that attribute.
 ### Paths
 
 Paths are JSON Pointers (RFC 6901): `/customer/name`, `/lines/0/qty`.
-A path that does not start with `/` is **relative** to the current `each`
-item — the one deviation from the RFC, taken from A2UI.
+A path that does not start with `/` is **relative** to the current scope
+— the `each` item or the `context` around it — the one deviation from the
+RFC, taken from A2UI.
 
 ### `each` — repetition
 
@@ -111,6 +114,72 @@ inserted before it. Without `key` the index is the suffix.
 The template's own root follows the same rule (`line__k7`) unless it
 binds `id` itself — which a table row does, see below.
 
+### `context` — one element for a subtree
+
+`each` gives every copy a scope. `context` gives a scope to a single
+subtree — UI5's element binding:
+
+```json
+{ "type": "form", "id": "address", "context": "/customer/address", "fields": [
+    { "type": "field", "id": "street", "label": "Street", "bind": { "value": "street" } },
+    { "type": "field", "id": "city",   "label": "City",   "bind": { "value": "city" } } ] }
+```
+
+Relative paths below the node resolve against it: `street` is
+`/customer/address/street`. A `context` inside another, or inside an
+`each` copy, may itself be relative.
+
+The context may also be **read from the model**:
+
+```json
+"context": { "from": "/ui/selectedPath" }
+```
+
+The value at `/ui/selectedPath` is itself a path — `"/products/1"` — and
+when it changes, the subtree is resolved again against the new element.
+While it is empty the subtree has no scope: bound attributes fall back to
+their literals, and the node is normally hidden with
+`"visible": "/ui/selectedPath"`. This is what makes master–detail work
+without a second path language; see "Master and detail".
+
+### Sorting and filtering a repetition
+
+An `each` entry may order and narrow its copies without touching the
+array, as a UI5 list binding does with `Sorter` and `Filter`:
+
+```json
+"each": { "rows": { "path": "/products", "key": "id",
+                    "sort":   { "from": "/ui/sort" },
+                    "filter": { "from": "/ui/filter" },
+                    "template": { … } } }
+```
+
+`sort` and `filter` are given literally or, as here, read from the model:
+
+```json
+"ui": {
+  "sort":   { "by": "name", "direction": "ASC" },
+  "filter": [ { "field": "name",  "op": "contains", "value": "bo" },
+              { "field": "price", "op": "lt",       "value": 10 } ]
+}
+```
+
+- The model stays as it is. Only the order and number of copies change,
+  so every binding keeps its real path: the row shown first may still be
+  `/products/3`.
+- Writing `/ui/sort` or `/ui/filter` resolves the region again. A search
+  field bound two-way to `/ui/filter/0/value` filters a table with no
+  code at all.
+- A filter is a list of conditions, all of which must hold. The operators
+  are a closed set — `eq`, `ne`, `lt`, `le`, `gt`, `ge`, `contains`,
+  `startsWith` — and a condition whose `value` is empty is skipped.
+- Both resolvers must agree, so the comparison is fixed: two numbers
+  compare numerically, anything else as strings, case-insensitively by
+  code point. That is not locale collation — see the open questions.
+- This is for arrays the model holds **completely**. A table that pages
+  on the server keeps sorting on the server: it declares no `sort`, and
+  a handler or watcher loads the rows in the new order.
+
 ### What is deliberately missing
 
 - **No `if`.** Hiding and showing is a binding. `display` itself is not a
@@ -124,7 +193,12 @@ binds `id` itself — which a table row does, see below.
   implemented identically in TypeScript and Java and kept that way.
   If local logic proves necessary, the way in is A2UI's: a small set of
   *named* functions (`required`, `not`, `and`) referenced by name —
-  never code on the wire.
+  never code on the wire. Filter conditions are the one place a
+  comparison lives in the tree, and they are data, not an expression.
+- **No formatter functions and no named models.** UI5 has both; it also
+  runs in one place only. Formatting is the field type's job
+  (`CURRENCY`, `DATE`, `PERCENT`), and one model with areas (`/data`,
+  `/ui`) does what several named ones do with one path syntax fewer.
 
 ## Tables and lists
 
@@ -144,9 +218,10 @@ one by `dataKey`. So a row binds **once**, to the element as a whole:
                         "editable": true, "bind": { "value": "price" } } }
   ],
   "each": { "rows": { "path": "/products", "key": "id",
+    "sort": { "from": "/ui/sort" },
     "template": { "type": "row", "bind": { "id": "id", "data": "" } } } },
-  "bind": { "selectedRowId": "/ui/selected",
-            "sortColumn": "/ui/sort/column", "sortDirection": "/ui/sort/direction",
+  "bind": { "selectedRowId": "/ui/selected", "selectedRowPath": "/ui/selectedPath",
+            "sortColumn": "/ui/sort/by", "sortDirection": "/ui/sort/direction",
             "pagination": "/ui/page" } }
 ```
 
@@ -160,9 +235,15 @@ one by `dataKey`. So a row binds **once**, to the element as a whole:
   binding. The template is cloned per row as it is now; its bindings
   resolve in that row's scope, so the field writes `/products/3/price`.
 - **Table state is bindable like any attribute.** `selectedRowId` is
-  two-way: clicking a row writes `/ui/selected`. Sort and pagination
-  bound to the model let a watcher (browser) or a handler (server) load
-  the next page by writing `/products` and `/ui/page`.
+  two-way: clicking a row writes `/ui/selected`. `selectedRowPath` is a
+  write-only companion: it receives the *model path* of the selected
+  element (`/products/1`), which the client knows from the `each` region
+  and keeps correct by key when the array is reordered.
+- **Sorting is a loop through the model.** A click on a header writes
+  `/ui/sort/by` and `/ui/sort/direction`; the region's `sort` reads the
+  same object and reorders the rows. With server-side paging, leave
+  `sort` off the region and let a watcher (browser) or a handler (server)
+  load the rows by writing `/products` and `/ui/page`.
 - **Rows come and go as array upserts.** `/products/8` appended is an
   `APPEND` into the table's rows — one of the places `TreeDiff` already
   knows the client appends correctly.
@@ -187,11 +268,34 @@ was clicked.
 
 ### Master and detail
 
-A detail pane wants "the element whose id is `/ui/selected`". A path
-cannot say that: pointers address by index, and a lookup by key would be
-a second path language. Instead the selection is copied — a watcher on
-`/ui/selected` (browser) or the handler (server) writes the chosen
-element to `/ui/current`, and the pane binds to `/ui/current/...`.
+A table on the left, a form for the selected row on the right. The form
+takes its scope from the path the table writes:
+
+```json
+{ "type": "form", "id": "detail",
+  "context": { "from": "/ui/selectedPath" },
+  "bind": { "visible": "/ui/selectedPath" },
+  "fields": [
+    { "type": "field", "id": "d-name",  "label": "Name",  "editable": true,
+      "bind": { "value": "name" } },
+    { "type": "field", "id": "d-price", "label": "Price", "fieldType": "CURRENCY",
+      "editable": true, "bind": { "value": "price" } } ],
+  "actions": [
+    { "type": "action", "id": "d-cancel", "label": "Cancel",
+      "bind": { "enabled": "/$pending" },
+      "onClick": { "behavior": "RESET_MODEL" } } ] }
+```
+
+1. The user clicks the second row. The table writes `"/products/1"` to
+   `/ui/selectedPath`.
+2. The form's context changed: it is resolved again, `name` now being
+   `/products/1/name`, and shown.
+3. The user edits the name. The field writes `/products/1/name` — the
+   element the table row is bound to, so the row follows as they type.
+4. "Cancel" puts the element back as it was (see "Pending changes").
+
+No handler, no copy of the row, and nothing that looks an element up by
+its id: the table knows the path, and a path is all a context needs.
 
 ## Protocol
 
@@ -208,6 +312,8 @@ Two additions to what exists:
   rendering, drops the index entries of whatever it replaces and adds
   its own.
 
+- `UiPatch` and `UiPage` get `messages`, see "Messages".
+
 Upsert-at-a-path rather than JSON Patch (RFC 6902): one operation instead
 of six, nothing whose meaning depends on the order of the operations
 before it, and it is all the examples below need.
@@ -223,8 +329,9 @@ the last answer, in the same shape:
 
 The bus keeps three things per page: the **template tree**, the **model**
 and a **dependency index** built while resolving — path → the
-`(node id, attribute)` pairs bound to it, plus the `each` regions bound
-to an array path.
+`(node id, attribute)` pairs bound to it, plus the regions that must be
+resolved again as a whole: an `each` bound to an array path or reading
+its `sort`/`filter` from the model, and a `context` read from the model.
 
 **A model value changes** (an upsert from the server, or a local write):
 
@@ -242,15 +349,75 @@ path **dirty** and runs the steps above for every *other* node bound to
 that path. No request is made. The dirty paths ride along with the next
 trigger the user fires and are cleared when its answer arrives.
 
+By default a field writes on `change` — when the user leaves it — as
+UI5 does; writing on every keystroke is a choice per field, for a search
+box or a mirrored label.
+
 **An array changes** — an upsert at or above an `each` path that alters
 which elements exist. The region is resolved again and applied:
 first as a `REPLACE` of the container, later by matching the keyed ids
 against what is on screen (`APPEND`, `REMOVE`, per-row `MERGE`) — the
 rules of `TreeDiff`, on the client.
 
+### Pending changes
+
+The dirty set is more than a transport detail; UI5's OData model exposes
+the same thing as `hasPendingChanges` and `resetChanges`, and both are
+worth having.
+
+With every dirty path the store keeps the value it had before the first
+write. That is all three operations need:
+
+```ts
+bus.model.changes("/data")   // the dirty paths below /data, with their values
+bus.model.commit("/data")    // they are saved: forget them and their old values
+bus.model.reset("/data")     // put the old values back, through the normal write path
+```
+
+- **`/$pending`** is a model value the store maintains: `true` while
+  anything is dirty. It is bound like any other —
+  `"enabled": "/$pending"` on Save and on Cancel — and the bus can ask
+  before navigating away while it is set. Keys starting with `$` belong
+  to the client; a server neither sends nor accepts them.
+- **`RESET_MODEL`** is a built-in trigger behaviour that calls `reset`,
+  optionally for the path in the trigger's `url`, so a Cancel button
+  needs no handler.
+- An answer from a semantic-ui server commits the paths that were sent
+  with the request. A browser application talking to its own API calls
+  `commit` when the save succeeded.
+
+### Messages
+
+A validation message is addressed to a **model path**, not to a node —
+UI5's message model:
+
+```json
+{ "messages": [
+    { "path": "/data/customer", "text": "Customer is blocked", "level": "ERROR" } ] }
+```
+
+The client looks the path up in the index and sets `validationError` on
+the nodes bound two-way to it. Nobody binds `validationError` by hand,
+and a value shown in two places is marked in both.
+
+- A response that carries `messages` replaces the current set; `[]`
+  clears it; a response without the property leaves it alone.
+- Writing a path drops the messages on it: the user is fixing it.
+- A message whose path no field on the screen binds is shown as a toast,
+  so nothing the server said is lost.
+- `resolve` takes the messages as a third input, so a page rendered on
+  the server — also the answer to a form posted without JavaScript —
+  comes out with the same `validationError` attributes and therefore the
+  same markup.
+- A browser application sets them itself: `bus.model.messages([...])`.
+
+On the server this suits what exists: Bean Validation already reports a
+property path per violation, which the stateful module turns into a
+model path as it turns one into a field name today.
+
 ### Is a diff of the model computed in the browser?
 
-**No — in neither direction.**
+**Not against a semantic-ui server — in neither direction.**
 
 - *Incoming:* the server sends upserts; they already say what changed.
   The index turns each into merges by lookup, not by comparison.
@@ -259,8 +426,11 @@ rules of `TreeDiff`, on the client.
   of the last server state would cost a second copy of the model to find
   out the same thing.
 
-The only comparing the browser ever does is in the array case above, and
-that compares *resolved UI nodes by id*, not model data.
+Two cases do compare. The array case above matches *resolved UI nodes by
+id*, not model data. And a `set` of a whole subtree — a REST backend
+answering with the complete resource — checks the paths bound below it
+and merges only those whose value differs; see "UI in the browser, model
+from a REST backend".
 
 The one model diff in the design is on the **server**, see below.
 
@@ -448,7 +618,7 @@ loading one never wipes the other:
 
 ```js
 bus.applyPage({
-    model: { data: {}, ui: { loading: true, errors: {} } },
+    model: { data: {}, ui: { loading: true } },
     root:  { /* bindings to /data/... and /ui/... */ }
 });
 
@@ -465,10 +635,10 @@ bus.registerClientHandler("order.save", async (ctx) => {
         headers: { "Content-Type": "application/merge-patch+json" },
         body: JSON.stringify(ctx.model.changes("/data").asMergePatch())
     });
-    if (res.status === 422) { ctx.model.set("/ui/errors", await res.json()); return; }
+    if (res.status === 422) { ctx.model.messages(await res.json()); return; }
+    ctx.model.messages([]);
     ctx.model.set("/data", await res.json());
-    ctx.model.set("/ui/errors", {});
-    ctx.model.commit("/data");            // forget the dirty paths
+    ctx.model.commit("/data");            // saved: nothing pending any more
 });
 ```
 
@@ -486,8 +656,11 @@ bus.registerClientHandler("order.save", async (ctx) => {
 - **Computed values can sit on either side.** Let the server compute and
   return them (save on `change`, as above), or compute them in a watcher
   for instant feedback and let the server's answer overwrite them.
-- **Errors and loading state are model too.** A field's `validationError` bound to
-  `/ui/errors/name`, a spinner's `visible` bound to `/ui/loading`.
+- **Errors find their field by path.** The API answers a 422 with
+  `[{ "path": "/data/customer", "text": "…" }]`; if it reports field
+  names instead, the handler maps them to paths.
+- **Loading state is model too.** A spinner's `visible` bound to
+  `/ui/loading`; Save's `enabled` bound to `/$pending`.
 
 ## The server side of rendering
 
@@ -504,7 +677,7 @@ bus.registerClientHandler("order.save", async (ctx) => {
 - **Hydration.** An SSR page that is to go live embeds the *template and
   model* in its `<script type="application/json">` instead of the
   resolved tree, so the bus can build its index without a request.
-- **Editor.** `bind`, `each`, `key` become properties in `NodeRegistry`;
+- **Editor.** `bind`, `each` and `context` become properties in `NodeRegistry`;
   the preview resolves against a sample model.
 
 ## Security
@@ -529,9 +702,16 @@ The model is readable and writable in the browser.
 - **Dirty paths into a replaced array.** Index paths go stale when the
   server replaces the array. Proposal: re-anchor by `key`, drop what
   cannot be found.
-- **Validation messages.** Probably part of the model
-  (`/$errors/lines/0/qty`) with the field's `validationError` attribute bound to
-  it — to be checked against `FormBinding`'s kept-input behaviour.
+- **Input that is not a value.** "abc" in a number field cannot go into
+  the model. `FormBinding` keeps such input next to the model with its
+  message; the client store needs the same: the text stays in the field,
+  the path gets a message, the model keeps its last valid value.
+- **Collation.** Sorting strings by code point puts "Ärger" after
+  "Zebra". Locale-aware order means `Intl.Collator` and
+  `java.text.Collator` agreeing, which they do not promise to.
+- **A selected row that is filtered away.** `/ui/selectedPath` still
+  names a real element, so the detail pane would stay open on a row the
+  table no longer shows. Clear the selection, or leave it?
 - **Stateful authoring API.** How a view declares a binding without
   writing path strings — likely from the `FormField` names and
   `ModelPaths`, which already finds an object's path by identity.
@@ -544,5 +724,8 @@ The model is readable and writable in the browser.
 2. `UiPatch.model` upserts and the client index → merges.
 3. Two-way writes and the dirty set.
 4. `each` with `key`; container `REPLACE` first, keyed updates after.
-5. Stateful: the model diff around the handler.
-6. Editor support.
+5. `context`, static and read from the model; `selectedRowPath`.
+6. Pending changes (`/$pending`, `reset`, `commit`) and messages.
+7. `sort` and `filter` on `each`.
+8. Stateful: the model diff around the handler.
+9. Editor support.
