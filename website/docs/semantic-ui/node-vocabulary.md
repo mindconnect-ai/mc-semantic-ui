@@ -101,6 +101,7 @@ SSR at once.
 | `diagram` | `mc-semantic-ui-ext-diagram` | [about](./diagram-extension.md) |
 | `kanban`, `kanban-lane`, `kanban-card` | `mc-semantic-ui-ext-kanban` | [about](./kanban-extension.md) |
 | `calendar`, `calendar-event` | `mc-semantic-ui-ext-calendar` | [about](./calendar-extension.md) |
+| `mindmap`, `mindmap-node` | `mc-semantic-ui-ext-mindmap` | [about](./mindmap-extension.md) |
 | `markdown` | `mc-semantic-ui-ext-markdown` | |
 | `json-viewer` | `mc-semantic-ui-ext-json` | |
 

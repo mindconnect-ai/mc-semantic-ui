@@ -1,0 +1,6 @@
+{{!--
+  UiMindmapNode → one node and, inside it, its branches. Mirror of
+  renderMindmapNode() in mindmap/extension.ts. The <li> is the branch — what
+  folds and what is dragged along — the <div> in it is the node itself.
+--}}
+<li class="sui-mindmap-item{{#if collapsed}} is-collapsed{{/if}}" id="{{id}}" data-sui="mindmap-node" data-id="{{id}}" role="treeitem"{{#if branch}} aria-expanded="{{#if collapsed}}false{{else}}true{{/if}}"{{/if}}><div class="sui-mindmap-node{{#if cssClass}} {{cssClass}}{{/if}}"{{{events this}}}{{#unless locked}} draggable="true"{{/unless}}{{#if accentColor}} style="--sui-mindmap-accent:{{accentColor}}"{{/if}}><div class="sui-mindmap-node-head"><span class="sui-mindmap-node-title">{{title}}</span>{{#if badge}}<span class="sui-mindmap-node-badge">{{badge}}</span>{{/if}}</div>{{#if description}}<p class="sui-mindmap-node-desc">{{description}}</p>{{/if}}{{#if tags}}<ul class="sui-mindmap-node-tags">{{#each tags}}<li class="sui-mindmap-node-tag">{{this}}</li>{{/each}}</ul>{{/if}}</div>{{#if branch}}<button class="sui-mindmap-toggle" type="button" aria-label="{{#if collapsed}}Expand{{else}}Collapse{{/if}}">{{childCount}}</button><ul class="sui-mindmap-branch" role="group">{{#each children}}{{{render this}}}{{/each}}</ul>{{/if}}</li>

@@ -1,0 +1,123 @@
+/*
+ * Styling for maps drawn by mc-semantic-ui-ext-mindmap.
+ *
+ * The layout is CSS alone: a branch is a flex row — the node, then the column
+ * of its children — and the lines between them are borders of pseudo-elements,
+ * so the map the server renders is the map, with no script and no SVG. The
+ * script only folds branches and moves them.
+ *
+ * Everything is built on the core's tokens, so every theme applies without a
+ * line here. The knobs of its own: --sui-mindmap-accent (a node carrying a
+ * `color` sets it inline), --sui-mindmap-gap (how far a branch stands from its
+ * node) and --sui-mindmap-line (the colour of the lines).
+ */
+
+.sui-mindmap {
+    display: block; overflow: auto;
+    --sui-mindmap-gap: 28px;
+    --sui-mindmap-line: var(--sui-color-border, #cbd5e1);
+    padding: var(--sui-space-sm, 8px);
+    border-radius: var(--sui-radius-lg, 12px);
+}
+
+/* ── Branch: a column of items, right of the node they belong to ──────────── */
+.sui-mindmap-branch {
+    list-style: none; margin: 0; padding: 0;
+    display: flex; flex-direction: column; position: relative;
+}
+.sui-mindmap-item {
+    display: flex; align-items: center; position: relative;
+    padding: 5px 0 5px var(--sui-mindmap-gap);
+}
+.sui-mindmap-roots > .sui-mindmap-item { padding-left: 0; }
+
+/* The stub from the spine to a node … */
+.sui-mindmap-branch:not(.sui-mindmap-roots) > .sui-mindmap-item::before {
+    content: ""; position: absolute; left: 0; top: 50%;
+    width: var(--sui-mindmap-gap); border-top: 1.5px solid var(--sui-mindmap-line);
+}
+/* … and the spine itself: a piece per item, cut at the first and the last. */
+.sui-mindmap-branch:not(.sui-mindmap-roots) > .sui-mindmap-item::after {
+    content: ""; position: absolute; left: 0; top: 0; bottom: 0;
+    border-left: 1.5px solid var(--sui-mindmap-line);
+}
+.sui-mindmap-branch:not(.sui-mindmap-roots) > .sui-mindmap-item:first-child::after { top: 50%; }
+.sui-mindmap-branch:not(.sui-mindmap-roots) > .sui-mindmap-item:last-child::after { bottom: 50%; }
+.sui-mindmap-branch:not(.sui-mindmap-roots) > .sui-mindmap-item:only-child::after { display: none; }
+
+/* ── Node ─────────────────────────────────────────────────────────────────── */
+.sui-mindmap-node {
+    flex: 0 0 auto; max-width: 260px; min-width: 96px; box-sizing: border-box;
+    padding: var(--sui-space-xs, 6px) var(--sui-space-md, 12px);
+    background: var(--sui-color-surface, #fff);
+    border: 1px solid var(--sui-color-border-soft, #e2e8f0);
+    border-left: 3px solid var(--sui-mindmap-accent, var(--sui-color-border, #cbd5e1));
+    border-radius: var(--sui-radius-md, 8px);
+    box-shadow: var(--sui-shadow-xs, 0 1px 2px rgba(15, 23, 42, .06));
+    position: relative; z-index: 1;
+    /* A node is picked up, not read with the mouse: a drag that selects its
+       text instead is the next drag gone wrong. */
+    user-select: none; -webkit-user-select: none;
+}
+.sui-mindmap-node[draggable="true"] { cursor: grab; }
+.sui-mindmap-node[data-sui-on-click] { cursor: pointer; }
+.sui-mindmap-node[data-sui-on-click]:hover { border-color: var(--sui-color-border, #cbd5e1); }
+.sui-mindmap-roots > .sui-mindmap-item > .sui-mindmap-node {
+    font-weight: 600; background: var(--sui-color-surface-alt, #f8fafc);
+}
+.sui-mindmap-node-head { display: flex; align-items: baseline; gap: var(--sui-space-sm, 8px); }
+.sui-mindmap-node-title {
+    flex: 1; font-size: var(--sui-text-md, 14px); color: var(--sui-color-text-strong, #0f172a);
+    overflow-wrap: anywhere;
+}
+.sui-mindmap-node-badge {
+    flex: 0 0 auto; font-size: var(--sui-text-xs, 12px); color: var(--sui-color-text-muted, #64748b);
+    background: var(--sui-color-border-soft, #e2e8f0); border-radius: var(--sui-radius-pill, 999px);
+    padding: 0 7px; font-weight: 400;
+}
+.sui-mindmap-node-desc {
+    margin: 2px 0 0; font-size: var(--sui-text-xs, 12px); font-weight: 400;
+    color: var(--sui-color-text-muted, #64748b); overflow-wrap: anywhere;
+}
+.sui-mindmap-node-tags { list-style: none; margin: 4px 0 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px; }
+.sui-mindmap-node-tag {
+    font-size: 11px; font-weight: 400; color: var(--sui-color-text-muted, #64748b);
+    border: 1px solid var(--sui-color-border-soft, #e2e8f0); border-radius: var(--sui-radius-pill, 999px);
+    padding: 0 6px;
+}
+
+/* ── Toggle: sits on the line between a node and its branch ───────────────── */
+.sui-mindmap-toggle {
+    flex: 0 0 auto; order: 1; position: relative; z-index: 1;
+    min-width: 20px; height: 20px; margin: 0 0 0 calc(var(--sui-mindmap-gap) / 2 - 10px);
+    padding: 0 5px; box-sizing: border-box;
+    font: inherit; font-size: 11px; line-height: 18px; color: var(--sui-color-text-muted, #64748b);
+    background: var(--sui-color-surface, #fff);
+    border: 1.5px solid var(--sui-mindmap-line); border-radius: var(--sui-radius-pill, 999px);
+    cursor: pointer;
+}
+.sui-mindmap-toggle:hover { color: var(--sui-color-text-strong, #0f172a); border-color: var(--sui-color-text-muted, #64748b); }
+.sui-mindmap-toggle:focus-visible { outline: 2px solid var(--sui-color-primary, #2563eb); outline-offset: 1px; }
+.sui-mindmap-item > .sui-mindmap-branch { order: 2; margin-left: calc(var(--sui-mindmap-gap) / 2 - 10px); }
+/* The line from a node through its toggle to the spine of its branch. */
+.sui-mindmap-item > .sui-mindmap-branch::before {
+    content: ""; position: absolute; top: 50%;
+    left: calc(-1 * (var(--sui-mindmap-gap) + 12px)); width: calc(var(--sui-mindmap-gap) + 12px);
+    border-top: 1.5px solid var(--sui-mindmap-line);
+}
+
+/* Folded: the branch is there, not shown; the toggle says how much is in it. */
+.sui-mindmap-item.is-collapsed > .sui-mindmap-branch { display: none; }
+.sui-mindmap-item.is-collapsed > .sui-mindmap-toggle {
+    color: var(--sui-color-surface, #fff);
+    background: var(--sui-color-text-muted, #64748b); border-color: var(--sui-color-text-muted, #64748b);
+}
+
+/* ── Dragging ─────────────────────────────────────────────────────────────── */
+.sui-mindmap-item.is-dragging { opacity: .45; }
+.sui-mindmap-item.is-drop-into > .sui-mindmap-node {
+    outline: 2px solid var(--sui-color-primary, #2563eb); outline-offset: 2px;
+}
+.sui-mindmap-item.is-drop-before > .sui-mindmap-node { box-shadow: 0 -3px 0 0 var(--sui-color-primary, #2563eb); }
+.sui-mindmap-item.is-drop-after > .sui-mindmap-node { box-shadow: 0 3px 0 0 var(--sui-color-primary, #2563eb); }
+.sui-mindmap.is-drop-top { outline: 2px dashed var(--sui-color-primary, #2563eb); outline-offset: -2px; }

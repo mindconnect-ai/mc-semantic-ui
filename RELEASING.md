@@ -24,6 +24,7 @@ the visual editor:
 | Chart extension | `ai.mindconnect:mc-semantic-ui-ext-chart` |
 | Kanban extension | `ai.mindconnect:mc-semantic-ui-ext-kanban` |
 | Calendar extension | `ai.mindconnect:mc-semantic-ui-ext-calendar` |
+| Mindmap extension | `ai.mindconnect:mc-semantic-ui-ext-mindmap` |
 | Stateful views | `ai.mindconnect:mc-semantic-ui-stateful` (experimental) |
 | Stateful views: Bean Validation | `ai.mindconnect:mc-semantic-ui-stateful-validation` (experimental) |
 | Stateful views: PostgreSQL store | `ai.mindconnect:mc-semantic-ui-stateful-postgres` (experimental) |

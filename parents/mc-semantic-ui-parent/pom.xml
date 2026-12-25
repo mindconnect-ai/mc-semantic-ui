@@ -275,6 +275,11 @@
             </dependency>
             <dependency>
                 <groupId>ai.mindconnect</groupId>
+                <artifactId>mc-semantic-ui-ext-mindmap</artifactId>
+                <version>${project.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>ai.mindconnect</groupId>
                 <artifactId>mc-semantic-ui-ext-calendar</artifactId>
                 <version>${project.version}</version>
             </dependency>

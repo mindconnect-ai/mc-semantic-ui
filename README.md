@@ -97,6 +97,7 @@ is a sweet spot, and where it explicitly isn't.
 | `ext/mc-semantic-ui-ext-chart`        | Chart extension (bar / line / area / pie / donut, SVG)                     |
 | `ext/mc-semantic-ui-ext-kanban`       | Kanban extension (lanes of cards, dragged between them; SSR too)          |
 | `ext/mc-semantic-ui-ext-calendar`     | Calendar extension (month / week / day views of events; SSR too)          |
+| `ext/mc-semantic-ui-ext-mindmap`      | Mindmap extension (a tree drawn sideways; branches fold and are dragged; SSR too) |
 | `stateful/mc-semantic-ui-stateful`    | **Experimental.** Server-side stateful views: Java listeners on nodes, state kept between requests, only the diff on the wire ([README](stateful/mc-semantic-ui-stateful/README.md)) |
 | `stateful/mc-semantic-ui-stateful-postgres` | A `ViewStateStore` in one PostgreSQL table over plain JDBC, so a cluster of nodes shares the stateful views ([README](stateful/mc-semantic-ui-stateful-postgres/README.md)) |
 | `stateful/mc-semantic-ui-stateful-validation` | Bean Validation for the stateful forms and editable tables ([README](stateful/mc-semantic-ui-stateful-validation/README.md)) |
@@ -247,9 +248,12 @@ its own module and registered the same way: `chart` (bar / line / area / pie /
 donut, SVG), `diagram` (shapes and edges), `markdown`, `json-viewer`,
 `kanban` with `kanban-lane` and `kanban-card` (a board whose cards are dragged
 between lanes; the drop fires a trigger with `{card}`, `{from}`, `{to}` and
-`{index}` filled in), and `calendar` with `calendar-event` (month, week and
+`{index}` filled in), `calendar` with `calendar-event` (month, week and
 day views; moves between periods on its own, tells the server through
-`onNavigate` and `onSelect`). All of them render server-side too.
+`onNavigate` and `onSelect`), and `mindmap` with `mindmap-node` (a tree drawn
+sideways whose branches fold and are dragged to another place; the drop fires
+a trigger with `{node}`, `{from}`, `{to}` and `{index}`). All of them render
+server-side too.
 
 Among the field types, `RICHTEXT` is formatted text: an HTML value edited in
 place with a small toolbar, pasted content reduced to plain formatting, images
@@ -607,7 +611,8 @@ mc-semantic-ui/                            — repo root (the build reactor)
 │   ├── mc-semantic-ui-ext-diagram/        — diagram (graph) extension
 │   ├── mc-semantic-ui-ext-chart/          — chart extension
 │   ├── mc-semantic-ui-ext-kanban/         — kanban board extension
-│   └── mc-semantic-ui-ext-calendar/       — calendar extension
+│   ├── mc-semantic-ui-ext-calendar/       — calendar extension
+│   └── mc-semantic-ui-ext-mindmap/        — mindmap extension
 │
 ├── editor/
 │   ├── mc-sui-editor/                     — embeddable editor starter

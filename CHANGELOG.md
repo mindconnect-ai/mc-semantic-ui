@@ -21,6 +21,16 @@ fresh empty one, so nothing has to be moved by hand at release time.
 
 ## [Unreleased]
 
+### Added
+
+- **Mindmap extension** (`mc-semantic-ui-ext-mindmap`): the node types
+  `mindmap` and `mindmap-node` — a tree drawn sideways, each node left of its
+  branches. In the browser a branch folds and opens (remembered for the life
+  of the tab, so a re-rendered map comes back as it was left) and is dragged,
+  with everything under it, onto another node, before or after one, or to the
+  top; the map's `onMove` trigger tells the server with `{node}`, `{from}`,
+  `{to}` and `{index}`. Renders server-side too: layout and lines are CSS.
+
 ## [0.7.0] - 2026-12-17
 
 ### Added

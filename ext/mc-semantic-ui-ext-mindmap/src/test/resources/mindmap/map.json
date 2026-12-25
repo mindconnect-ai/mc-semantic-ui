@@ -1,0 +1,38 @@
+{
+  "type": "mindmap",
+  "id": "features",
+  "cssClass": "wide",
+  "onMove": { "url": "/features/move?node={node}&from={from}&to={to}&index={index}", "method": "POST", "behavior": "APPLY_RESPONSE" },
+  "onToggle": { "url": "/features/fold?node={node}&collapsed={collapsed}", "method": "POST", "behavior": "APPLY_RESPONSE" },
+  "nodes": [
+    {
+      "type": "mindmap-node",
+      "id": "shop",
+      "title": "Shop",
+      "children": [
+        {
+          "type": "mindmap-node",
+          "id": "cart",
+          "title": "Cart <beta>",
+          "badge": "3",
+          "description": "What a buyer has collected",
+          "tags": ["ui", "Q1 & Q2"],
+          "color": "#4f6bed",
+          "onClick": { "url": "/features/cart", "method": "GET", "behavior": "APPLY_RESPONSE" }
+        },
+        {
+          "type": "mindmap-node",
+          "id": "checkout",
+          "title": "Checkout",
+          "collapsed": true,
+          "cssClass": "risky",
+          "children": [
+            { "type": "mindmap-node", "id": "pay", "title": "Payment", "locked": true },
+            { "type": "mindmap-node", "id": "ship", "title": "Shipping", "color": "red;background:url(https://ev.il)" }
+          ]
+        }
+      ]
+    },
+    { "type": "mindmap-node", "id": "later", "title": "Later" }
+  ]
+}

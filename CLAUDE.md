@@ -75,7 +75,8 @@ not move with the directory.
   `ext/mc-semantic-ui-ext-diagram` (`diagram`),
   `ext/mc-semantic-ui-ext-chart` (`chart`),
   `ext/mc-semantic-ui-ext-kanban` (`kanban`, `kanban-lane`, `kanban-card`),
-  `ext/mc-semantic-ui-ext-calendar` (`calendar`, `calendar-event`) — each adds node types
+  `ext/mc-semantic-ui-ext-calendar` (`calendar`, `calendar-event`),
+  `ext/mc-semantic-ui-ext-mindmap` (`mindmap`, `mindmap-node`) — each adds node types
 - `stateful/mc-semantic-ui-stateful` — server-side stateful views: `SuiView<Model>`
   with Java listeners bound during `render(model)` (the model holds the data; children, their `Event<T>`
   wiring, topics and dialogs are declared in `render`; `openDialog`/`closeDialog` in listeners), a JSON-level `TreeDiff`

@@ -108,6 +108,7 @@ const sidebars = {
             'semantic-ui/diagram-extension',
             'semantic-ui/kanban-extension',
             'semantic-ui/calendar-extension',
+            'semantic-ui/mindmap-extension',
           ],
         },
         {

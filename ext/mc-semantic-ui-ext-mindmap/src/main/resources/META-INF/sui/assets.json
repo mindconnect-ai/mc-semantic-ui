@@ -1,0 +1,12 @@
+[
+  {
+    "id": "mindmap.css",
+    "kind": "css",
+    "href": "/sui-ext/mindmap/mindmap.css"
+  },
+  {
+    "id": "mindmap",
+    "kind": "extension",
+    "href": "/sui-ext/mindmap/extension.js"
+  }
+]

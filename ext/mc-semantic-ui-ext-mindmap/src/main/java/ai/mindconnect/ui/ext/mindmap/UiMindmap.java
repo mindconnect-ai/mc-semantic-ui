@@ -1,0 +1,104 @@
+package ai.mindconnect.ui.ext.mindmap;
+
+import ai.mindconnect.ui.model.UiNode;
+import ai.mindconnect.ui.model.UiTrigger;
+import com.fasterxml.jackson.annotation.JsonInclude;
+import com.fasterxml.jackson.annotation.JsonTypeName;
+import lombok.Data;
+import lombok.EqualsAndHashCode;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/**
+ * A mindmap: a tree drawn sideways. Each node stands left of its branches,
+ * joined to them by lines, so a whole structure — the features of a product,
+ * the parts of a plan — is seen at once, and a branch nobody is looking at is
+ * folded away.
+ *
+ * <p>Nodes are full nodes ({@code mindmap-node}) with ids of their own and
+ * their children inside them, so a patch can {@code REPLACE} one branch or
+ * swap the whole map, the same way a tree row is addressed.
+ *
+ * <p>In the browser two things happen that a page cannot do by itself:
+ *
+ * <ul>
+ * <li><b>A branch folds.</b> The toggle on a node that has children hides them
+ *     and shows them again. The map remembers what was folded for as long as
+ *     the tab lives, so a map the server draws again comes back as it was
+ *     left; {@link #onToggle} tells the server too, for one that wants to
+ *     keep it longer. Its URL may carry {@code {node}} and {@code {collapsed}}
+ *     ({@code true} or {@code false}).
+ * <li><b>A branch moves.</b> A node is dragged with everything under it: onto
+ *     another node, where it becomes that node's last child; onto the upper or
+ *     lower edge of one, where it takes the place before or after it; onto
+ *     the map itself, where it stands at the top. Never into its own branch.
+ *     The map tells the server through {@link #onMove}: the placeholders
+ *     {@code {node}}, {@code {from}}, {@code {to}} and {@code {index}} in its
+ *     URL are filled with the node's id, the parent it left, the parent it
+ *     landed under (both empty for the top) and its position among that
+ *     parent's children, zero-based. The node moves in the page at once;
+ *     whatever the server answers — a patch, a re-rendered map, a toast —
+ *     settles it.
+ * </ul>
+ *
+ * <pre>{@code
+ * UiMindmap.of("features",
+ *         UiMindmapNode.of("shop", "Shop",
+ *                 UiMindmapNode.of("cart", "Cart").badge("3"),
+ *                 UiMindmapNode.of("checkout", "Checkout",
+ *                         UiMindmapNode.of("pay", "Payment"),
+ *                         UiMindmapNode.of("ship", "Shipping")).collapsed(true)))
+ *     .onMove(UiTrigger.api("POST", "/features/move?node={node}&to={to}&index={index}"));
+ * }</pre>
+ */
+@JsonTypeName("mindmap")
+@Data
+@EqualsAndHashCode(callSuper = true)
+@JsonInclude(JsonInclude.Include.NON_NULL)
+public class UiMindmap extends UiNode {
+
+    /** The nodes at the top, each with its branches inside. Usually one. */
+    private List<UiMindmapNode> nodes;
+    /**
+     * Fired when a node has been dropped somewhere else. Its URL may carry
+     * {@code {node}}, {@code {from}}, {@code {to}} and {@code {index}}.
+     */
+    private UiTrigger onMove;
+    /**
+     * Fired when a branch was folded or opened. Its URL may carry
+     * {@code {node}} and {@code {collapsed}}. Optional: the map remembers the
+     * fold for the life of the tab without it.
+     */
+    private UiTrigger onToggle;
+    /** When true nothing can be dragged; branches still fold. */
+    private boolean readOnly;
+
+    public static UiMindmap of(String id, UiMindmapNode... nodes) {
+        var m = new UiMindmap();
+        m.setId(id);
+        m.nodes = new ArrayList<>(List.of(nodes));
+        return m;
+    }
+
+    public UiMindmap node(UiMindmapNode node) {
+        if (nodes == null) nodes = new ArrayList<>();
+        nodes.add(node);
+        return this;
+    }
+
+    public UiMindmap onMove(UiTrigger trigger) {
+        this.onMove = trigger;
+        return this;
+    }
+
+    public UiMindmap onToggle(UiTrigger trigger) {
+        this.onToggle = trigger;
+        return this;
+    }
+
+    public UiMindmap readOnly(boolean readOnly) {
+        this.readOnly = readOnly;
+        return this;
+    }
+}
