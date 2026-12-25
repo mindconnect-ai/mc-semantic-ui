@@ -72,5 +72,8 @@ class UiMindmapModuleTest {
         assertFalse(UiMindmapNode.of("x", "X").isBranch());
         String json = mapper.writeValueAsString(node);
         assertFalse(json.contains("branch") || json.contains("childCount") || json.contains("accentColor"), json);
+        String map = mapper.writeValueAsString(UiMindmap.of("m", node).balanced());
+        assertTrue(map.contains("\"layout\":\"BALANCED\""), map);
+        assertFalse(map.contains("centers") || map.contains("balanced\""), map);
     }
 }

@@ -38,6 +38,16 @@ public class UiMindmapNode extends UiNode {
     private boolean collapsed;
     /** When true the node stays where it is; it cannot be dragged. Other nodes can still be dropped on it. */
     private boolean locked;
+    /**
+     * In a balanced map, which side of the node in the middle this branch
+     * stands on. Read for the children of a node at the top only; null lets
+     * the map share them out.
+     */
+    private Side side;
+
+    public enum Side {
+        LEFT, RIGHT
+    }
 
     public static UiMindmapNode of(String id, String title, UiMindmapNode... children) {
         var n = new UiMindmapNode();
@@ -94,6 +104,11 @@ public class UiMindmapNode extends UiNode {
 
     public UiMindmapNode collapsed(boolean collapsed) {
         this.collapsed = collapsed;
+        return this;
+    }
+
+    public UiMindmapNode side(Side side) {
+        this.side = side;
         return this;
     }
 

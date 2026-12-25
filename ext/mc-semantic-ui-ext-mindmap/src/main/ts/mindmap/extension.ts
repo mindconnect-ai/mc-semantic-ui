@@ -42,6 +42,8 @@ export interface UiMindmapWire extends NodeBase {
     onMove?: Trigger;
     onToggle?: Trigger;
     readOnly?: boolean;
+    /** `BALANCED` puts a node at the top in the middle, its branches to both sides. */
+    layout?: "RIGHT" | "BALANCED";
 }
 
 /** Wire shape of `mindmap-node` — mirrors UiMindmapNode.java. */
@@ -54,6 +56,8 @@ export interface UiMindmapNodeWire extends NodeBase {
     children?: UiMindmapNodeWire[];
     collapsed?: boolean;
     locked?: boolean;
+    /** In a balanced map, the side of the middle node a first-level branch stands on. */
+    side?: "LEFT" | "RIGHT";
 }
 
 /** One branch's journey, as the map reports it. */
@@ -64,8 +68,13 @@ export interface MindmapMove {
     from: string;
     /** The parent it landed under; empty for the top of the map. */
     to: string;
-    /** Its new position among that parent's children, zero-based. */
+    /**
+     * Its new position among that parent's children, zero-based. Under a node
+     * in the middle of a balanced map the right side counts first, then the left.
+     */
     index: number;
+    /** In a balanced map, the side of the middle node it landed on; empty anywhere else. */
+    side: "" | "left" | "right";
 }
 
 /** A branch folded or opened, as the map reports it. */
@@ -129,16 +138,39 @@ function accent(color: string | undefined): string {
     return c ? ` style="--sui-mindmap-accent:${esc(c)}"` : "";
 }
 
+/**
+ * A top node's children shared out to its two sides, as UiMindmap.getCenters()
+ * does it: a child's own `side` holds; of the rest the first half goes right.
+ */
+export function sides(children: UiMindmapNodeWire[]): { left: UiMindmapNodeWire[]; right: UiMindmapNodeWire[] } {
+    const undecided = children.filter(c => c.side == null).length;
+    const toTheRight = Math.floor((undecided + 1) / 2);
+    const left: UiMindmapNodeWire[] = [];
+    const right: UiMindmapNodeWire[] = [];
+    let seen = 0;
+    for (const child of children) {
+        const side = child.side ?? (seen++ < toTheRight ? "RIGHT" : "LEFT");
+        (side === "LEFT" ? left : right).push(child);
+    }
+    return { left, right };
+}
+
 export function renderMindmap(node: UiMindmapWire, r: SuiRenderer): string {
-    const nodes = (node.nodes ?? []).map(n => r.render(n as never)).join("");
+    const balanced = node.layout === "BALANCED";
+    const nodes = (node.nodes ?? []).map(n => balanced ? renderItem(n, r, true) : r.render(n as never)).join("");
     const readOnly = node.readOnly ? ` data-readonly=""` : "";
     const move = node.onMove ? ` data-move-trigger='${encodeTrigger(node.onMove)}'` : "";
     const toggle = node.onToggle ? ` data-toggle-trigger='${encodeTrigger(node.onToggle)}'` : "";
-    return `<sui-mindmap class="${cls("sui-mindmap", node)}"${evt(node)} id="${esc(node.id)}" data-sui="mindmap"${readOnly}${move}${toggle}>`
+    return `<sui-mindmap class="${cls(balanced ? "sui-mindmap is-balanced" : "sui-mindmap", node)}"${evt(node)} id="${esc(node.id)}" data-sui="mindmap"${readOnly}${move}${toggle}>`
         + `<ul class="sui-mindmap-branch sui-mindmap-roots" role="tree">${nodes}</ul></sui-mindmap>`;
 }
 
 export function renderMindmapNode(node: UiMindmapNodeWire, r: SuiRenderer): string {
+    return renderItem(node, r, false);
+}
+
+/** One node with its branches; as the middle of a balanced map when `center`. */
+function renderItem(node: UiMindmapNodeWire, r: SuiRenderer, center: boolean): string {
     const id = esc(node.id);
     const children = node.children ?? [];
     const branch = children.length > 0;
@@ -150,11 +182,15 @@ export function renderMindmapNode(node: UiMindmapNodeWire, r: SuiRenderer): stri
     const tags = node.tags && node.tags.length > 0
         ? `<ul class="sui-mindmap-node-tags">${node.tags.map(t => `<li class="sui-mindmap-node-tag">${esc(t)}</li>`).join("")}</ul>`
         : "";
-    const under = branch
+    const list = (nodes: UiMindmapNodeWire[], left: boolean) => nodes.length === 0 ? ""
+        : `<ul class="sui-mindmap-branch${left ? " is-left" : ""}" role="group">${nodes.map(c => r.render(c as never)).join("")}</ul>`;
+    const shared = center ? sides(children) : { left: [], right: children };
+    const toggle = branch
         ? `<button class="sui-mindmap-toggle" type="button" aria-label="${collapsed ? "Expand" : "Collapse"}">${children.length}</button>`
-            + `<ul class="sui-mindmap-branch" role="group">${children.map(c => r.render(c as never)).join("")}</ul>`
         : "";
-    return `<li class="sui-mindmap-item${collapsed ? " is-collapsed" : ""}" id="${id}" data-sui="mindmap-node" data-id="${id}" role="treeitem"${expanded}>`
+    const under = toggle + list(shared.right, false);
+    return `<li class="sui-mindmap-item${center ? " is-center" : ""}${collapsed ? " is-collapsed" : ""}" id="${id}" data-sui="mindmap-node" data-id="${id}" role="treeitem"${expanded}>`
+        + list(shared.left, true)
         + `<div class="${cls("sui-mindmap-node", node)}"${evt(node)}${draggable}${accent(node.color)}>`
         + `<div class="sui-mindmap-node-head"><span class="sui-mindmap-node-title">${esc(node.title)}</span>${badge}</div>${desc}${tags}</div>`
         + `${under}</li>`;
@@ -172,7 +208,8 @@ export function moveTrigger(template: Trigger, move: MindmapMove): Trigger {
         .replace(/\{node\}/g, encodeURIComponent(move.node))
         .replace(/\{from\}/g, encodeURIComponent(move.from))
         .replace(/\{to\}/g, encodeURIComponent(move.to))
-        .replace(/\{index\}/g, String(move.index));
+        .replace(/\{index\}/g, String(move.index))
+        .replace(/\{side\}/g, move.side);
     return { ...template, url };
 }
 
@@ -360,11 +397,10 @@ function defineElement(): void {
             const node = this.nodeOf(e.target);
             const item = node ? this.itemOf(node) : null;
             if (!node || !item || this.readOnly || node.getAttribute("draggable") !== "true") return;
-            const list = item.parentElement as HTMLElement;
             this.drag = {
                 node: item.dataset.id ?? item.id,
                 from: this.parentId(item),
-                index: Array.prototype.indexOf.call(list.children, item),
+                index: this.indexOf(item),
             };
             item.classList.add("is-dragging");
             if (e.dataTransfer) {
@@ -378,7 +414,7 @@ function defineElement(): void {
          * node it is over and the place there, or the top of the map, or
          * nowhere — over itself or over something in its own branch.
          */
-        private target(e: DragEvent): { item: HTMLElement | null; place: DropPlace } | null {
+        private target(e: DragEvent): { item: HTMLElement | null; place: DropPlace; left?: boolean } | null {
             const dragged = this.drag ? this.item(this.drag.node) : null;
             if (!dragged) return null;
             const node = this.nodeOf(e.target);
@@ -390,10 +426,14 @@ function defineElement(): void {
             const item = this.itemOf(node);
             if (!item || dragged.contains(item)) return null;
             const box = node.getBoundingClientRect();
+            // The node in the middle of a balanced map takes a branch on the half it is dropped on.
+            if (item.classList.contains("is-center")) {
+                return { item, place: "into", left: e.clientX < box.left + box.width / 2 };
+            }
             return { item, place: dropPlace(e.clientY - box.top, box.height) };
         }
 
-        private mark(target: { item: HTMLElement | null; place: DropPlace } | null): void {
+        private mark(target: { item: HTMLElement | null; place: DropPlace; left?: boolean } | null): void {
             this.querySelectorAll(MARKS.map(m => "." + m).join(",")).forEach(el => el.classList.remove(...MARKS));
             this.classList.toggle("is-drop-top", !!target && !target.item);
             if (target?.item) target.item.classList.add("is-drop-" + target.place);
@@ -428,7 +468,7 @@ function defineElement(): void {
             if (!target.item) {
                 list = this.querySelector<HTMLElement>(":scope > .sui-mindmap-roots")!;
             } else if (target.place === "into") {
-                list = this.branchOf(target.item);
+                list = this.branchOf(target.item, !!target.left);
                 // Dropped into a folded branch, it would vanish: open it.
                 if (target.item.classList.contains("is-collapsed")) {
                     this.fold(target.item, false);
@@ -443,11 +483,13 @@ function defineElement(): void {
             list.insertBefore(dragged, before);
             this.tidy(left);
 
+            const center = list.parentElement?.classList.contains("is-center") ?? false;
             const move: MindmapMove = {
                 node: drag.node,
                 from: drag.from,
                 to: this.parentId(dragged),
-                index: Array.prototype.indexOf.call(list.children, dragged),
+                index: this.indexOf(dragged),
+                side: !center ? "" : list.classList.contains("is-left") ? "left" : "right",
             };
             if (move.to === move.from && move.index === drag.index) return;
             this.dispatchEvent(new CustomEvent<MindmapMove>("sui-mindmap-move", { detail: move, bubbles: true, composed: true }));
@@ -459,18 +501,41 @@ function defineElement(): void {
             void bus.dispatch(moveTrigger(template, move), dragged.querySelector<HTMLElement>(`:scope > ${NODE}`) ?? dragged);
         }
 
-        /** The list a node's children stand in — made, with its toggle, for a node that had none. */
-        private branchOf(item: HTMLElement): HTMLElement {
-            const existing = item.querySelector<HTMLElement>(`:scope > ${BRANCH}`);
+        /**
+         * Where a node stands among its parent's children. Under the node in
+         * the middle of a balanced map the right side counts first, then the
+         * left — the order the server gave them in.
+         */
+        private indexOf(item: HTMLElement): number {
+            const list = item.parentElement as HTMLElement;
+            const at = Array.prototype.indexOf.call(list.children, item) as number;
+            if (!list.classList.contains("is-left")) return at;
+            const right = list.parentElement?.querySelector(`:scope > ${BRANCH}:not(.is-left)`);
+            return (right ? right.children.length : 0) + at;
+        }
+
+        /**
+         * The list a node's children stand in — the left one of a middle node
+         * when asked — made, with the toggle, where there was none.
+         */
+        private branchOf(item: HTMLElement, left: boolean): HTMLElement {
+            const existing = item.querySelector<HTMLElement>(`:scope > ${BRANCH}${left ? ".is-left" : ":not(.is-left)"}`);
             if (existing) return existing;
-            const toggle = document.createElement("button");
-            toggle.className = "sui-mindmap-toggle";
-            toggle.type = "button";
-            toggle.setAttribute("aria-label", "Collapse");
+            const node = item.querySelector<HTMLElement>(`:scope > ${NODE}`)!;
+            let toggle = item.querySelector<HTMLElement>(`:scope > ${TOGGLE}`);
+            if (!toggle) {
+                const made = document.createElement("button");
+                made.className = "sui-mindmap-toggle";
+                made.type = "button";
+                made.setAttribute("aria-label", "Collapse");
+                node.after(made);
+                toggle = made;
+            }
             const list = document.createElement("ul");
-            list.className = "sui-mindmap-branch";
+            list.className = left ? "sui-mindmap-branch is-left" : "sui-mindmap-branch";
             list.setAttribute("role", "group");
-            item.append(toggle, list);
+            // The same places the renderer puts them: left of the node, or after the toggle.
+            if (left) node.before(list); else toggle.after(list);
             item.setAttribute("aria-expanded", "true");
             return list;
         }
@@ -479,15 +544,20 @@ function defineElement(): void {
         private tidy(left: HTMLElement): void {
             if (left.matches(BRANCH) && !left.classList.contains("sui-mindmap-roots") && left.children.length === 0) {
                 const item = left.parentElement as HTMLElement;
-                item.querySelector(`:scope > ${TOGGLE}`)?.remove();
                 left.remove();
-                item.classList.remove("is-collapsed");
-                item.removeAttribute("aria-expanded");
+                // The other side of a middle node may still hold something.
+                if (!item.querySelector(`:scope > ${BRANCH}`)) {
+                    item.querySelector(`:scope > ${TOGGLE}`)?.remove();
+                    item.classList.remove("is-collapsed");
+                    item.removeAttribute("aria-expanded");
+                }
             }
             this.querySelectorAll<HTMLElement>(ITEM).forEach(item => {
-                const list = item.querySelector(`:scope > ${BRANCH}`);
                 const toggle = item.querySelector(`:scope > ${TOGGLE}`);
-                if (list && toggle) toggle.textContent = String(list.children.length);
+                if (!toggle) return;
+                let count = 0;
+                item.querySelectorAll(`:scope > ${BRANCH}`).forEach(list => { count += list.children.length; });
+                toggle.textContent = String(count);
             });
         }
 

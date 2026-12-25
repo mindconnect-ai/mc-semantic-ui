@@ -36,6 +36,21 @@ describe("mindmap renderer", () => {
         assert.equal(tidy(renderer.render(map)), tidy(expected));
     });
 
+    test("draws balanced.json as balanced.expected.html", () => {
+        const map = JSON.parse(readFileSync(path.join(FIXTURES, "balanced.json"), "utf8"));
+        const expected = readFileSync(path.join(FIXTURES, "balanced.expected.html"), "utf8");
+        assert.equal(tidy(renderer.render(map)), tidy(expected));
+    });
+
+    test("a balanced map shares the children out: a side of its own holds, the rest go right first", () => {
+        const child = (id, side) => ({ type: "mindmap-node", id, title: id, side });
+        const { left, right } = ext.sides([child("a"), child("b", "LEFT"), child("c"), child("d"), child("e", "RIGHT")]);
+        assert.deepEqual(right.map(n => n.id), ["a", "c", "e"]);
+        assert.deepEqual(left.map(n => n.id), ["b", "d"]);
+        assert.deepEqual(ext.sides([]), { left: [], right: [] });
+        assert.deepEqual(ext.sides([child("x")]).right.map(n => n.id), ["x"]);
+    });
+
     test("a node without children has nothing to fold", () => {
         const html = ext.renderMindmapNode({ type: "mindmap-node", id: "a", title: "A", collapsed: true }, renderer);
         assert.doesNotMatch(html, /sui-mindmap-toggle|aria-expanded/);
@@ -65,8 +80,9 @@ describe("mindmap renderer", () => {
     test("the move trigger fills every placeholder and leaves the rest alone", () => {
         const t = ext.moveTrigger(
             { url: "/m/move?node={node}&from={from}&to={to}&index={index}", method: "POST", behavior: "APPLY_RESPONSE" },
-            { node: "n 1", from: "shop", to: "", index: 2 });
+            { node: "n 1", from: "shop", to: "", index: 2, side: "" });
         assert.deepEqual(t, { url: "/m/move?node=n%201&from=shop&to=&index=2", method: "POST", behavior: "APPLY_RESPONSE" });
+        assert.equal(ext.moveTrigger({ url: "/m?side={side}" }, { node: "n", from: "", to: "r", index: 0, side: "left" }).url, "/m?side=left");
     });
 
     test("the toggle trigger says which branch and whether it is folded now", () => {

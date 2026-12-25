@@ -2,6 +2,7 @@ package ai.mindconnect.ui.ext.mindmap;
 
 import ai.mindconnect.ui.model.UiNode;
 import ai.mindconnect.ui.model.UiTrigger;
+import com.fasterxml.jackson.annotation.JsonIgnore;
 import com.fasterxml.jackson.annotation.JsonInclude;
 import com.fasterxml.jackson.annotation.JsonTypeName;
 import lombok.Data;
@@ -42,6 +43,11 @@ import java.util.List;
  *     settles it.
  * </ul>
  *
+ * <p>{@link Layout#BALANCED} puts a node at the top in the middle and its
+ * branches to both sides; {@code {side}} in the move trigger then says which
+ * side a node landed on ({@code left}, {@code right}, or empty below the
+ * first level).
+ *
  * <pre>{@code
  * UiMindmap.of("features",
  *         UiMindmapNode.of("shop", "Shop",
@@ -73,6 +79,57 @@ public class UiMindmap extends UiNode {
     private UiTrigger onToggle;
     /** When true nothing can be dragged; branches still fold. */
     private boolean readOnly;
+    /**
+     * How the map is laid out; null is {@link Layout#RIGHT}.
+     */
+    private Layout layout;
+
+    /** Where the branches of a node at the top go. */
+    public enum Layout {
+        /** The node at the left, everything growing to the right of it. */
+        RIGHT,
+        /**
+         * The node in the middle, its branches to both sides — the picture
+         * people mean by a mindmap. A child says its side with
+         * {@link UiMindmapNode#side}; those that do not are shared out, the
+         * first half to the right and the rest to the left.
+         */
+        BALANCED
+    }
+
+    /**
+     * A node at the top with its children shared out to its two sides: what
+     * the template of a balanced map draws. Among a node's children the right
+     * ones count first, then the left ones — the order {@code {index}} of a
+     * move is counted in.
+     */
+    public record Center(UiMindmapNode node, List<UiMindmapNode> left, List<UiMindmapNode> right) { }
+
+    @JsonIgnore
+    public boolean isBalanced() {
+        return layout == Layout.BALANCED;
+    }
+
+    /** The nodes at the top as {@link Center}s; what a balanced map is drawn from. */
+    @JsonIgnore
+    public List<Center> getCenters() {
+        List<Center> centers = new ArrayList<>();
+        for (UiMindmapNode node : nodes == null ? List.<UiMindmapNode>of() : nodes) {
+            List<UiMindmapNode> children = node.getChildren() == null ? List.of() : node.getChildren();
+            long undecided = children.stream().filter(child -> child.getSide() == null).count();
+            long toTheRight = (undecided + 1) / 2;
+            List<UiMindmapNode> left = new ArrayList<>();
+            List<UiMindmapNode> right = new ArrayList<>();
+            long seen = 0;
+            for (UiMindmapNode child : children) {
+                UiMindmapNode.Side side = child.getSide();
+                if (side == null) side = seen++ < toTheRight ? UiMindmapNode.Side.RIGHT : UiMindmapNode.Side.LEFT;
+                (side == UiMindmapNode.Side.LEFT ? left : right).add(child);
+            }
+            centers.add(new Center(node, left, right));
+        }
+        return centers;
+    }
 
     public static UiMindmap of(String id, UiMindmapNode... nodes) {
         var m = new UiMindmap();
@@ -95,6 +152,16 @@ public class UiMindmap extends UiNode {
     public UiMindmap onToggle(UiTrigger trigger) {
         this.onToggle = trigger;
         return this;
+    }
+
+    public UiMindmap layout(Layout layout) {
+        this.layout = layout;
+        return this;
+    }
+
+    /** The node in the middle, its branches to both sides. */
+    public UiMindmap balanced() {
+        return layout(Layout.BALANCED);
     }
 
     public UiMindmap readOnly(boolean readOnly) {

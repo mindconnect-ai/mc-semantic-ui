@@ -1,0 +1,69 @@
+{
+  "type": "mindmap",
+  "id": "plan",
+  "layout": "BALANCED",
+  "onMove": {
+    "url": "/plan/move?node={node}&to={to}&index={index}&side={side}",
+    "method": "POST",
+    "behavior": "APPLY_RESPONSE"
+  },
+  "nodes": [
+    {
+      "type": "mindmap-node",
+      "id": "launch",
+      "title": "Launch",
+      "badge": "5",
+      "color": "#2563eb",
+      "children": [
+        {
+          "type": "mindmap-node",
+          "id": "a",
+          "title": "Announce",
+          "children": [
+            {
+              "type": "mindmap-node",
+              "id": "a1",
+              "title": "Blog post"
+            }
+          ]
+        },
+        {
+          "type": "mindmap-node",
+          "id": "b",
+          "title": "Build",
+          "side": "LEFT"
+        },
+        {
+          "type": "mindmap-node",
+          "id": "c",
+          "title": "Check"
+        },
+        {
+          "type": "mindmap-node",
+          "id": "d",
+          "title": "Docs",
+          "collapsed": true,
+          "children": [
+            {
+              "type": "mindmap-node",
+              "id": "d1",
+              "title": "Guide"
+            }
+          ]
+        },
+        {
+          "type": "mindmap-node",
+          "id": "e",
+          "title": "Extras",
+          "side": "RIGHT"
+        }
+      ]
+    },
+    {
+      "type": "mindmap-node",
+      "id": "alone",
+      "title": "Alone",
+      "collapsed": true
+    }
+  ]
+}

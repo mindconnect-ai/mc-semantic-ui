@@ -27,19 +27,19 @@
 }
 .sui-mindmap-item {
     display: flex; align-items: center; position: relative;
-    padding: 5px 0 5px var(--sui-mindmap-gap);
+    padding-block: 5px; padding-inline: var(--sui-mindmap-gap) 0;
 }
-.sui-mindmap-roots > .sui-mindmap-item { padding-left: 0; }
+.sui-mindmap-roots > .sui-mindmap-item { padding-inline-start: 0; }
 
 /* The stub from the spine to a node … */
 .sui-mindmap-branch:not(.sui-mindmap-roots) > .sui-mindmap-item::before {
-    content: ""; position: absolute; left: 0; top: 50%;
+    content: ""; position: absolute; inset-inline-start: 0; top: 50%;
     width: var(--sui-mindmap-gap); border-top: 1.5px solid var(--sui-mindmap-line);
 }
 /* … and the spine itself: a piece per item, cut at the first and the last. */
 .sui-mindmap-branch:not(.sui-mindmap-roots) > .sui-mindmap-item::after {
-    content: ""; position: absolute; left: 0; top: 0; bottom: 0;
-    border-left: 1.5px solid var(--sui-mindmap-line);
+    content: ""; position: absolute; inset-inline-start: 0; top: 0; bottom: 0;
+    border-inline-start: 1.5px solid var(--sui-mindmap-line);
 }
 .sui-mindmap-branch:not(.sui-mindmap-roots) > .sui-mindmap-item:first-child::after { top: 50%; }
 .sui-mindmap-branch:not(.sui-mindmap-roots) > .sui-mindmap-item:last-child::after { bottom: 50%; }
@@ -51,7 +51,7 @@
     padding: var(--sui-space-xs, 6px) var(--sui-space-md, 12px);
     background: var(--sui-color-surface, #fff);
     border: 1px solid var(--sui-color-border-soft, #e2e8f0);
-    border-left: 3px solid var(--sui-mindmap-accent, var(--sui-color-border, #cbd5e1));
+    border-inline-start: 3px solid var(--sui-mindmap-accent, var(--sui-color-border, #cbd5e1));
     border-radius: var(--sui-radius-md, 8px);
     box-shadow: var(--sui-shadow-xs, 0 1px 2px rgba(15, 23, 42, .06));
     position: relative; z-index: 1;
@@ -89,7 +89,7 @@
 /* ── Toggle: sits on the line between a node and its branch ───────────────── */
 .sui-mindmap-toggle {
     flex: 0 0 auto; order: 1; position: relative; z-index: 1;
-    min-width: 20px; height: 20px; margin: 0 0 0 calc(var(--sui-mindmap-gap) / 2 - 10px);
+    min-width: 20px; height: 20px; margin: 0; margin-inline-start: calc(var(--sui-mindmap-gap) / 2 - 10px);
     padding: 0 5px; box-sizing: border-box;
     font: inherit; font-size: 11px; line-height: 18px; color: var(--sui-color-text-muted, #64748b);
     background: var(--sui-color-surface, #fff);
@@ -98,13 +98,31 @@
 }
 .sui-mindmap-toggle:hover { color: var(--sui-color-text-strong, #0f172a); border-color: var(--sui-color-text-muted, #64748b); }
 .sui-mindmap-toggle:focus-visible { outline: 2px solid var(--sui-color-primary, #2563eb); outline-offset: 1px; }
-.sui-mindmap-item > .sui-mindmap-branch { order: 2; margin-left: calc(var(--sui-mindmap-gap) / 2 - 10px); }
+.sui-mindmap-item > .sui-mindmap-branch { order: 2; margin-inline-start: calc(var(--sui-mindmap-gap) / 2 - 10px); }
 /* The line from a node through its toggle to the spine of its branch. */
 .sui-mindmap-item > .sui-mindmap-branch::before {
     content: ""; position: absolute; top: 50%;
-    left: calc(-1 * (var(--sui-mindmap-gap) + 12px)); width: calc(var(--sui-mindmap-gap) + 12px);
+    inset-inline-start: calc(-1 * (var(--sui-mindmap-gap) + 12px)); width: calc(var(--sui-mindmap-gap) + 12px);
     border-top: 1.5px solid var(--sui-mindmap-line);
 }
+
+/* ── Balanced: the node in the middle, a branch to each side ──────────────────
+   The left side is the right side read the other way: its direction is
+   reversed, and since every distance above is a logical one — inline-start,
+   not left — the rows, the lines and the toggles all turn round by
+   themselves. Only what is read turns back. */
+.sui-mindmap.is-balanced > .sui-mindmap-roots { align-items: center; }
+.sui-mindmap-item > .sui-mindmap-branch.is-left {
+    order: -1; direction: rtl;
+    margin-inline-start: calc(var(--sui-mindmap-gap) / 2 - 10px);
+}
+/* No toggle stands on the left of the middle node: its line is that much shorter. */
+.sui-mindmap-item > .sui-mindmap-branch.is-left::before {
+    inset-inline-start: calc(-1 * var(--sui-mindmap-gap)); width: var(--sui-mindmap-gap);
+}
+.sui-mindmap-branch.is-left .sui-mindmap-node,
+.sui-mindmap-branch.is-left .sui-mindmap-toggle { direction: ltr; }
+.sui-mindmap-item.is-center > .sui-mindmap-node { font-weight: 600; background: var(--sui-color-surface-alt, #f8fafc); }
 
 /* Folded: the branch is there, not shown; the toggle says how much is in it. */
 .sui-mindmap-item.is-collapsed > .sui-mindmap-branch { display: none; }

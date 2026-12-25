@@ -25,9 +25,10 @@ model, in Jackson, in the browser renderer and in SSR at once.
 | | |
 |---|---|
 | Node types | `mindmap` (`UiMindmap`), `mindmap-node` (`UiMindmapNode`, with its children inside it) |
+| Layout | everything to the right of the top node, or `balanced()`: **the top node in the middle, its branches to both sides** |
 | Folding | the toggle on a node that has children hides them and shows them again; it says how many there are |
 | Dragging | a node with everything under it: **onto** another node (it becomes that node's last child), onto the **upper or lower edge** of one (before or after it), onto the **map itself** (to the top) — HTML5 drag and drop, mouse and pen |
-| The server hears | `onMove`, a trigger whose URL may carry `{node}`, `{from}`, `{to}` and `{index}`; and, if wanted, `onToggle` with `{node}` and `{collapsed}` |
+| The server hears | `onMove`, a trigger whose URL may carry `{node}`, `{from}`, `{to}`, `{index}` and `{side}`; and, if wanted, `onToggle` with `{node}` and `{collapsed}` |
 | What a node can say | `title`, `description`, `badge`, `tags`, a `color` along its edge; `collapsed` to start folded, `locked` to stay where it is |
 | Works without JavaScript | **yes** as a picture — the layout and the lines are CSS, rendered server-side; folding and dragging need the browser bundle |
 
@@ -105,6 +106,33 @@ other. Without a bus the map still emits `sui-mindmap-move`
 </TabItem>
 </Tabs>
 
+## To the right, or to both sides
+
+By default a map grows to the right: the node at the top stands at the left
+edge. `balanced()` — `layout: "BALANCED"` on the wire — puts it **in the
+middle** and its branches to both sides, which is the picture people mean by a
+mindmap:
+
+```java
+UiMindmap.of("plan", UiMindmapNode.of("launch", "Launch",
+        UiMindmapNode.of("announce", "Announce"),
+        UiMindmapNode.of("build", "Build").side(UiMindmapNode.Side.LEFT),
+        UiMindmapNode.of("check", "Check"),
+        UiMindmapNode.of("docs", "Docs")))
+    .balanced();
+```
+
+A child of the top node says its side with `side(LEFT)` or `side(RIGHT)`.
+Those that do not are shared out: the first half to the right, the rest to
+the left. Everything under a branch on the left grows to the left.
+
+The left side is the right side read the other way — the stylesheet measures
+from `inline-start`, and the left branch reverses its direction — so there is
+one layout, not two, and nothing the right side can do is missing on the left.
+
+Dropping a node on the **left or right half of the middle node** puts it on
+that side; dropping it before or after a branch puts it on that branch's side.
+
 ## How a move reaches the server
 
 The map does not send a body of its own. It takes the `onMove` trigger and
@@ -115,7 +143,8 @@ fills four placeholders in its URL at drop time:
 | `{node}` | the id of the node that was moved — everything under it went along |
 | `{from}` | the id of the parent it left; empty for the top of the map |
 | `{to}` | the id of the parent it landed under; empty for the top of the map |
-| `{index}` | its position among that parent's children, zero-based |
+| `{index}` | its position among that parent's children, zero-based. Under the middle node of a balanced map the right side counts first, then the left — the order the children were given in when none names a side |
+| `{side}` | `left` or `right` for a node that landed directly under the middle node of a balanced map; empty anywhere else |
 
 The node moves in the page at once. Whatever the server answers settles it: a
 toast, a patch, or — the simplest way to be sure the page shows what was
@@ -165,5 +194,5 @@ alike.
 
 The keyboard folds a branch (the toggle is a button) but does not move one;
 touch dragging depends on the browser's own support for HTML5 drag and drop.
-The map grows to the right and scrolls; it does not zoom or balance itself
-around a centre.
+The map scrolls; it does not zoom. A balanced map shares children out by
+count, not by how tall their branches are.

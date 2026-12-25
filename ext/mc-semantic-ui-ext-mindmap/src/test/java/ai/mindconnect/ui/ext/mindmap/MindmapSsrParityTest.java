@@ -49,6 +49,31 @@ class MindmapSsrParityTest {
     }
 
     @Test
+    void theTemplatesDrawABalancedMapAsTheBrowserDoes() throws Exception {
+        var mapper = new ObjectMapper().findAndRegisterModules();
+        UiNode map = mapper.readValue(resource("balanced.json"), UiNode.class);
+
+        String html = new SuiServerRenderer(mapper).render(map);
+
+        assertEquals(tidy(resource("balanced.expected.html")), tidy(html));
+    }
+
+    @Test
+    void aBalancedMapSharesTheChildrenOutToBothSides() {
+        var map = UiMindmap.of("m", UiMindmapNode.of("root", "Root",
+                UiMindmapNode.of("a", "A"), UiMindmapNode.of("b", "B").side(UiMindmapNode.Side.LEFT),
+                UiMindmapNode.of("c", "C"), UiMindmapNode.of("d", "D"),
+                UiMindmapNode.of("e", "E").side(UiMindmapNode.Side.RIGHT))).balanced();
+        var center = map.getCenters().get(0);
+        assertEquals(java.util.List.of("a", "c", "e"), center.right().stream().map(UiNode::getId).toList());
+        assertEquals(java.util.List.of("b", "d"), center.left().stream().map(UiNode::getId).toList());
+        String html = render(map);
+        assertTrue(html.contains("class=\"sui-mindmap is-balanced\""), html);
+        assertTrue(html.indexOf("is-left") < html.indexOf(">Root<"), html);
+        assertTrue(html.indexOf(">Root<") < html.indexOf("id=\"a\""), html);
+    }
+
+    @Test
     void onlyColourSyntaxReachesTheStyleAttribute() {
         String html = render(UiMindmap.of("m", UiMindmapNode.of("a", "A",
                 UiMindmapNode.of("b", "B").color("red;background:url(https://ev.il)"),
